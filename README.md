@@ -5,8 +5,8 @@ The shared plugin image, and the one place every plugin container is started fro
 | | |
 |---|---|
 | **Recipe** | `Docker/Dockerfile` (targets `plugins`, `plugins-python`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `APK:plugin:*` stack) |
-| **Images** | `apk-plugins:local` — every binary of `APK:BareMetal/PLUGINS/Cargo.toml`; `apk-plugins-python:local` — the same plus python3, paho-mqtt, psutil, pyserial, pyvisa and the two monitor probes |
-| **Source** | `APK:BareMetal/PLUGINS` + `<repo>/contracts` (not copied here: the orchestrator and oaRustCore build the same crates) |
+| **Images** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`; `apk-plugins-python:local` — the same plus python3, paho-mqtt, psutil, pyserial, pyvisa and the two monitor probes |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml`, `SRC/Cargo.lock` and `SRC/RUNNER` (`apk-plugin-runner`); the members are each stack's own `SRC/`, plus `<repo>/contracts` |
 | **Build context** | repo root — trimmed by `<repo>/.dockerignore`, the only ignore file a repo-root context reads with the legacy builder this bench has |
 | **Capabilities** | file caps on `apk-milan` (net_raw, net_admin) and `apk-ptp` (net_raw, net_bind_service) and on nothing else |
 
@@ -25,7 +25,7 @@ A terminal node declares its role, not its plugins:
 
 | Profile | Stacks |
 |---|---|
-| `discovery` | DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS |
+| `discovery` | DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL |
 | `l2` | MILAN, PTP — the only two that add a capability |
 | `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`) |
 | `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX |
@@ -36,7 +36,7 @@ A terminal node declares its role, not its plugins:
 
 ## The runner
 
-Every binary named `apk-*` is built on `PLUGINS/RUNNER` (`apk-plugin-runner`): broker address and credentials
+Every binary named `apk-*` is built on `SRC/RUNNER` (`apk-plugin-runner`): broker address and credentials
 from the environment, its own `config.ini` published retained, a last will of `incoming/state = unavailable`,
 a telemetry tick that also feeds the `apk-plugin-health` healthcheck, `selftest_run` answered for its own
 module, and an exit (so Docker restarts it) when an agent thread returns or panics. `apk-osc`, `apk-midi` and

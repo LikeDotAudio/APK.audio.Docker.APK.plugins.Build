@@ -29,6 +29,7 @@ include:
   - path: "../../APK:plugin:DNSSD/Docker/docker-compose.yml"
   - path: "../../APK:plugin:PRINTERS/Docker/docker-compose.yml"
   - path: "../../APK:plugin:NMOS/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:NMOS_CONTROL/Docker/docker-compose.yml"
   - path: "../../APK:plugin:APPLETV/Docker/docker-compose.yml"
   - path: "../../APK:plugin:CHROMECAST/Docker/docker-compose.yml"
   - path: "../../APK:plugin:PLAYSTATION/Docker/docker-compose.yml"
