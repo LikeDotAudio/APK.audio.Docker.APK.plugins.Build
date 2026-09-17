@@ -43,6 +43,11 @@
 //!               called [`tick`] and then stops calling it is a stall and
 //!               exits too.
 //!
+//! AND ONE THING BESIDE THE FIVE: [`presence`]. A plugin whose `config.ini`
+//! declares `presence_protocols` reports every sighting through
+//! [`presence::seen`], and the runner turns those into the retained
+//! active-since / inactive-since document per device (PLAN-3318.01).
+//!
 //! WHAT THE WATCHDOG CANNOT SEE, stated rather than implied: an agent that has
 //! never called [`tick`] and wedges inside its own loop without returning. The
 //! `run_*_agent` functions predate this crate and none of them ticks yet, so
@@ -52,6 +57,7 @@
 //! inside it is finding anything. Teaching a hunter to call `tick()` from its
 //! receive loop is the one-line change that closes the gap for that hunter.
 
+pub mod presence;
 pub mod republish;
 
 use std::collections::BTreeSet;
@@ -156,6 +162,13 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
                 }),
                 None => plugin.config_ini.to_string(),
             };
+            // Presence (PLAN-3318.01): a plugin that declares the protocols it
+            // reports devices under gets the tracker's session and its one
+            // expiry tick. `start` is once per process, so a group's second
+            // module declaring them too is a no-op, not a second tick.
+            if let Some((protocols, after)) = presence::settings_from_config(&ini_to_json(&config_text), plugin.token) {
+                presence::start(plugin.token, &host, port, protocols, after);
+            }
             spawn_session(plugin, &host, port, config_text)
         })
         .collect();

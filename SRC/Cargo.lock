@@ -357,6 +357,7 @@ dependencies = [
 name = "apkaudio-playstation"
 version = "0.1.0"
 dependencies = [
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "apkaudio-maclookup",
  "clap",
