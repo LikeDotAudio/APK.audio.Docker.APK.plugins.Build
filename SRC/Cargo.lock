@@ -323,7 +323,6 @@ dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
  "apkaudio-maclookup",
- "apkaudio-nmos-control",
  "mdns-sd",
  "rumqttc",
 ]
@@ -332,6 +331,7 @@ dependencies = [
 name = "apkaudio-nmos-control"
 version = "0.1.0"
 dependencies = [
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "rumqttc",
  "serde_json",

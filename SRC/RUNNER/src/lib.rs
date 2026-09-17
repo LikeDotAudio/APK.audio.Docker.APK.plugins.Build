@@ -129,6 +129,8 @@ pub fn serve(plugin: Plugin, agents: Vec<Agent>) -> ! {
 /// `apkaudio-nmos` (mDNS, which finds the APIs) and `apkaudio-nmos-control`
 /// (IS-04, what is registered inside them), one finding at two depths. They
 /// keep two tokens on the bus because the bus already knows them as two.
+/// No binary groups them any more — APK:plugin:NMOS_CONTROL is its own
+/// container (`apk-nmos-control`) — but `serve` is still this with one plugin.
 pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
     let (host, port) = broker_address();
     let names: Vec<&str> = plugins.iter().map(|p| p.token).collect();
