@@ -1,0 +1,580 @@
+// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+//! `apk-plugin-runner` — one plugin, one process, one restart domain.
+//!
+//! Owns: the broker address and credentials, the plugin's retained config, the
+//! last will that says the process is gone, the telemetry tick, the answer to
+//! `selftest_run`, and the decision to exit. Must not: know what the plugin
+//! hunts for. That is the `run_*_agent` function the plugin already exports,
+//! unchanged, and this crate only calls it.
+//!
+//! ```ignore
+//! // PLUGINS/PLUGIN:audio:DANTE/src/bin/apk-dante.rs
+//! apk_plugin_runner::main!(token = "dante", lib = apkaudio_dante, run = [run_browse_agent]);
+//! ```
+//!
+//! WHY THIS EXISTS (PLAN-3316.01, audit §10.4)
+//!
+//! The orchestrator ran sixteen of these as threads beside the web API. A hung
+//! mDNS browse was never restarted, because the supervisor restarted on EXIT
+//! only and a thread that stops making progress does not exit; and a restart
+//! that did happen took every hunter and the UI down together. A container per
+//! plugin gives each its own restart, and Docker restarts on exit — so the one
+//! job that cannot be skipped here is turning "this plugin is no longer doing
+//! its work" into a non-zero exit.
+//!
+//! THE FIVE THINGS, in the order `serve` does them:
+//!
+//!   1. Broker   `MQTT_HOST`/`MQTT_PORT`, `broker_auth::credentials()`, and a
+//!               reconnect paced by `broker_backoff` — never a hot loop.
+//!   2. Config   this plugin's own `config.ini`, compiled in, published
+//!               retained to `<topic>/config` + `/status` (+ `/host` on a
+//!               broker the bench owns). `mqtt.rs::publish_protocol_configs`
+//!               narrowed from "walk every crate" to "this one".
+//!   3. Liveness the session's LAST WILL is `incoming/state = unavailable`,
+//!               retained, so a dead container is on the bus as dead without
+//!               anybody polling; `incoming/telemetry` ticks while it lives.
+//!   4. Selftest `outgoing/selftest` and `outgoing/selftest_run` for THIS
+//!               module only, through the crate's `self_test_json` door —
+//!               the same vocabulary `orchestrator/src/self_test.rs` spoke for
+//!               all of them.
+//!   5. Watchdog every agent runs on its own thread. A thread that returns,
+//!               or panics, exits the process non-zero; an agent that has
+//!               called [`tick`] and then stops calling it is a stall and
+//!               exits too.
+//!
+//! WHAT THE WATCHDOG CANNOT SEE, stated rather than implied: an agent that has
+//! never called [`tick`] and wedges inside its own loop without returning. The
+//! `run_*_agent` functions predate this crate and none of them ticks yet, so
+//! for those the watchdog catches exit and panic only. The container
+//! healthcheck (`apk-plugin-health`) reads the file the telemetry tick writes,
+//! which proves THIS process is scheduling threads — not that the browse loop
+//! inside it is finding anything. Teaching a hunter to call `tick()` from its
+//! receive loop is the one-line change that closes the gap for that hunter.
+
+pub mod republish;
+
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use apkaudio_contracts::agent_state::AgentReport;
+use apkaudio_contracts::baremetal_io;
+use apkaudio_contracts::self_test::{Check, Depth, Engaged, Engagement, Report, LEAF_ENGAGE, LEAF_RUN};
+use rumqttc::{Client, Event, LastWill, MqttOptions, Packet, QoS};
+use serde_json::{json, Map, Value};
+
+/// What a plugin binary hands the runner. Built by [`main!`]; written out by
+/// hand only by the plugins audit §10.4 lists as exceptions (SQL, PlayStation).
+pub struct Plugin {
+    /// The module token the bus knows it by — `dante`, `nmos`, `ptp`. The same
+    /// word as the `[section]` in its `config.ini`.
+    pub token: &'static str,
+    /// The crate's `config.ini`, compiled in with `include_str!`. Compiled in
+    /// rather than read at run time because the image holds binaries, not
+    /// source trees, and `CARGO_MANIFEST_DIR` names a build-stage path that is
+    /// not in it — the exact failure the sql-capture Dockerfile documents.
+    /// `APK_PLUGIN_CONFIG` overrides it with a file for a bench that wants to.
+    pub config_ini: &'static str,
+    /// The crate's self-test door, `fn(depth_word) -> report JSON`.
+    pub self_test: fn(&str) -> String,
+}
+
+/// One blocking entry point and the name it is reported under.
+pub type Agent = (&'static str, Box<dyn FnOnce(String, u16) + Send>);
+
+/// How often telemetry is published and the health file rewritten.
+const TICK: Duration = Duration::from_secs(15);
+
+/// Exit codes, distinct so `docker ps -a` says which rule fired.
+const EXIT_AGENT_RETURNED: i32 = 70;
+const EXIT_AGENT_PANICKED: i32 = 101;
+const EXIT_SESSION_DIED: i32 = 69;
+const EXIT_STALLED: i32 = 75;
+
+/// Seconds since the epoch of the last [`tick`], or 0 for never.
+static LAST_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// An agent says "still making progress". Cheap enough for a receive loop.
+///
+/// Opting in is what arms stall detection: once a process has ticked, going
+/// `APK_PLUGIN_STALL_SECS` (default 120) without another is an exit.
+pub fn tick() {
+    LAST_TICK.store(unix_now(), Ordering::Relaxed);
+}
+
+/// `MQTT_HOST` / `MQTT_PORT`, the two names every Rust agent in this repository
+/// already reads, with the loopback defaults `agents.json` assumed.
+pub fn broker_address() -> (String, u16) {
+    let host = std::env::var("MQTT_HOST")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let port = std::env::var("MQTT_PORT")
+        .ok()
+        .and_then(|p| p.trim().parse().ok())
+        .unwrap_or(1883);
+    (host, port)
+}
+
+/// Run the plugin until something says it must not keep running. Never returns.
+pub fn serve(plugin: Plugin, agents: Vec<Agent>) -> ! {
+    serve_group(vec![plugin], agents)
+}
+
+/// Several MODULES in one process, each with its own session, config, will and
+/// self test — for the one container audit §10.2 groups: `nmos` is
+/// `apkaudio-nmos` (mDNS, which finds the APIs) and `apkaudio-nmos-control`
+/// (IS-04, what is registered inside them), one finding at two depths. They
+/// keep two tokens on the bus because the bus already knows them as two.
+pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
+    let (host, port) = broker_address();
+    let names: Vec<&str> = plugins.iter().map(|p| p.token).collect();
+    let token = names.join("+");
+    let token = token.as_str();
+    println!(
+        "🚀 [{token}] plugin runner — broker {host}:{port} {}",
+        apkaudio_contracts::broker_auth::describe()
+    );
+
+    // `APK_PLUGIN_CONFIG` names ONE file, so it only applies to a one-module
+    // process; a group keeps the files compiled into it.
+    let override_path = std::env::var("APK_PLUGIN_CONFIG").ok().filter(|_| plugins.len() == 1);
+
+    // 1 + 2 + 3 + 4: one session per module, each on its own thread.
+    let sessions: Vec<JoinHandle<()>> = plugins
+        .iter()
+        .map(|plugin| {
+            let config_text = match &override_path {
+                Some(path) => std::fs::read_to_string(path).unwrap_or_else(|e| {
+                    eprintln!("🛑 [{token}] APK_PLUGIN_CONFIG={path} did not read ({e}); using the compiled-in config.ini");
+                    plugin.config_ini.to_string()
+                }),
+                None => plugin.config_ini.to_string(),
+            };
+            spawn_session(plugin, &host, port, config_text)
+        })
+        .collect();
+
+    // 5: the agents, each on a named thread so a panic message names it.
+    let mut running: Vec<(&'static str, JoinHandle<()>)> = Vec::new();
+    for (name, agent) in agents {
+        let (h, p) = (host.clone(), port);
+        let handle = std::thread::Builder::new()
+            .name(format!("{token}:{name}"))
+            .spawn(move || agent(h, p))
+            .unwrap_or_else(|e| {
+                eprintln!("🛑 [{token}] could not start {name}: {e}");
+                std::process::exit(EXIT_AGENT_RETURNED)
+            });
+        running.push((name, handle));
+    }
+
+    let stall_after = std::env::var("APK_PLUGIN_STALL_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(120);
+
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+
+        if sessions.iter().any(JoinHandle::is_finished) {
+            eprintln!("🛑 [{token}] the broker session thread ended; exiting so the container restarts");
+            std::process::exit(EXIT_SESSION_DIED);
+        }
+
+        // A hunter is a loop that never returns. Returning at all — the mDNS
+        // daemon would not start, a socket would not bind — is a failure the
+        // agent has already printed; the runner's part is not to sit there
+        // publishing "alive" for a process that hunts nothing.
+        if let Some(index) = running.iter().position(|(_, h)| h.is_finished()) {
+            let (name, handle) = running.swap_remove(index);
+            match handle.join() {
+                Ok(()) => {
+                    eprintln!("🛑 [{token}] {name} returned; a hunter that stops is a failure — exiting");
+                    std::process::exit(EXIT_AGENT_RETURNED);
+                }
+                Err(_) => {
+                    eprintln!("🛑 [{token}] {name} panicked — exiting");
+                    std::process::exit(EXIT_AGENT_PANICKED);
+                }
+            }
+        }
+
+        let last = LAST_TICK.load(Ordering::Relaxed);
+        if last != 0 && unix_now().saturating_sub(last) > stall_after {
+            eprintln!(
+                "🛑 [{token}] no tick for {}s (limit {stall_after}s) — stalled, exiting",
+                unix_now().saturating_sub(last)
+            );
+            std::process::exit(EXIT_STALLED);
+        }
+    }
+}
+
+/// The one broker session: config on connect, the self-test inbox, the
+/// telemetry tick. Returns the handle the watchdog polls.
+fn spawn_session(plugin: &Plugin, host: &str, port: u16, config_text: String) -> JoinHandle<()> {
+    let token = plugin.token;
+    let door = plugin.self_test;
+
+    // A process id in the client id, because two containers of one plugin on
+    // one broker (a per-switch netgear agent) must not kick each other off —
+    // MQTT drops the older session on a duplicate id, silently, forever.
+    let mut options = MqttOptions::new(format!("apk-plugin-{token}-{}", std::process::id()), host, port);
+    options.set_keep_alive(Duration::from_secs(30));
+    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
+        options.set_credentials(username, password);
+    }
+    // THE LAST WILL IS THE LIVENESS. `unavailable` is the contract's word for
+    // "running and can see nothing"; a process that is gone sees nothing, and
+    // the word is one every consumer of `state` already renders. Retained, so
+    // a reader that arrives after the crash still reads the crash.
+    if let Ok((topic, _)) = baremetal_io::module_incoming(token, "state") {
+        options.set_last_will(LastWill::new(topic, "unavailable", QoS::AtLeastOnce, true));
+    }
+
+    let (client, mut connection) = Client::new(options, 64);
+    let config = ini_to_json(&config_text);
+    let topic = module_topic(&config, token);
+    let broker_is_ours = broker_is_local(host);
+
+    // Telemetry and the health file, on their own thread so a slow broker
+    // cannot hold the health file back — and try_publish, so a full queue
+    // drops a sample instead of blocking the tick (PLAN-3317.01's defect).
+    {
+        let client = client.clone();
+        let started = Instant::now();
+        std::thread::spawn(move || loop {
+            let last = LAST_TICK.load(Ordering::Relaxed);
+            let sample = json!({
+                "uptime_s": started.elapsed().as_secs(),
+                "pid": std::process::id(),
+                "last_tick_age_s": (last != 0).then(|| unix_now().saturating_sub(last)),
+                "image_rev": std::env::var("APK_IMAGE_REV").ok(),
+            });
+            if let Ok((t, retain)) = baremetal_io::module_incoming(token, "telemetry") {
+                let _ = client.try_publish(t, QoS::AtMostOnce, retain, sample.to_string());
+            }
+            write_health_file();
+            std::thread::sleep(TICK);
+        });
+    }
+
+    std::thread::Builder::new()
+        .name(format!("{token}:session"))
+        .spawn(move || {
+            let register = Mutex::new(Engagement::new());
+            let presence: Arc<Mutex<BTreeSet<String>>> = Arc::default();
+            let presence_filter = format!("APK.audio/System/Protocols/{token}/Device/+/last_online");
+            let mut backoff = apkaudio_contracts::broker_backoff::Backoff::new();
+
+            for event in connection.iter() {
+                let Some(event) = apkaudio_contracts::broker_backoff::step(
+                    token,
+                    &mut backoff,
+                    event,
+                    |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
+                ) else {
+                    continue;
+                };
+                match event {
+                    // Every (re)connect: the broker may have lost its retained
+                    // store, and a subscription does not survive a clean session.
+                    Event::Incoming(Packet::ConnAck(_)) => {
+                        publish_config(&client, &topic, token, &config, broker_is_ours);
+                        if let Ok(inbox) = baremetal_io::module_inbox(token) {
+                            let _ = client.try_subscribe(inbox, QoS::AtLeastOnce);
+                        }
+                        let _ = client.try_subscribe(presence_filter.clone(), QoS::AtLeastOnce);
+                    }
+                    Event::Incoming(Packet::Publish(publish)) => {
+                        let payload = String::from_utf8_lossy(&publish.payload).to_string();
+                        if publish.topic.ends_with("/last_online") {
+                            let mut set = presence.lock().unwrap_or_else(|e| e.into_inner());
+                            if apkaudio_contracts::presence::is_online_now(&payload) {
+                                set.insert(publish.topic.clone());
+                            } else {
+                                set.remove(&publish.topic);
+                            }
+                            continue;
+                        }
+                        match apkaudio_contracts::self_test::input_for(&publish.topic) {
+                            Some(LEAF_ENGAGE) => engage(&client, &register, &presence, token, &payload),
+                            Some(LEAF_RUN) if apkaudio_contracts::self_test::is_live_run(publish.retain) => {
+                                perform(&client, &register, token, door, &payload)
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .expect("the session thread starts")
+}
+
+/// `<topic>/config`, `/status`, and `/host` — the three retained facts
+/// `mqtt.rs::publish_protocol_configs` published for every crate at once.
+fn publish_config(client: &Client, topic: &str, token: &str, config: &Value, broker_is_ours: bool) {
+    let payload = json!({
+        "value": config,
+        "path": format!("{token}/config.ini"),
+        "source": "plugin",
+    });
+    let _ = client.try_publish(format!("{topic}/config"), QoS::AtLeastOnce, true, payload.to_string());
+    let _ = client.try_publish(format!("{topic}/status"), QoS::AtLeastOnce, true, "online");
+    // The hostname only to a broker the bench owns — the rule beat.rs and
+    // mqtt.rs follow, for the reason mqtt.rs::broker_is_local gives.
+    if broker_is_ours {
+        if let Some(machine) = machine_name() {
+            let _ = client.try_publish(format!("{topic}/host"), QoS::AtLeastOnce, true, machine);
+        }
+    }
+    println!("📡 [{token}] config published retained to {topic}/config (+ /status=online)");
+}
+
+/// Take the setpoint and put the withdrawal on the bus. The same steps as the
+/// orchestrator's `self_test::engage`, for one module.
+fn engage(
+    client: &Client,
+    register: &Mutex<Engagement>,
+    presence: &Mutex<BTreeSet<String>>,
+    token: &str,
+    payload: &str,
+) {
+    let moved = match register.lock().unwrap_or_else(|e| e.into_inner()).set(token, Engaged::parse(payload)) {
+        Ok(moved) => moved,
+        Err(e) => {
+            eprintln!("⚠️  [{token}] not a legal module name: {e:?}");
+            return;
+        }
+    };
+    let Some(withdrawal) = moved else {
+        return;
+    };
+    for (topic, payload, retain) in withdrawal.publications().unwrap_or_default() {
+        let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+    }
+    if let Some(state) = withdrawal.agent_state() {
+        if let Ok(report) = AgentReport::new(token, state, "withdrawn onto the workbench — findings are not live") {
+            for (topic, payload, retain) in report.publications().unwrap_or_default() {
+                let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+            }
+        }
+    }
+    if withdrawal.engaged() {
+        let stamp = withdrawal.device_last_online(unix_now());
+        let topics: Vec<String> = presence.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        for topic in &topics {
+            let _ = client.try_publish(topic.clone(), QoS::AtLeastOnce, true, stamp.clone());
+        }
+        println!("🧪 [{token}] withdrawn — {} device(s) taken offline", topics.len());
+    } else {
+        println!("🧪 [{token}] released — its own next announcement restores it");
+    }
+}
+
+/// Run the crate's self test and publish what it concluded.
+fn perform(client: &Client, register: &Mutex<Engagement>, token: &str, door: fn(&str) -> String, payload: &str) {
+    let Some(depth) = Depth::parse(payload) else {
+        let report = Report::refused(
+            token,
+            Depth::Own,
+            &format!("`{}` is not a depth — use self, bus, device or all", payload.trim()),
+        );
+        publish_report(client, &report);
+        return;
+    };
+    // `running` BEFORE the run, so a test that wedges leaves the bus saying so.
+    if let Ok((topic, retain)) =
+        baremetal_io::module_incoming(token, apkaudio_contracts::self_test::LEAF_RESULT)
+    {
+        let _ = client.try_publish(
+            topic,
+            QoS::AtLeastOnce,
+            retain,
+            apkaudio_contracts::self_test::Verdict::Running.as_str(),
+        );
+    }
+    let permitted = register.lock().unwrap_or_else(|e| e.into_inner()).permit(token, depth);
+    let mut report = match permitted {
+        Err(refusal) => refusal,
+        Ok(()) => Report::from_json(&door(depth.as_str())).unwrap_or_else(|why| {
+            Report::refused(token, depth, &format!("its report did not parse: {why}"))
+        }),
+    };
+    report.record(Check::pass(
+        "the_broker_session_carried_this_press",
+        Depth::Bus,
+        "the run request arrived over the session that answers it",
+    ));
+    println!("🧪 [{token}] {}", report.headline());
+    publish_report(client, &report);
+}
+
+fn publish_report(client: &Client, report: &Report) {
+    for (topic, payload, retain) in report.publications().unwrap_or_default() {
+        let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+    }
+}
+
+/// `config.ini` as `{section: {key: value}}` — the shape `mqtt.rs` published
+/// through rust-ini. Written out here rather than linked: the files are flat
+/// `key = value` under `[section]`, and one parser dependency per plugin
+/// binary is twenty to keep in step for a grammar this small.
+pub fn ini_to_json(text: &str) -> Value {
+    let mut root = Map::new();
+    let mut section = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.trim().to_string();
+            root.entry(section.clone()).or_insert_with(|| Value::Object(Map::new()));
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').or_else(|| line.split_once(':')) else {
+            continue;
+        };
+        if let Value::Object(map) = root
+            .entry(section.clone())
+            .or_insert_with(|| Value::Object(Map::new()))
+        {
+            map.insert(key.trim().to_string(), Value::String(value.trim().to_string()));
+        }
+    }
+    Value::Object(root)
+}
+
+/// The section's `topic` key, else `APK.audio/System/Protocols/<token>`.
+///
+/// The section is matched without case, for the reason `mqtt.rs::module_topic`
+/// spends a page on: `[AES70]` and `aes70` are one module and MQTT topics are
+/// case-sensitive, so the token's own spelling is what the default uses.
+pub fn module_topic(config: &Value, token: &str) -> String {
+    config
+        .as_object()
+        .and_then(|sections| {
+            sections
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(token))
+                .and_then(|(_, section)| section.get("topic"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| format!("APK.audio/System/Protocols/{token}"))
+}
+
+/// Syntactic, no DNS — a copy of `orchestrator/src/mqtt.rs::broker_is_local`,
+/// which this process does not link. Anything not obviously ours is public.
+pub fn broker_is_local(host: &str) -> bool {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+    if host.eq_ignore_ascii_case("localhost")
+        || host.eq_ignore_ascii_case("broker")
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+    {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        Ok(std::net::IpAddr::V6(v6)) => {
+            v6.is_loopback()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
+        Err(_) => false,
+    }
+}
+
+/// Where the tick leaves its timestamp for `apk-plugin-health`.
+///
+/// /tmp, which the compose file mounts as a tmpfs because the container root is
+/// read-only. `APK_PLUGIN_HEALTH_FILE` moves it.
+pub fn health_file() -> String {
+    std::env::var("APK_PLUGIN_HEALTH_FILE").unwrap_or_else(|_| "/tmp/apk-plugin.alive".to_string())
+}
+
+fn write_health_file() {
+    let _ = std::fs::write(health_file(), unix_now().to_string());
+}
+
+fn machine_name() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+/// A plugin binary in one line.
+///
+/// `lib` is the plugin's library crate; `run` names one or more of its blocking
+/// `fn(&str, u16)` entry points, each on its own thread. Browse and control of
+/// one vendor go in ONE binary on purpose (audit §10.2, "exactly one copy"):
+/// two containers of the same pair would put two publishers on one retained tree.
+///
+/// ```ignore
+/// apk_plugin_runner::main!(token = "appletv", lib = apkaudio_appletv,
+///                          run = [run_browse_agent, run_control_agent]);
+/// ```
+#[macro_export]
+macro_rules! main {
+    (token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?] $(,)?) => {
+        fn main() {
+            $crate::serve(
+                $crate::Plugin {
+                    token: $token,
+                    config_ini: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/config.ini")),
+                    self_test: $lib::self_test::self_test_json,
+                },
+                vec![$(
+                    (
+                        stringify!($run),
+                        Box::new(|host: String, port: u16| $lib::$run(&host, port))
+                            as Box<dyn FnOnce(String, u16) + Send>,
+                    )
+                ),+],
+            )
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_ini_becomes_sections_of_strings() {
+        let v = ini_to_json("# c\n[dante]\nenabled = true\ndomain = local.\n; x\n[other]\nk=v\n");
+        assert_eq!(v["dante"]["enabled"], "true");
+        assert_eq!(v["dante"]["domain"], "local.");
+        assert_eq!(v["other"]["k"], "v");
+    }
+
+    #[test]
+    fn the_topic_is_the_sections_own_or_the_tokens_default() {
+        let declared = ini_to_json("[PTP]\ntopic = APK.audio/System/Protocols/ptp\n");
+        assert_eq!(module_topic(&declared, "ptp"), "APK.audio/System/Protocols/ptp");
+        let bare = ini_to_json("[dante]\nenabled = true\n");
+        assert_eq!(module_topic(&bare, "dante"), "APK.audio/System/Protocols/dante");
+    }
+
+    #[test]
+    fn a_public_broker_is_not_ours() {
+        assert!(broker_is_local("127.0.0.1"));
+        assert!(broker_is_local("broker"));
+        assert!(!broker_is_local("test.mosquitto.org"));
+    }
+}

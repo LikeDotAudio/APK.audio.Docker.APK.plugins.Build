@@ -1,0 +1,171 @@
+# Communication-protocol crates workspace.
+# Previously these were members of the repo-root workspace; that workspace was
+# moved into APK:BareMetal/Core, and Cargo requires members to live below their root,
+# so the protocol crates now form their own sibling workspace here.
+#
+# ONE TREE, AND THE MANIFEST SITS AT ITS ROOT. Until PLAN-3316.01 there were
+# two: `PLUGINS/` held 18 submodules nothing built and `SRC/PLUGINS/` held the
+# 33 this file named, the two differing only in the MAC_LOOKUP path. The built
+# one moved here and this manifest moved with it from `SRC/Cargo.toml`, because
+# cargo refuses a member that is not hierarchically below its root ("is not
+# hierarchically below the workspace root") — `../PLUGINS/…` from `SRC/` is not
+# expressible. The 15 crates that name their root say `workspace = ".."`.
+# Contracts are reached as `…/SRC/contracts/rust`, the one spelling Core,
+# komand and DataMigration also use: cargo keys a path package by its LEXICAL
+# path, so reaching the same directory through `APK:BareMetal/contracts` (a
+# symlink to it) makes a second apkaudio-contracts and the Core lockfile
+# refuses both ("package collision in the lockfile").
+#
+# apkaudio-komand is NOT here: it is not a wire protocol but the definition plane
+# that translates GUI intent into vendor SCPI, so it now stands as its own
+# back end at APK:BareMetal/APK:audio:komand/ with its own workspace. Same rule as above —
+# living outside this directory, it could not have stayed a member.
+# ── Which generation is the house style ────────────────────────────────────
+#
+# GENERATION B IS THE STYLE. Generation A is legacy and is being converted;
+# do not start a new crate from one. Six signals classify a crate without
+# needing to open a plan, and on 2026-08-29 they agreed on the same partition:
+# 8 crates pure B, 7 pure A, 5 mid-conversion, 3 stubs.
+#
+#   1. Shared types   B depends on `apkaudio-contracts`; A hand-rolls its
+#                     topic strings and its payload structs.
+#   2. Broker client  B uses `rumqttc`; A has no MQTT dependency at all.
+#                     These two move together perfectly -- 13 crates have
+#                     both, 10 have neither, none has one.
+#   3. Module layout  B is `src/<noun>.rs`; A is `src/oa_<thing>/mod.rs`,
+#                     a naming from before the rename. 9 crates still carry
+#                     an `oa_` module; `apkaudio-visa` carries 14 of them.
+#   4. config.ini     B declares only what the agent reads. A declares the
+#                     four-key topic quad -- topic / topic_listen /
+#                     topic_publish / topic_ignore -- and 14 crates still do,
+#                     mostly for keys nothing reads. The rule is written out
+#                     in `apkaudio-printers/config.ini`, which is the one
+#                     that omits the quad and says why.
+#   5. Tests          B is tested; A is not. Of the 171 `#[test]` functions
+#                     here, 147 are in crates carrying `apkaudio-contracts`
+#                     and 21 more are in `apkaudio-MacLookup`. The nine
+#                     crates with neither hold THREE tests between them.
+#
+#                     SIGNAL 1 IS RETIRED as of 2026-09-06. PLAN-459.01 gave
+#                     every member a `src/self_test.rs`, so all 28 now depend
+#                     on `apkaudio-contracts` and all 28 carry at least three
+#                     tests. What signal 1 was really measuring -- whether a
+#                     crate shares the house types on the WIRE -- is now read
+#                     off whether it uses `topics` / `device_publish` /
+#                     `agent_state`, not off the dependency line. Signal 5
+#                     still separates them: a self test is a floor, not a
+#                     test suite.
+#   6. Edition        was the sixth signal -- 11 crates on 2021, 12 on 2024 --
+#                     and it is now retired: every crate inherits 2024 from
+#                     `[workspace.package]` below, so this one cannot drift
+#                     again and a new crate does not get to choose.
+#
+# `apkaudio-MacLookup` is counted as A above and matches none of it: it is a
+# pure OUI lookup library with 21 tests and no bus surface, so signals 1, 2
+# and 4 do not apply to it. It is off-axis, not behind.
+#
+# The lane that holds all of this is `./.apk.scripts/check.sh comprotocols`.
+# It runs --all-features on purpose: `apkaudio-visa` keeps 7 tests behind its
+# `python` feature, and without that flag they compile nowhere. Since
+# PLAN-459.01 it also runs `check_selftest_census.py` FIRST -- pure Python,
+# milliseconds -- which asserts every member below still declares a self test
+# and is still in the orchestrator's roster. There is no baseline behind it:
+# a module without one has an input on the bus that does nothing.
+#
+# ONE TARGET DIRECTORY, TWO LOCKFILES. This workspace and `Core/` share
+# `/target` (`.cargo/config.toml` says why) and each keeps its own `Cargo.lock`.
+# Since the self-test roster, `Core/orchestrator` exchanges TYPES with the
+# members below, so a lockfile skew anywhere under `apkaudio-contracts` makes it
+# two compiled units and the roster stops compiling -- with a message that names
+# neither the lockfile nor the workspace. Read the note in `.cargo/config.toml`
+# before reaching for `cargo update` in either.
+
+# ── The four topic keys, and who actually reads them ───────────────────────
+#
+# Signal 4 above says Generation A declares a topic quad in `config.ini` --
+# topic / topic_listen / topic_publish / topic_ignore -- for keys nothing
+# reads. That was measured by looking inside each crate, and inside the crate
+# it is true: of the 23 members, exactly one reads any of these keys.
+#
+# It is NOT true that nothing reads them. Two publishers serialize the WHOLE
+# file onto the bus, so every key in it becomes a public claim:
+#
+#   orchestrator/src/mqtt.rs   walks this directory, parses each config.ini,
+#     and publishes it RETAINED to `<topic>/config` -- plus `<topic>/status`
+#     and `<topic>/host`. It is the one reader of `topic`, via
+#     `sect.get("topic")`, defaulting to APK.audio/System/Protocols/<suffix>.
+#   ProtocolConfigDisplay.jsx  fetches the same file over APK:OS/server.py's
+#     /api/config and republishes it RETAINED to APK.audio/System/Config/<proto>.
+#     server.py pins `parser.optionxform = str` for exactly this reason.
+#
+# And on the far side of the bus the shell reads three of the four back:
+#
+#   DataBus/ledger/bus-ledger.js  lifts topic_listen / topic_publish /
+#     topic_ignore out of the retained payload onto the agent record.
+#   DataBus/mount-db/mount-db.js  renders `listen` as the agent's Listening
+#     column. DataBus/street/bus-street.js uses topic_listen as the far kerb --
+#     which agent a message in flight is aimed at.
+#
+# So a declared key is not inert: it is the shell being told what this agent
+# subscribes to. Thirteen crates declared `topic_listen` while linking no MQTT
+# client at all, and the display believed every one of them. That is worse than
+# dead config -- it is a false statement rendered as fact, and `apkaudio-ptp`
+# showed the cost twice over: it declared `/pub` and publishes to
+# `/Agent/*` and `/Device/*`, so the true tree was invisible and the false one
+# was on screen.
+#
+# THE RULE, unchanged from `apkaudio-printers/config.ini` and now enforceable:
+# declare a key only where a named function loads it, and name that function
+# in the file beside the key. What survived the 2026-08-29 sweep:
+#
+#   topic          every crate that has one -- orchestrator/src/mqtt.rs reads it
+#   topic_publish  apkaudio-sql only -- agent.rs:89, used at agent.rs:421
+#   topic_listen   nowhere. Removed from all 14 crates that declared it.
+#   topic_ignore   nowhere. Removed from all 14.
+#   topic_device   nowhere. Removed from apkaudio-midi and apkaudio-visa.
+#
+# mount-db.js already renders the empty case correctly and says so in its own
+# comment: an agent with no topic_listen "is not listening for commands -- it
+# only ever talks. Saying '-' is a fact about the agent, not a gap in the
+# display." Removing the key does not blank a display; it stops one lying.
+
+[workspace.package]
+edition = "2024"
+
+[workspace]
+resolver = "2"
+members = [
+    "RUNNER",
+    "../../APK:plugin:AES70/SRC",
+    "../../APK:plugin:DANTE/SRC",
+    "../../APK:plugin:MILAN/SRC",
+    "../../APK:plugin:SOUNDCARD_IN/SRC",
+    "../../APK:plugin:SOUNDCARD_OUT/SRC",
+    "../../APK:plugin:PTP/SRC",
+    "../../APK:plugin:DNSSD/SRC",
+    "../../APK:plugin:PRINTERS/SRC",
+    "../../APK:plugin:RAVENNA/SRC",
+    "../../APK:plugin:SAP/SRC",
+    "../../APK:data:INSTRUMENTS/SRC",
+    "../../APK:data:ESP32/SRC",
+    "../../APK:data:NETWORK/SRC",
+    "../../APK:plugin:PROBES/SRC",
+    "../../APK:plugin:VENDORS/SRC/Apple/Discovery:AppleTV",
+    "../../APK:plugin:VENDORS/SRC/Google/Discovery:ChromeCast",
+    "../../APK:plugin:VENDORS/SRC/Sony/Discovery:PlayStation",
+    "../../APK:plugin:VENDORS/SRC/Netgear/apkaudio-netgear",
+    "../../APK:plugin:VENDORS/SRC/TRENDnet/apkaudio-trendnet",
+    "../../APK:plugin:VENDORS/SRC/Netbox/apkaudio-netbox",
+    "../../APK:lib:MAC_LOOKUP/SRC",
+    "../../APK:lib:EMBER/SRC",
+    "../../APK:plugin:MIDI/SRC",
+    "../../APK:lib:MQTT/SRC",
+    "../../APK:lib:NCP/SRC",
+    "../../APK:plugin:NMOS/SRC/NMOS",
+    "../../APK:plugin:NMOS/SRC/NMOS_CONTROL",
+    "../../APK:plugin:OSC/SRC",
+    "../../APK:lib:SMPTE2138/SRC",
+    "../../APK:lib:SNMP/SRC",
+    "../../APK:plugin:SQL/SRC",
+    "../../APK:plugin:VISA/SRC",
+]

@@ -1,0 +1,69 @@
+# APK:plugins:Build — the plugin image, and every plugin container by node role.
+#     docker compose -f 'APK:PODS/POD:APK/APK:plugins:Build/Docker/docker-compose.yml' --profile build build
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:APK/APK:plugins:Build/Docker/docker-compose.yml' up -d
+#
+# A TERMINAL NODE DECLARES ITS ROLE, NOT ITS PLUGINS (audit §10.3). The roles:
+#   audio LAN listener  COMPOSE_PROFILES=discovery,l2
+#   instrument bench    COMPOSE_PROFILES=instruments,control
+#   the lot             COMPOSE_PROFILES=discovery,l2,sound,control,vendors,instruments
+# plus two opt-in profiles that need a value before they do anything:
+#   switches            APK_NETGEAR_HOST / APK_TRENDNET_HOST, one container each
+#   netbox-sync         the one-shot writer; needs NETBOX_API_TOKEN_WRITE
+#   puck                the SpaceNavigator; needs the device plugged in
+# desktop-monitor carries NO profile and starts with every role.
+# `instruments` holds nothing YET: visa is still inside the orchestrator, and
+# rs232 has no headless entry point (PLAN-3316.01 steps 6.5 and 6.6).
+#
+# PATHS: this file is four rungs below the repo root (APK:PODS/POD:APK/<stack>/
+# Docker/). An included file resolves its OWN relative paths, which is why every
+# plugin is `include:`d rather than passed as another `-f`.
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+# One file per container, one folder per file, at the pod root.
+include:
+  - path: "../../APK:plugin:DANTE/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:RAVENNA/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:SAP/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:DNSSD/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:PRINTERS/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:NMOS/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:APPLETV/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:CHROMECAST/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:PLAYSTATION/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:MILAN/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:PTP/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:SOUNDCARD_IN/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:SOUNDCARD_OUT/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:NETBOX/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:NETGEAR/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:TRENDNET/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:OSC/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:MIDI/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:AES70/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:DESKTOP_MONITOR/Docker/docker-compose.yml"
+  - path: "../../APK:plugin:SPACENAVIGATOR/Docker/docker-compose.yml"
+
+services:
+  # BUILD-ONLY entries, behind a profile nothing runs by role: they exist so
+  # `--profile build build` produces both images once, without starting a
+  # container. The plugin stacks also carry the build (via plugin-base.yml), so
+  # an `up --build` of one stack alone still works — it just hits this cache.
+  plugins-image:
+    build:
+      context: "../../../.."
+      dockerfile: "APK:PODS/POD:APK/APK:plugins:Build/Docker/Dockerfile"   # relative to the context
+      target: plugins
+    image: apk-plugins:local
+    profiles: [build]
+    command: ["true"]
+
+  plugins-python-image:
+    build:
+      context: "../../../.."
+      dockerfile: "APK:PODS/POD:APK/APK:plugins:Build/Docker/Dockerfile"
+      target: plugins-python
+    image: apk-plugins-python:local
+    profiles: [build]
+    command: ["true"]
