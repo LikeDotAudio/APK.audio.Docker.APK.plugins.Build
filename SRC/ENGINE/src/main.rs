@@ -3,6 +3,8 @@
 //! `apk-discovery-engine` — Network device search, reporting, and dynamic plugin supervisor.
 
 mod http_server;
+#[path = "Killer.rs"]
+pub mod killer;
 mod launcher;
 mod mdns;
 mod net_utils;
@@ -12,6 +14,7 @@ mod sap;
 pub mod scanner;
 pub mod state;
 
+pub use killer::Killer;
 use launcher::Launcher;
 use mdns::MdnsDiscovered;
 use ptp::PtpDiscovered;
@@ -34,7 +37,7 @@ pub enum DiscoveryMsg {
     Tick,
 }
 
-fn update_health_stamp() {
+pub fn update_health_stamp() {
     let path = std::env::var("APK_PLUGIN_HEALTH_FILE")
         .unwrap_or_else(|_| "/tmp/apk-plugin.alive".to_string());
     if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
@@ -140,6 +143,7 @@ fn main() {
     println!("⏱️  Active discovery circling interval: {}s", circling_interval);
 
     let (reporter, mut connection) = Reporter::new(&host, port);
+    let reporter = Arc::new(reporter);
 
     // Keep MQTT connection alive in a background thread
     std::thread::Builder::new()
@@ -151,7 +155,11 @@ fn main() {
         })
         .expect("spawn mqtt conn thread");
 
-    let mut launcher = Launcher::with_grave(compose_file.clone(), inactivity_secs, grave_secs);
+    let launcher = Arc::new(Mutex::new(Launcher::with_grave(
+        compose_file.clone(),
+        inactivity_secs,
+        grave_secs,
+    )));
 
     // Initialize shared state store
     let state = Arc::new(Mutex::new(DiscoveryState::new(
@@ -167,7 +175,7 @@ fn main() {
     // Populate initial plugin states
     {
         let mut st = state.lock().unwrap();
-        st.plugins = launcher.status_snapshot();
+        st.plugins = launcher.lock().unwrap().status_snapshot();
     }
 
     let (tx, rx): (Sender<DiscoveryMsg>, Receiver<DiscoveryMsg>) = channel();
@@ -229,6 +237,21 @@ fn main() {
             }
         })
         .expect("spawn ticker");
+
+    // 7. Start Merciless Killer Sentinel (active device liveness watchdog & container executioner)
+    let killer_interval = std::env::var("APK_KILLER_INTERVAL_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(2);
+    let docker = launcher.lock().unwrap().docker();
+    let killer = Arc::new(Killer::new(
+        Arc::clone(&state),
+        Arc::clone(&reporter),
+        Arc::clone(&launcher),
+        docker,
+        killer_interval,
+    ));
+    killer.start_sentinel();
 
     reporter.publish_heartbeat();
     let initial_counters = state.lock().unwrap().get_counters();
@@ -316,10 +339,12 @@ fn main() {
                 }
 
                 // 4. Auto-launch PTP plugin container if not running!
-                if let Some(ev) = launcher.on_traffic_seen("ptp", &format!("PTP packet from {}", ptp.source_ip)) {
+                let ev_opt = launcher.lock().unwrap().on_traffic_seen("ptp", &format!("PTP packet from {}", ptp.source_ip));
+                if let Some(ev) = ev_opt {
                     reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                    let plugins = launcher.lock().unwrap().status_snapshot();
                     let mut st = state.lock().unwrap();
-                    st.plugins = launcher.status_snapshot();
+                    st.plugins = plugins;
                     st.add_event("launcher", "ptp", &format!("Auto-launched container {} triggered by {}", ev.container_name, ev.reason), json!({"service": ev.service_name, "action": ev.action}));
                 }
 
@@ -355,10 +380,12 @@ fn main() {
                     );
                 }
 
-                if let Some(ev) = launcher.on_traffic_seen("sap", &format!("SAP session '{}' from {}", sap.session_name, sap.source_ip)) {
+                let ev_opt = launcher.lock().unwrap().on_traffic_seen("sap", &format!("SAP session '{}' from {}", sap.session_name, sap.source_ip));
+                if let Some(ev) = ev_opt {
                     reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                    let plugins = launcher.lock().unwrap().status_snapshot();
                     let mut st = state.lock().unwrap();
-                    st.plugins = launcher.status_snapshot();
+                    st.plugins = plugins;
                     st.add_event("launcher", "sap", &format!("Auto-launched container {} triggered by {}", ev.container_name, ev.reason), json!({"service": ev.service_name, "action": ev.action}));
                 }
 
@@ -394,13 +421,15 @@ fn main() {
                     );
                 }
 
-                if let Some(ev) = launcher.on_traffic_seen(
+                let ev_opt = launcher.lock().unwrap().on_traffic_seen(
                     &mdns.plugin_token,
                     &format!("mDNS service {} from {}", mdns.service_type, mdns.source_ip),
-                ) {
+                );
+                if let Some(ev) = ev_opt {
                     reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                    let plugins = launcher.lock().unwrap().status_snapshot();
                     let mut st = state.lock().unwrap();
-                    st.plugins = launcher.status_snapshot();
+                    st.plugins = plugins;
                     st.add_event("launcher", &mdns.plugin_token, &format!("Auto-launched container {} triggered by {}", ev.container_name, ev.reason), json!({"service": ev.service_name, "action": ev.action}));
                 }
 
@@ -437,10 +466,11 @@ fn main() {
                 //    the idle timer.
                 for rec in &deaths {
                     if let Some(service) = &rec.orphaned_service {
-                        if let Some(ev) = launcher.on_source_death(
+                        let ev_opt = launcher.lock().unwrap().on_source_death(
                             service,
                             &format!("last {} source died: {}", rec.kind, rec.label),
-                        ) {
+                        );
+                        if let Some(ev) = ev_opt {
                             reporter.publish_lifecycle(
                                 &ev.service_name,
                                 &ev.container_name,
@@ -460,7 +490,8 @@ fn main() {
 
                 // 3. Read back what Docker really thinks of every plugin we
                 //    believe is running, and execute the dead ones.
-                for ev in launcher.watchdog() {
+                let watchdog_events = launcher.lock().unwrap().watchdog();
+                for ev in watchdog_events {
                     reporter.publish_lifecycle(
                         &ev.service_name,
                         &ev.container_name,
@@ -478,7 +509,7 @@ fn main() {
 
                 // 4. Check for idle plugins to reap — quiet is not dead, so
                 //    these are stopped politely and kept on disk.
-                let stopped = launcher.reap_idle();
+                let stopped = launcher.lock().unwrap().reap_idle();
                 for ev in stopped {
                     reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
                     let mut st = state.lock().unwrap();
@@ -486,9 +517,10 @@ fn main() {
                 }
 
                 // Update state snapshots & publish counters
+                let plugins = launcher.lock().unwrap().status_snapshot();
                 let counters = {
                     let mut st = state.lock().unwrap();
-                    st.plugins = launcher.status_snapshot();
+                    st.plugins = plugins;
                     st.update_network_info();
                     st.get_counters()
                 };

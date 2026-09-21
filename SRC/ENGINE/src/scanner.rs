@@ -212,7 +212,9 @@ impl Scanner {
             let prefix = format!("{}.{}.{}.", octets[0], octets[1], octets[2]);
 
             // Quick multi-threaded sweep of local /24 subnet for open instrument ports
-            let open_ips = sweep_subnet_ports(&prefix, &[5025, 111, 80]);
+            // Note: Port 111 (RPC portmapper) must NOT be probed with bare TCP connects
+            // as it exhausts link state on E5810 gateways.
+            let open_ips = sweep_subnet_ports(&prefix, &[5025, 80]);
             for ip in open_ips {
                 if !is_ignored_ip(&ip) && !candidate_ips.contains(&ip) {
                     candidate_ips.push(ip);

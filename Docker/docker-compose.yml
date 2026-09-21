@@ -84,6 +84,7 @@ services:
       - NET_RAW
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ../../../../target-bookworm/release/apk-discovery-engine:/usr/local/bin/apk-discovery-engine:ro
     environment:
       APK_DISCOVERY_HTTP_PORT: ${APK_DISCOVERY_HTTP_PORT:-8120}
       # Silence past this and a discovered thing is dead: erased from the

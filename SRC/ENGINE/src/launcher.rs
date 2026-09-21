@@ -201,8 +201,13 @@ impl Launcher {
         launcher.register("osc", "Plugin-OSC");
         launcher.register("playstation", "Plugin-PLAYSTATION");
         launcher.register("milan", "Plugin-MILAN");
+        launcher.register("visa", "Plugin-VISA");
 
         launcher
+    }
+
+    pub fn docker(&self) -> Arc<dyn Docker> {
+        Arc::clone(&self.docker)
     }
 
     pub fn register(&mut self, service_name: &str, container_name: &str) {
