@@ -48,6 +48,13 @@ pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool 
         return false;
     }
 
+    // Special check for VXI-11 VISA instruments
+    if protocol == "visa" || protocol == "scpi" {
+        if crate::scanner::check_vxi11_udp(clean_ip).is_some() {
+            return true;
+        }
+    }
+
     // 1. If explicit port provided, attempt TCP connect with a fast timeout
     if let Some(p) = port {
         if p > 0 {
@@ -55,7 +62,7 @@ pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool 
             if let Ok(mut addrs) = addr_str.to_socket_addrs() {
                 if let Some(sa) = addrs.next() {
                     if let Ok(mut stream) = TcpStream::connect_timeout(&sa, Duration::from_millis(350)) {
-                        if p == 5025 || protocol == "visa" {
+                        if p == 5025 {
                             let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
                             let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
                             if stream.write_all(b"*IDN?\n").is_ok() {
@@ -74,7 +81,7 @@ pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool 
 
     // 2. Protocol-specific common probe ports
     let candidate_ports: &[u16] = match protocol {
-        "visa" | "scpi" => &[5025, 111, 80],
+        "visa" | "scpi" => &[5025, 1024, 80],
         "appletv" => &[7000, 5000, 80],
         "chromecast" => &[8008, 8009],
         "dante" => &[4321, 8700, 80],

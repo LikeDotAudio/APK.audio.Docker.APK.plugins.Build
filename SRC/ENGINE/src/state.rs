@@ -510,10 +510,16 @@ impl DiscoveryState {
         for key in dead_devices {
             if let Some(d) = self.devices.remove(&key) {
                 let silent = now.saturating_sub(d.last_seen);
-                let mut topics = vec![
-                    format!("APK.audio/Discovery/{}/{}", d.protocol, d.id),
-                    format!("APK.audio/Discovery/{}/{}:{}", d.protocol, d.protocol, d.id),
-                ];
+                // The one presence topic this device owns, named by the D2
+                // contract — the same derivation `report_device` publishes
+                // under, so a death erases exactly what a sighting wrote. It
+                // used to list two guessed spellings, which is the same bug
+                // seen from the other end.
+                let mut topics = vec![format!(
+                    "APK.audio/Discovery/{}/{}",
+                    d.protocol,
+                    crate::reporter::presence_device_id(&d)
+                )];
                 // The VISA tree the reporter mirrors into goes with it.
                 if d.protocol == "visa" && !d.model.is_empty() && !d.serial.is_empty() {
                     let base = format!(
@@ -1109,9 +1115,21 @@ mod tests {
         let d = &deaths[0];
         assert_eq!(d.kind, "device");
         assert!(d.orphaned_service.is_none(), "devices own no plugin container");
-        // Presence, canonical and the whole mirrored VISA leaf set are erased.
-        assert!(d.topics.contains(&"APK.audio/Discovery/visa/scope-1".to_string()));
-        assert!(d.topics.contains(&"APK.audio/Discovery/visa/visa:scope-1".to_string()));
+        // ONE presence topic, named by the D2 contract — serial wins, so the
+        // id is the serial and not this engine's `{model}-{serial}` spelling.
+        // Two spellings here is the duplicate-34401A bug seen from the erase
+        // side: it would leave the real row behind while clearing invented ones.
+        assert_eq!(
+            d.topics.iter().filter(|t| t.starts_with("APK.audio/Discovery/")).count(),
+            1,
+            "a device owns exactly one presence topic: {:?}",
+            d.topics
+        );
+        assert!(
+            d.topics.contains(&"APK.audio/Discovery/visa/visa:MY123".to_string()),
+            "erases the D2 topic the sighting wrote: {:?}",
+            d.topics
+        );
         assert!(d
             .topics
             .iter()

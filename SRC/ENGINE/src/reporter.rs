@@ -66,6 +66,39 @@ fn iso_now() -> String {
     )
 }
 
+/// A `DiscoveryPresence` body: the three keys, and nothing else.
+///
+/// PLAN-3318.01, twin of `contracts/*/discovery_presence.*`. `online` decides
+/// which of the two stamps carries the time — a reader takes the device to be
+/// up when `lastOnline` is later than `lastOffline`.
+fn presence_document(online: bool) -> String {
+    let now = iso_now();
+    let payload = if online {
+        json!({ "lastOnline": now, "lastOffline": null, "lastDiscovered": now })
+    } else {
+        json!({ "lastOnline": null, "lastOffline": now, "lastDiscovered": now })
+    };
+    payload.to_string()
+}
+
+/// The D2 device id for a scanned instrument — `apkaudio_contracts::identity`,
+/// never a local spelling of it.
+///
+/// THIS ENGINE USED TO DERIVE ITS OWN (`{model}-{serial}`, lowercased) and so
+/// filed the same instrument the VISA hunter had already published under a
+/// second name; the contract exists to stop exactly that, and says so: "Two
+/// agents deriving different IDs for one instrument recreates the
+/// duplicate-34401A bug — so this is a contract."
+pub fn presence_device_id(device: &crate::scanner::DiscoveredDevice) -> String {
+    apkaudio_contracts::identity::device_id_for(
+        &device.protocol,
+        Some(device.serial.as_str()),
+        Some(device.resource.as_str()),
+        Some(device.make.as_str()),
+        Some(device.model.as_str()),
+    )
+}
+
 impl Reporter {
     pub fn new(host: &str, port: u16) -> (Self, Connection) {
         let mut opts = MqttOptions::new("apk-discovery-engine", host, port);
@@ -90,26 +123,21 @@ impl Reporter {
         (Self { client }, conn)
     }
 
-    /// Report presence for a discovered device (PLAN-3318.01 standard with IP enrichment).
-    pub fn report_presence(&self, protocol: &str, device_id: &str, ip: Option<&str>) {
+    /// Report presence for a discovered device (PLAN-3318.01).
+    ///
+    /// EXACTLY THREE KEYS, and that is the contract rather than a style. A
+    /// `DiscoveryPresence` document is a device's STATUS and nothing else;
+    /// `parse_presence` returns None for "a body carrying any key beyond the
+    /// three", so the `ip`/`resource`/`addresses` this used to add did not
+    /// enrich the document — they made every conforming reader discard it and
+    /// then be unable to say whether the device was up. Identity is the topic
+    /// path, and the address belongs in the `_event` stream and the
+    /// `System/Protocols/…` mirror, both of which already carry it.
+    pub fn report_presence(&self, protocol: &str, device_id: &str, _ip: Option<&str>) {
         let topic = format!("APK.audio/Discovery/{protocol}/{device_id}");
-        let now = iso_now();
-        let mut payload = json!({
-            "lastOnline": now,
-            "lastOffline": null,
-            "lastDiscovered": now,
-        });
-        if let Some(addr) = ip {
-            if !addr.is_empty() {
-                payload["ip"] = json!(addr);
-                payload["resource"] = json!(addr);
-                payload["addresses"] = json!(addr);
-            }
-        }
-
         let _ = self
             .client
-            .try_publish(topic, QoS::AtLeastOnce, true, payload.to_string());
+            .try_publish(topic, QoS::AtLeastOnce, true, presence_document(true));
     }
 
     /// Publish detailed live discovery event
@@ -135,46 +163,35 @@ impl Reporter {
             .try_publish(topic, QoS::AtLeastOnce, false, payload.to_string());
     }
 
+    /// Publish one scanned instrument.
+    ///
+    /// ONE PRESENCE TOPIC, DERIVED BY THE CONTRACT. This used to publish the
+    /// same fat document twice — once at `Discovery/{proto}/{id}` and again at
+    /// `Discovery/{proto}/{proto}:{id}` — under an id this engine made up
+    /// (`{model}-{serial}`, lowercased). The VISA hunter had already published
+    /// the same instrument at the D2 id, so one 33220A appeared three times on
+    /// the bus: twice from here under a name nothing else used, once from the
+    /// hunter under the right one.
+    ///
+    /// The detail that used to ride on the presence topic has not been lost —
+    /// it never belonged there. It goes out on the `_event` stream below and
+    /// into the `System/Protocols/visa/Device/…` mirror, which is where a
+    /// reader looks for make, model, firmware and the resource string.
     pub fn report_device(&self, device: &crate::scanner::DiscoveredDevice) {
-        let topic = format!("APK.audio/Discovery/{}/{}", device.protocol, device.id);
+        let device_id = presence_device_id(device);
+        let topic = format!("APK.audio/Discovery/{}/{}", device.protocol, device_id);
         let now = iso_now();
         let status_str = if device.is_online { "identified" } else { "unresponsive" };
-        let payload = json!({
-            "id": device.id,
-            "deviceId": format!("{}:{}", device.protocol, device.id),
-            "protocol": device.protocol,
-            "family": device.family,
-            "make": device.make,
-            "model": device.model,
-            "serial": device.serial,
-            "firmware": device.firmware,
-            "rawIdn": device.raw_idn,
-            "resource": device.resource,
-            "address": device.ip,
-            "addresses": [device.ip],
-            "ip": device.ip,
-            "port": device.port,
-            "status": status_str,
-            "lastOnline": if device.is_online { Some(now.clone()) } else { None },
-            "lastOffline": if !device.is_online { Some(now.clone()) } else { None },
-            "lastDiscovered": now.clone(),
-        });
 
-        // 1. Primary discovery presence topic
-        let _ = self
-            .client
-            .try_publish(&topic, QoS::AtLeastOnce, true, payload.to_string());
-
-        // 2. Canonical topic with {proto}:{id} prefix
-        let canon_topic = format!(
-            "APK.audio/Discovery/{}/{}:{}",
-            device.protocol, device.protocol, device.id
+        // 1. The presence document: three keys, per PLAN-3318.01.
+        let _ = self.client.try_publish(
+            &topic,
+            QoS::AtLeastOnce,
+            true,
+            presence_document(device.is_online),
         );
-        let _ = self
-            .client
-            .try_publish(&canon_topic, QoS::AtLeastOnce, true, payload.to_string());
 
-        // 3. VISA System Protocols topic tree (for orchestrator & legacy consumers)
+        // 2. VISA System Protocols topic tree (for orchestrator & legacy consumers)
         if device.protocol == "visa" && !device.model.is_empty() && !device.serial.is_empty() {
             let base = format!(
                 "APK.audio/System/Protocols/visa/Device/{}/{}/{}",
@@ -206,17 +223,25 @@ impl Reporter {
             );
         }
 
-        // 4. Live discovery event log
+        // 3. Live discovery event log — the full picture, ephemeral, where the
+        //    make/model/serial detail belongs.
         self.publish_event(
             &device.protocol,
             json!({
                 "action": if device.is_online { "device_online" } else { "device_offline" },
-                "deviceId": device.id,
-                "model": device.model,
+                "deviceId": device_id,
+                "id": device.id,
+                "protocol": device.protocol,
+                "family": device.family,
                 "make": device.make,
+                "model": device.model,
                 "serial": device.serial,
+                "firmware": device.firmware,
+                "rawIdn": device.raw_idn,
+                "resource": device.resource,
                 "ip": device.ip,
                 "port": device.port,
+                "status": status_str,
                 "timestamp": now,
             }),
         );
@@ -331,3 +356,78 @@ impl Reporter {
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scanner::DiscoveredDevice;
+
+    fn agilent_33220a() -> DiscoveredDevice {
+        DiscoveredDevice {
+            id: "33220a-my44044028".to_string(),
+            ip: "44.44.44.33".to_string(),
+            port: 5025,
+            protocol: "visa".to_string(),
+            family: "Generator".to_string(),
+            make: "Agilent Technologies".to_string(),
+            model: "33220A".to_string(),
+            serial: "MY44044028".to_string(),
+            firmware: "2.07-2.06-22-2".to_string(),
+            raw_idn: "Agilent Technologies,33220A,MY44044028,2.07-2.06-22-2".to_string(),
+            resource: "TCPIP0::44.44.44.33::5025::SOCKET".to_string(),
+            status: "identified".to_string(),
+            is_online: true,
+            first_seen: 100,
+            last_seen: 200,
+        }
+    }
+
+    /// The whole duplicate bug in one assertion.
+    ///
+    /// This engine used to file the instrument under `{model}-{serial}`
+    /// lowercased, while the VISA hunter published the same box at the D2 id.
+    /// One 33220A, two names, and the Discovered tab showed it twice. The id
+    /// here must be the serial the instrument reports, character for character,
+    /// because that is what the hunter derives and what the contract pins.
+    #[test]
+    fn the_device_id_is_the_contract_id_not_a_local_spelling() {
+        let id = presence_device_id(&agilent_33220a());
+        assert_eq!(id, "visa:MY44044028");
+        assert_ne!(id, "visa:33220a-my44044028", "the id this engine used to invent");
+        assert!(!id.contains("33220a"), "the model has no place in the identity");
+    }
+
+    /// Serial is what makes the instrument one of one. Without one, the
+    /// contract falls to the resource string rather than inventing a name.
+    #[test]
+    fn a_device_with_no_serial_falls_back_to_its_resource() {
+        let mut dev = agilent_33220a();
+        dev.serial = "  ".to_string();
+        assert_eq!(
+            presence_device_id(&dev),
+            "visa:TCPIP0::44.44.44.33::5025::SOCKET"
+        );
+    }
+
+    /// A presence document is a STATUS and nothing else — `parse_presence`
+    /// discards a body carrying any key beyond the three, so the ip/resource
+    /// this used to add made the document unreadable rather than richer.
+    #[test]
+    fn a_presence_document_carries_exactly_three_keys() {
+        for online in [true, false] {
+            let doc: serde_json::Value =
+                serde_json::from_str(&presence_document(online)).expect("valid JSON");
+            let keys: std::collections::BTreeSet<&str> =
+                doc.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(
+                keys,
+                ["lastDiscovered", "lastOffline", "lastOnline"]
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+            );
+            // Online iff lastOnline is set and lastOffline is not.
+            assert_eq!(doc["lastOnline"].is_string(), online);
+            assert_eq!(doc["lastOffline"].is_string(), !online);
+        }
+    }
+}
