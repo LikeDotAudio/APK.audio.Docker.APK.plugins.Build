@@ -57,6 +57,7 @@
 //! inside it is finding anything. Teaching a hunter to call `tick()` from its
 //! receive loop is the one-line change that closes the gap for that hunter.
 
+pub mod api;
 pub mod presence;
 pub mod republish;
 
@@ -151,6 +152,31 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
     // process; a group keeps the files compiled into it.
     let override_path = std::env::var("APK_PLUGIN_CONFIG").ok().filter(|_| plugins.len() == 1);
 
+    // THE STALL WINDOW IS READ HERE NOW, not below, because the API document
+    // publishes it beside `last_tick_age_s` — a reader cannot judge the age
+    // without the threshold, and a second `var()` call would be a second
+    // default to keep in step.
+    let stall_after = std::env::var("APK_PLUGIN_STALL_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(120);
+
+    // WHAT EVERY MODULE IN THIS PROCESS SAYS ABOUT ITSELF (`incoming/api`).
+    // Built ONCE, before the sessions, so every module reports the same broker,
+    // the same agents and the same start time — three sessions each reading the
+    // environment for themselves would eventually disagree about one of them.
+    let mut api_context = api::Context::from_environment(
+        host.clone(),
+        port,
+        broker_is_local(&host),
+        stall_after,
+        TICK,
+    );
+    api_context.agents = agents.iter().map(|(name, _)| name.to_string()).collect();
+    if let Some(path) = &override_path {
+        api_context.config_source = path.clone();
+    }
+
     // 1 + 2 + 3 + 4: one session per module, each on its own thread.
     let sessions: Vec<JoinHandle<()>> = plugins
         .iter()
@@ -169,7 +195,12 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
             if let Some((protocols, after)) = presence::settings_from_config(&ini_to_json(&config_text), plugin.token) {
                 presence::start(plugin.token, &host, port, protocols, after);
             }
-            spawn_session(plugin, &host, port, config_text)
+            // SIBLINGS ARE PER MODULE, so the clone is made here rather than
+            // shared: `nmos` must name `nmos_control` and not itself.
+            let mut context = api_context.clone();
+            context.siblings =
+                names.iter().filter(|n| **n != plugin.token).map(|n| n.to_string()).collect();
+            spawn_session(plugin, &host, port, config_text, context)
         })
         .collect();
 
@@ -186,11 +217,6 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
             });
         running.push((name, handle));
     }
-
-    let stall_after = std::env::var("APK_PLUGIN_STALL_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(120);
 
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -231,7 +257,13 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
 
 /// The one broker session: config on connect, the self-test inbox, the
 /// telemetry tick. Returns the handle the watchdog polls.
-fn spawn_session(plugin: &Plugin, host: &str, port: u16, config_text: String) -> JoinHandle<()> {
+fn spawn_session(
+    plugin: &Plugin,
+    host: &str,
+    port: u16,
+    config_text: String,
+    api_context: api::Context,
+) -> JoinHandle<()> {
     let token = plugin.token;
     let door = plugin.self_test;
 
@@ -300,6 +332,11 @@ fn spawn_session(plugin: &Plugin, host: &str, port: u16, config_text: String) ->
                     // store, and a subscription does not survive a clean session.
                     Event::Incoming(Packet::ConnAck(_)) => {
                         publish_config(&client, &topic, token, &config, broker_is_ours);
+                        // BESIDE THE CONFIG AND FOR THE SAME REASON: a broker
+                        // that lost its retained store has lost this too, and a
+                        // reader arriving after that would find the plugin
+                        // undescribed with nothing to tell it to ask.
+                        publish_api(&client, token, &api_context, &config, &register, &presence);
                         if let Ok(inbox) = baremetal_io::module_inbox(token) {
                             let _ = client.try_subscribe(inbox, QoS::AtLeastOnce);
                         }
@@ -313,6 +350,22 @@ fn spawn_session(plugin: &Plugin, host: &str, port: u16, config_text: String) ->
                                 set.insert(publish.topic.clone());
                             } else {
                                 set.remove(&publish.topic);
+                            }
+                            continue;
+                        }
+                        // `api_get` FIRST, and by its own test rather than
+                        // through self_test::input_for — that function is the
+                        // self-test vocabulary's, and teaching it a leaf that
+                        // has nothing to do with self tests would put the two
+                        // contracts in one table.
+                        // A RETAINED PRESS IS IGNORED, the rule `selftest_run`
+                        // already follows: twenty-six plugins re-describing
+                        // themselves on every broker restart is a publish storm
+                        // nobody asked for, and the description is retained
+                        // anyway so the reader already has it.
+                        if publish.topic.ends_with(&format!("/{}", baremetal_io::LEAF_API_GET)) {
+                            if !publish.retain {
+                                publish_api(&client, token, &api_context, &config, &register, &presence);
                             }
                             continue;
                         }
@@ -349,6 +402,35 @@ fn publish_config(client: &Client, topic: &str, token: &str, config: &Value, bro
         }
     }
     println!("📡 [{token}] config published retained to {topic}/config (+ /status=online)");
+}
+
+/// `<module>/incoming/api` — the whole self-description, retained.
+///
+/// THE LIVE HALF IS READ AT THE MOMENT OF PUBLISHING, inside the session thread
+/// that already holds both locks: the presence set and the engagement register
+/// are what make this a STATUS document rather than a manifest, and reading
+/// them anywhere else would need a second pair of locks for the same two facts.
+/// `try_publish`, never `publish`, for the reason the telemetry tick gives — a
+/// full queue must drop a description, not wedge the session that serves the
+/// self test.
+fn publish_api(
+    client: &Client,
+    token: &str,
+    context: &api::Context,
+    config: &Value,
+    register: &Mutex<Engagement>,
+    presence: &Mutex<BTreeSet<String>>,
+) {
+    let last = LAST_TICK.load(Ordering::Relaxed);
+    let live = api::Liveness {
+        last_tick_age_s: (last != 0).then(|| unix_now().saturating_sub(last)),
+        presence_online: presence.lock().unwrap_or_else(|e| e.into_inner()).len(),
+        engaged: register.lock().unwrap_or_else(|e| e.into_inner()).is_engaged(token),
+    };
+    let document = api::document(token, context, config, &live);
+    if let Ok((topic, retain)) = baremetal_io::module_api(token) {
+        let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, document.to_string());
+    }
 }
 
 /// Take the setpoint and put the withdrawal on the bus. The same steps as the

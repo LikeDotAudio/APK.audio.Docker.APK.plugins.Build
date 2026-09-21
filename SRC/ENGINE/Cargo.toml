@@ -1,0 +1,18 @@
+# apk-discovery-engine — network scanner, reporting, and dynamic plugin supervisor
+[package]
+name = "apk-discovery-engine"
+version = "0.1.0"
+edition.workspace = true
+
+[[bin]]
+name = "apk-discovery-engine"
+path = "src/main.rs"
+
+[dependencies]
+apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }
+apk-plugin-runner = { path = "../RUNNER" }
+rumqttc = "0.24"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = "0.6"
+libc = "0.2"

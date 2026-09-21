@@ -21,7 +21,7 @@ services:
   plugin-host:
     build: &plugin-build
       context: "../../../.."
-      dockerfile: "APK:PODS/POD:APK/APK:plugins:Build/Docker/Dockerfile"   # relative to the context
+      dockerfile: "PODS/POD:THICK/discovery/Docker/Dockerfile"   # relative to the context
       target: plugins
     image: apk-plugins:local
     restart: unless-stopped

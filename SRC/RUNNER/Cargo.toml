@@ -20,6 +20,6 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-apkaudio-contracts = { path = "../../../APK:BareMetal/SRC/contracts/rust" }
+apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }
 rumqttc = "0.24"
 serde_json = "1"

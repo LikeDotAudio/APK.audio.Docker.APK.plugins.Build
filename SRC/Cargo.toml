@@ -1,6 +1,6 @@
 # Communication-protocol crates workspace.
 # Previously these were members of the repo-root workspace; that workspace was
-# moved into APK:BareMetal/Core, and Cargo requires members to live below their root,
+# moved into BareMetal/Core, and Cargo requires members to live below their root,
 # so the protocol crates now form their own sibling workspace here.
 #
 # ONE TREE, AND THE MANIFEST SITS AT ITS ROOT. Until PLAN-3316.01 there were
@@ -12,13 +12,13 @@
 # expressible. The 15 crates that name their root say `workspace = ".."`.
 # Contracts are reached as `…/SRC/contracts/rust`, the one spelling Core,
 # komand and DataMigration also use: cargo keys a path package by its LEXICAL
-# path, so reaching the same directory through `APK:BareMetal/contracts` (a
+# path, so reaching the same directory through `BareMetal/contracts` (a
 # symlink to it) makes a second apkaudio-contracts and the Core lockfile
 # refuses both ("package collision in the lockfile").
 #
 # apkaudio-komand is NOT here: it is not a wire protocol but the definition plane
 # that translates GUI intent into vendor SCPI, so it now stands as its own
-# back end at APK:BareMetal/APK:audio:komand/ with its own workspace. Same rule as above —
+# back end at BareMetal/APK:audio:komand/ with its own workspace. Same rule as above —
 # living outside this directory, it could not have stayed a member.
 # ── Which generation is the house style ────────────────────────────────────
 #
@@ -136,35 +136,36 @@ edition = "2024"
 resolver = "2"
 members = [
     "RUNNER",
-    "../../APK:plugin:AES70/SRC",
-    "../../APK:plugin:DANTE/SRC",
-    "../../APK:plugin:MILAN/SRC",
-    "../../APK:plugin:SOUNDCARD_IN/SRC",
-    "../../APK:plugin:SOUNDCARD_OUT/SRC",
-    "../../APK:plugin:PTP/SRC",
-    "../../APK:plugin:DNSSD/SRC",
-    "../../APK:plugin:PRINTERS/SRC",
-    "../../APK:plugin:RAVENNA/SRC",
-    "../../APK:plugin:SAP/SRC",
-    "../../APK:data:INSTRUMENTS/SRC",
-    "../../APK:data:ESP32/SRC",
-    "../../APK:data:NETWORK/SRC",
-    "../../APK:plugin:APPLETV/SRC/Discovery:AppleTV",
-    "../../APK:plugin:CHROMECAST/SRC/Discovery:ChromeCast",
-    "../../APK:plugin:PLAYSTATION/SRC/Discovery:PlayStation",
-    "../../APK:plugin:NETGEAR/SRC/apkaudio-netgear",
-    "../../APK:plugin:TRENDNET/SRC/apkaudio-trendnet",
-    "../../APK:plugin:NETBOX/SRC/apkaudio-netbox",
-    "../../APK:lib:MAC_LOOKUP/SRC",
-    "../../APK:lib:EMBER/SRC",
-    "../../APK:plugin:MIDI/SRC",
-    "../../APK:lib:MQTT/SRC",
-    "../../APK:lib:NCP/SRC",
-    "../../APK:plugin:NMOS/SRC",
-    "../../APK:plugin:NMOS_CONTROL/SRC",
-    "../../APK:plugin:OSC/SRC",
-    "../../APK:lib:SMPTE2138/SRC",
-    "../../APK:lib:SNMP/SRC",
-    "../../APK:plugin:SQL/SRC",
-    "../../APK:plugin:VISA/SRC",
+    "ENGINE",
+    "../../plugin/plugin:AES70/SRC",
+    "../../plugin/plugin:DANTE/SRC",
+    "../../plugin/plugin:MILAN/SRC",
+    "../../plugin/plugin:SOUNDCARD_IN/SRC",
+    "../../plugin/plugin:SOUNDCARD_OUT/SRC",
+    "../../plugin/plugin:PTP/SRC",
+    "../../plugin/plugin:DNSSD/SRC",
+    "../../plugin/plugin:PRINTERS/SRC",
+    "../../plugin/plugin:RAVENNA/SRC",
+    "../../plugin/plugin:SAP/SRC",
+    "../../INSTRUMENTS",
+    "../../DATA/data:ESP32/SRC",
+    "../../DATA/data:NETWORK/SRC",
+    "../../plugin/plugin:APPLETV/SRC/Discovery:AppleTV",
+    "../../plugin/plugin:CHROMECAST/SRC/Discovery:ChromeCast",
+    "../../plugin/plugin:PLAYSTATION/SRC/Discovery:PlayStation",
+    "../../plugin/plugin:NETGEAR/SRC/apkaudio-netgear",
+    "../../plugin/plugin:TRENDNET/SRC/apkaudio-trendnet",
+    "../../plugin/plugin:NETBOX/SRC/apkaudio-netbox",
+    "../../LIBRARY/lib:MAC_LOOKUP/SRC",
+    "../../LIBRARY/lib:EMBER/SRC",
+    "../../plugin/plugin:MIDI/SRC",
+    "../../LIBRARY/lib:MQTT/SRC",
+    "../../LIBRARY/lib:NCP/SRC",
+    "../../plugin/plugin:NMOS/SRC",
+    "../../plugin/plugin:NMOS_CONTROL/SRC",
+    "../../plugin/plugin:OSC/SRC",
+    "../../LIBRARY/lib:SMPTE2138/SRC",
+    "../../LIBRARY/lib:SNMP/SRC",
+    "../../plugin/plugin:SQL/SRC",
+    "../../plugin/plugin:VISA/SRC",
 ]

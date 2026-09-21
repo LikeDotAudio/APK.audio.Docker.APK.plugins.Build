@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APK.audio — Discovery Engine Status</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%230b0b12' stroke='%2300e5ff' stroke-width='4'/><circle cx='45' cy='45' r='24' stroke='%2300e5ff' stroke-width='6' fill='none'/><line x1='62' y1='62' x2='82' y2='82' stroke='%23ff9000' stroke-width='8' stroke-linecap='round'/><circle cx='45' cy='45' r='6' fill='%2300ff66'/></svg>">
+  <style>
+    :root {
+      --ground: #0b0b12;
+      --panel: #141422;
+      --panel-alt: #1a1a2e;
+      --panel-hover: #222238;
+      --edge: #26263a;
+      --edge-bright: #3a3a58;
+      --ink: #e6e9ef;
+      --ink-dim: #8b93a1;
+      --ink-muted: #565d6d;
+      
+      --accent: #00e5ff;       /* Cyber Cyan */
+      --accent-glow: rgba(0, 229, 255, 0.18);
+      --orange: #ff9000;       /* Signal Orange */
+      --orange-glow: rgba(255, 144, 0, 0.18);
+      --ok: #00ff66;           /* Active Green */
+      --ok-glow: rgba(0, 255, 102, 0.18);
+      --warn: #ffb300;         /* Standby Yellow */
+      --bad: #ff5252;          /* Disabled Red */
+      --purple: #b388ff;       /* Protocol Purple */
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--ground);
+      color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--edge);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, var(--accent), var(--orange));
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      color: #0b0b12;
+      font-size: 16px;
+      letter-spacing: -1px;
+      box-shadow: 0 0 14px var(--accent-glow);
+    }
+
+    .brand-title h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: 0.5px;
+    }
+
+    .brand-title .subtitle {
+      font-size: 11px;
+      color: var(--ink-dim);
+      margin-top: 2px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      background: var(--edge);
+      color: var(--ink);
+      border: 1px solid var(--edge-bright);
+      padding: 7px 14px;
+      border-radius: 4px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+      text-decoration: none;
+    }
+
+    .btn:hover {
+      background: var(--edge-bright);
+      border-color: var(--ink-dim);
+    }
+
+    .btn-primary {
+      background: var(--orange);
+      color: #000;
+      border-color: var(--orange);
+      box-shadow: 0 0 10px var(--orange-glow);
+    }
+
+    .btn-primary:hover {
+      background: #ffa726;
+      border-color: #ffa726;
+    }
+
+    .btn-accent {
+      background: rgba(0, 229, 255, 0.12);
+      color: var(--accent);
+      border-color: rgba(0, 229, 255, 0.4);
+    }
+
+    .btn-accent:hover {
+      background: rgba(0, 229, 255, 0.2);
+      border-color: var(--accent);
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+      display: inline-block;
+      animation: pulse 2s infinite;
+    }
+
+    .pulse-dot.sweeping {
+      background: var(--orange);
+      box-shadow: 0 0 10px var(--orange);
+      animation: pulse 0.8s infinite;
+    }
+
+    .pulse-dot.offline {
+      background: var(--bad);
+      box-shadow: none;
+      animation: none;
+    }
+
+    @keyframes pulse {
+      0% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.15); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+
+    main {
+      padding: 24px;
+      max-width: 1540px;
+      margin: 0 auto;
+    }
+
+    /* KPI Summary Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      padding: 16px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .kpi-card::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--edge-bright);
+    }
+
+    .kpi-card.accent::after { background: var(--accent); }
+    .kpi-card.ok::after { background: var(--ok); }
+    .kpi-card.orange::after { background: var(--orange); }
+    .kpi-card.purple::after { background: var(--purple); }
+    .kpi-card.bad::after { background: var(--bad); }
+
+    .kpi-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--ink-dim);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--ink-dim);
+      margin-top: 6px;
+      word-break: break-all;
+    }
+
+    /* Tabs */
+    .tab-bar {
+      display: flex;
+      border-bottom: 1px solid var(--edge);
+      gap: 4px;
+      margin-bottom: 20px;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--ink-dim);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 18px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .tab-btn:hover {
+      color: var(--ink);
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+
+    .tab-count {
+      background: var(--edge);
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-size: 11px;
+      color: var(--ink);
+    }
+
+    .tab-btn.active .tab-count {
+      background: rgba(0, 229, 255, 0.2);
+      color: var(--accent);
+    }
+
+    .tab-content {
+      display: none;
+    }
+
+    .tab-content.active {
+      display: block;
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      padding: 12px 16px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .search-input {
+      background: var(--ground);
+      border: 1px solid var(--edge-bright);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 7px 12px;
+      border-radius: 4px;
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .search-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .filter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .filter-pill {
+      background: var(--ground);
+      border: 1px solid var(--edge);
+      color: var(--ink-dim);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 11px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+
+    .filter-pill:hover {
+      border-color: var(--ink-dim);
+      color: var(--ink);
+    }
+
+    .filter-pill.active {
+      background: rgba(0, 229, 255, 0.15);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* Tables */
+    .table-container {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      overflow-x: auto;
+      margin-bottom: 24px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    th {
+      background: var(--panel-alt);
+      color: var(--ink-dim);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--edge);
+      font-weight: 600;
+    }
+
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--edge);
+      font-size: 12px;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr:hover td {
+      background: var(--panel-hover);
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .badge-ok {
+      background: rgba(0, 255, 102, 0.12);
+      color: var(--ok);
+      border: 1px solid rgba(0, 255, 102, 0.3);
+    }
+
+    .badge-offline {
+      background: rgba(255, 82, 82, 0.12);
+      color: var(--bad);
+      border: 1px solid rgba(255, 82, 82, 0.3);
+    }
+
+    .badge-accent {
+      background: rgba(0, 229, 255, 0.12);
+      color: var(--accent);
+      border: 1px solid rgba(0, 229, 255, 0.3);
+    }
+
+    .badge-orange {
+      background: rgba(255, 144, 0, 0.12);
+      color: var(--orange);
+      border: 1px solid rgba(255, 144, 0, 0.3);
+    }
+
+    .badge-purple {
+      background: rgba(179, 136, 255, 0.12);
+      color: var(--purple);
+      border: 1px solid rgba(179, 136, 255, 0.3);
+    }
+
+    .badge-dying {
+      background: rgba(255, 179, 0, 0.12);
+      color: var(--warn);
+      border: 1px solid rgba(255, 179, 0, 0.3);
+    }
+
+    .badge-dead {
+      background: rgba(255, 82, 82, 0.16);
+      color: var(--bad);
+      border: 1px solid rgba(255, 82, 82, 0.45);
+    }
+
+    .badge-muted {
+      background: var(--edge);
+      color: var(--ink-dim);
+      border: 1px solid var(--edge-bright);
+    }
+
+    /* Cards Grid for Specs */
+    .specs-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+
+    .spec-card {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      padding: 18px;
+    }
+
+    .spec-card h3 {
+      margin: 0 0 12px 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .spec-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--edge);
+      font-size: 12px;
+    }
+
+    .spec-row:last-child {
+      border-bottom: none;
+    }
+
+    .spec-label {
+      color: var(--ink-dim);
+      font-weight: 600;
+      min-width: 130px;
+    }
+
+    .spec-val {
+      color: var(--ink);
+      text-align: right;
+      word-break: break-all;
+    }
+
+    /* Copy tooltip / toast */
+    .copyable {
+      cursor: pointer;
+      font-family: inherit;
+      color: var(--accent);
+      text-decoration: underline dotted;
+    }
+
+    .copyable:hover {
+      color: #fff;
+    }
+
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      color: var(--ink-dim);
+      font-size: 13px;
+    }
+
+    .empty-state-icon {
+      font-size: 32px;
+      margin-bottom: 8px;
+    }
+
+    /* Activity log */
+    .log-item {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--edge);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+    }
+
+    .log-item:hover {
+      background: var(--panel-hover);
+    }
+
+    .log-time {
+      color: var(--ink-dim);
+      font-size: 11px;
+      min-width: 145px;
+    }
+
+    .log-desc {
+      flex: 1;
+      color: var(--ink);
+    }
+
+    /* Notification Toast */
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--panel-alt);
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      padding: 10px 16px;
+      border-radius: 6px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+      z-index: 999;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <div class="brand-logo">APK</div>
+      <div class="brand-title">
+        <h1>Discovery Engine Status</h1>
+        <div class="subtitle">Autonomous Network Device Search · Passive Wire Listeners · Dynamic Plugin Supervisor</div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <div class="badge badge-ok" id="engine-status-badge">
+        <span class="pulse-dot" id="engine-dot"></span>
+        <span id="engine-status-text">ONLINE</span>
+      </div>
+
+      <button class="btn btn-primary" id="btn-sweep" onclick="triggerSweep()">
+        <span>⚡</span> <span id="sweep-btn-label">Sweep Network Now</span>
+      </button>
+
+      <button class="btn btn-accent" id="btn-refresh-toggle" onclick="toggleAutoRefresh()">
+        <span id="refresh-icon">🔄</span> <span id="refresh-label">Auto-Refresh: ON (3s)</span>
+      </button>
+
+      <a class="btn" href="/api/status" target="_blank">
+        <span>{ }</span> JSON API
+      </a>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- Top KPI Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card accent">
+        <div class="kpi-title">
+          <span>Discovered Devices</span>
+          <span>🎯</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-total-devices">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ok);" id="kpi-online-devices">(0 online)</span>
+        </div>
+        <div class="kpi-sub">Identified via SCPI, LXI, and VISA</div>
+      </div>
+
+      <div class="kpi-card ok">
+        <div class="kpi-title">
+          <span>Passive Wire Listeners</span>
+          <span>📻</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-listeners">3</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">Active</span>
+        </div>
+        <div class="kpi-sub">mDNS (5353) · PTP (319/320) · SAP (9875)</div>
+      </div>
+
+      <div class="kpi-card orange">
+        <div class="kpi-title">
+          <span>Supervised Plugins</span>
+          <span>🧩</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-active-plugins">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">/ 13 total</span>
+        </div>
+        <div class="kpi-sub">Auto-starts on wire traffic · Reaps idle</div>
+      </div>
+
+      <div class="kpi-card bad">
+        <div class="kpi-title">
+          <span>Deaths (Reaped)</span>
+          <span>💀</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-deaths">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--warn);" id="kpi-dying">0 going quiet</span>
+        </div>
+        <div class="kpi-sub" id="kpi-ttl">Dead after silence · TTL —</div>
+      </div>
+
+      <div class="kpi-card purple">
+        <div class="kpi-title">
+          <span>Circling Loop</span>
+          <span>⏱️</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-circling-status">30s</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--accent);" id="kpi-countdown">next in 30s</span>
+        </div>
+        <div class="kpi-sub" id="kpi-sweep-time">Last sweep: Initializing...</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>Host Coverage</span>
+          <span>🌐</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-arp-hosts">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">ARP hosts</span>
+        </div>
+        <div class="kpi-sub" id="kpi-subnets">Subnet: detecting...</div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchTab('tab-devices')">
+        <span>🎯 Discovered Devices (Found)</span>
+        <span class="tab-count" id="count-badge-devices">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-looking-for')">
+        <span>🔍 What It Is Looking For</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-plugins')">
+        <span>🧩 Supervised Plugins</span>
+        <span class="tab-count" id="count-badge-plugins">0/13</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-sniffers')">
+        <span>📻 Wire Listeners (mDNS / PTP / SAP)</span>
+        <span class="tab-count" id="count-badge-sniffers">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-graveyard')">
+        <span>💀 Graveyard (Died)</span>
+        <span class="tab-count" id="count-badge-deaths">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-events')">
+        <span>📋 Live Activity Log</span>
+        <span class="tab-count" id="count-badge-events">0</span>
+      </button>
+    </div>
+
+    <!-- Tab 1: Discovered Devices -->
+    <div id="tab-devices" class="tab-content active">
+      <div class="filter-bar">
+        <input type="text" id="device-search" class="search-input" placeholder="Search make, model, IP, serial, resource..." oninput="renderDevices()">
+        <div class="filter-pills">
+          <button class="filter-pill active" onclick="setProtocolFilter('all', this)">All Protocols</button>
+          <button class="filter-pill" onclick="setProtocolFilter('visa', this)">VISA / SCPI</button>
+          <button class="filter-pill" onclick="setProtocolFilter('online', this)">Online Only</button>
+        </div>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 50px;">Status</th>
+              <th>Make & Model</th>
+              <th>Family</th>
+              <th>IP & Port</th>
+              <th>VISA Resource String</th>
+              <th>Serial Number</th>
+              <th>Firmware</th>
+              <th>Raw *IDN? Response</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="devices-table-body">
+            <tr>
+              <td colspan="9">
+                <div class="empty-state">
+                  <div class="empty-state-icon">🔍</div>
+                  <div>Scanning local subnet and ARP table for SCPI & LXI devices...</div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 2: What It Is Looking For -->
+    <div id="tab-looking-for" class="tab-content">
+      <div class="specs-grid">
+        <!-- Active Circling Spec -->
+        <div class="spec-card">
+          <h3><span>🔄</span> Active Subnet & ARP Circler</h3>
+          <div class="spec-row">
+            <span class="spec-label">Scan Interval</span>
+            <span class="spec-val" id="spec-interval">30 seconds</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Monitored Subnets</span>
+            <span class="spec-val" id="spec-subnets">Auto-detected /24 host subnets</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Candidate Feeds</span>
+            <span class="spec-val">/proc/net/arp cache + Subnet port sweeper</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Probed Ports</span>
+            <span class="spec-val">
+              <span class="badge badge-accent">5025 (SCPI)</span>
+              <span class="badge badge-purple">111 (VXI-11)</span>
+              <span class="badge badge-orange">80 (HTTP LXI)</span>
+            </span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Target Families</span>
+            <span class="spec-val">Oscilloscopes, Generators, DMMs, Power Supplies, Gateways</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Identification</span>
+            <span class="spec-val">Synchronous <code>*IDN?\n</code> query + LXI HTTP title match</span>
+          </div>
+        </div>
+
+        <!-- Passive Wire Listeners Spec -->
+        <div class="spec-card">
+          <h3><span>📻</span> Passive Multicast Wire Listeners</h3>
+          <div class="spec-row">
+            <span class="spec-label">PTP IEEE 1588</span>
+            <span class="spec-val">UDP 319 (Event), 320 (General)<br><small style="color:var(--ink-dim);">224.0.1.129, 224.0.0.107, 224.0.1.130-132</small></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">SAP / AES67</span>
+            <span class="spec-val">UDP 9875<br><small style="color:var(--ink-dim);">224.2.127.254 (Global), 239.255.255.255 (Local)</small></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">mDNS / DNS-SD</span>
+            <span class="spec-val">UDP 5353<br><small style="color:var(--ink-dim);">224.0.0.251 (mDNS Multicast)</small></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Auto-Trigger</span>
+            <span class="spec-val">Automatically starts plugin container on traffic</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Auto-Reap</span>
+            <span class="spec-val">Stops idle plugin container after 300s of quiet network</span>
+          </div>
+        </div>
+
+        <!-- Engine Environment -->
+        <div class="spec-card">
+          <h3><span>⚙️</span> Engine Supervisor Runtime</h3>
+          <div class="spec-row">
+            <span class="spec-label">MQTT Broker</span>
+            <span class="spec-val" id="spec-broker">127.0.0.1:1883</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">HTTP Status Port</span>
+            <span class="spec-val" id="spec-http-port">:8120</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Compose Manifest</span>
+            <span class="spec-val" id="spec-compose">docker-compose.yml</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Engine Health</span>
+            <span class="spec-val"><span class="badge badge-ok">/tmp/apk-plugin.alive</span></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Ecosystem Standard</span>
+            <span class="spec-val">PLAN-3318.01 Discovery Presence</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Target mDNS Services Table -->
+      <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Target mDNS / DNS-SD Service Types Actively Monitored</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Service Type</th>
+              <th>Mapped Plugin</th>
+              <th>Service Description</th>
+              <th>Action on Detection</th>
+            </tr>
+          </thead>
+          <tbody id="mdns-targets-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 3: Supervised Plugins -->
+    <div id="tab-plugins" class="tab-content">
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Service</th>
+              <th>Container Name</th>
+              <th>Status</th>
+              <th>Docker Says</th>
+              <th>Last Traffic Seen</th>
+              <th>Uptime / Inactivity</th>
+              <th>Deaths</th>
+            </tr>
+          </thead>
+          <tbody id="plugins-table-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 4: Wire Listeners -->
+    <div id="tab-sniffers" class="tab-content">
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">mDNS Discovered Services</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Device / Service Name</th>
+              <th>Service Type</th>
+              <th>Plugin Token</th>
+              <th>Source IP</th>
+              <th>Last Seen</th>
+              <th>Liveness</th>
+            </tr>
+          </thead>
+          <tbody id="mdns-table-body">
+            <tr><td colspan="6" class="empty-state">No mDNS service announcements captured yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+        <div>
+          <h3 style="color: var(--ok); margin: 0 0 12px 0;">PTP Clocks Detected (IEEE 1588)</h3>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Clock Identity</th>
+                  <th>Domain</th>
+                  <th>Message</th>
+                  <th>Source IP</th>
+                  <th>Last Seen</th>
+                  <th>Liveness</th>
+                </tr>
+              </thead>
+              <tbody id="ptp-table-body">
+                <tr><td colspan="6" class="empty-state">No PTP packets captured yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="color: var(--orange); margin: 0 0 12px 0;">SAP Sessions Detected (AES67 / Ravenna)</h3>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Session Name</th>
+                  <th>Source IP</th>
+                  <th>SDP Preview</th>
+                  <th>Last Seen</th>
+                  <th>Liveness</th>
+                </tr>
+              </thead>
+              <tbody id="sap-table-body">
+                <tr><td colspan="5" class="empty-state">No SAP multicast sessions captured yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 5: Graveyard -->
+    <div id="tab-graveyard" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Everything that stopped answering. On death the entry leaves the live maps, every retained
+        MQTT topic it owned is erased from the broker, and — where it was the last source a plugin
+        was serving — that plugin's container is SIGKILLed and force-removed.
+      </p>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>What Died</th>
+              <th>Kind</th>
+              <th>Protocol</th>
+              <th>Address</th>
+              <th>Silent For</th>
+              <th>Died</th>
+              <th>Cause / Consequence</th>
+            </tr>
+          </thead>
+          <tbody id="deaths-table-body">
+            <tr><td colspan="7" class="empty-state">Nothing has died yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab 6: Live Activity Log -->
+    <div id="tab-events" class="tab-content">
+      <div class="table-container" id="events-log-container">
+        <div class="empty-state">No recent activity events recorded.</div>
+      </div>
+    </div>
+
+  </main>
+
+  <div id="toast">Copied to clipboard!</div>
+
+  <script>
+    let currentData = null;
+    let autoRefresh = true;
+    let refreshIntervalMs = 3000;
+    let refreshTimer = null;
+    let nextSweepCountdown = 30;
+    let countdownTimer = null;
+    let protocolFilter = 'all';
+
+    function formatRelativeTime(epochSecs) {
+      if (!epochSecs) return 'Never';
+      const now = Math.floor(Date.now() / 1000);
+      const diff = now - epochSecs;
+      if (diff < 3) return 'Just now';
+      if (diff < 60) return `${diff}s ago`;
+      if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+      return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m ago`;
+    }
+
+    function formatUptime(secs) {
+      if (!secs) return '0s';
+      const d = Math.floor(secs / 86400);
+      const h = Math.floor((secs % 86400) / 3600);
+      const m = Math.floor((secs % 3600) / 60);
+      const s = secs % 60;
+      if (d > 0) return `${d}d ${h}h ${m}m ${s}s`;
+      if (h > 0) return `${h}h ${m}m ${s}s`;
+      if (m > 0) return `${m}m ${s}s`;
+      return `${s}s`;
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.style.display = 'block';
+      setTimeout(() => { toast.style.display = 'none'; }, 2000);
+    }
+
+    function copyToClipboard(text) {
+      navigator.clipboard.writeText(text).then(() => {
+        showToast(`Copied: ${text}`);
+      }).catch(() => {
+        showToast(`Selected: ${text}`);
+      });
+    }
+
+    function switchTab(tabId) {
+      document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
+
+      event.currentTarget.classList.add('active');
+      const target = document.getElementById(tabId);
+      if (target) target.classList.add('active');
+    }
+
+    function setProtocolFilter(proto, btn) {
+      protocolFilter = proto;
+      document.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      renderDevices();
+    }
+
+    function triggerSweep() {
+      const btn = document.getElementById('btn-sweep');
+      const label = document.getElementById('sweep-btn-label');
+      label.textContent = 'Triggering Sweep...';
+      btn.disabled = true;
+
+      fetch('/api/scan', { method: 'POST' })
+        .then(r => r.json())
+        .then(data => {
+          showToast('Active network sweep initiated!');
+          label.textContent = 'Sweeping...';
+          fetchStatus();
+          setTimeout(() => {
+            btn.disabled = false;
+            label.textContent = 'Sweep Network Now';
+          }, 3000);
+        })
+        .catch(err => {
+          showToast('Failed to trigger sweep');
+          btn.disabled = false;
+          label.textContent = 'Sweep Network Now';
+        });
+    }
+
+    function toggleAutoRefresh() {
+      autoRefresh = !autoRefresh;
+      const label = document.getElementById('refresh-label');
+      const btn = document.getElementById('btn-refresh-toggle');
+      if (autoRefresh) {
+        label.textContent = 'Auto-Refresh: ON (3s)';
+        btn.classList.add('btn-accent');
+        startRefreshLoop();
+      } else {
+        label.textContent = 'Auto-Refresh: PAUSED';
+        btn.classList.remove('btn-accent');
+        clearInterval(refreshTimer);
+      }
+    }
+
+    function fetchStatus() {
+      fetch('/api/status')
+        .then(r => r.json())
+        .then(data => {
+          currentData = data;
+          updateUI(data);
+        })
+        .catch(err => {
+          console.error('Fetch error:', err);
+          document.getElementById('engine-status-text').textContent = 'OFFLINE';
+          document.getElementById('engine-dot').className = 'pulse-dot offline';
+        });
+    }
+
+    function updateUI(data) {
+      if (!data || !data.engine) return;
+
+      const engine = data.engine;
+      const stats = engine.stats || {};
+
+      // Engine status
+      const dot = document.getElementById('engine-dot');
+      const statusText = document.getElementById('engine-status-text');
+      if (engine.sweep_in_progress) {
+        dot.className = 'pulse-dot sweeping';
+        statusText.textContent = 'SWEEPING';
+      } else {
+        dot.className = 'pulse-dot';
+        statusText.textContent = 'ONLINE';
+      }
+
+      // KPIs
+      document.getElementById('kpi-total-devices').textContent = stats.total_devices || 0;
+      document.getElementById('kpi-online-devices').textContent = `(${stats.online_devices || 0} online)`;
+      document.getElementById('kpi-active-plugins').textContent = stats.active_plugins || 0;
+      document.getElementById('kpi-arp-hosts').textContent = engine.arp_entries_count || 0;
+      document.getElementById('kpi-deaths').textContent = stats.deaths_total || 0;
+      const dying = stats.dying_entries || 0;
+      const dyingEl = document.getElementById('kpi-dying');
+      dyingEl.textContent = dying > 0 ? `${dying} going quiet` : 'all answering';
+      dyingEl.style.color = dying > 0 ? 'var(--warn)' : 'var(--ok)';
+      document.getElementById('kpi-ttl').textContent =
+        `Dead after ${engine.presence_ttl_secs || 120}s silence · devices ${engine.device_ttl_secs || 120}s`;
+
+      if (engine.host_ips && engine.host_ips.length > 0) {
+        document.getElementById('kpi-subnets').textContent = `Host IPs: ${engine.host_ips.join(', ')}`;
+      }
+
+      if (engine.last_sweep_at) {
+        document.getElementById('kpi-sweep-time').textContent = `Last sweep: ${formatRelativeTime(engine.last_sweep_at)}`;
+      }
+
+      // Tab badges
+      document.getElementById('count-badge-devices').textContent = stats.total_devices || 0;
+      document.getElementById('count-badge-plugins').textContent = `${stats.active_plugins || 0}/${stats.total_plugins || 13}`;
+      const totalSniffers = (stats.mdns_services || 0) + (stats.ptp_clocks || 0) + (stats.sap_sessions || 0);
+      document.getElementById('count-badge-sniffers').textContent = totalSniffers;
+      document.getElementById('count-badge-events').textContent = (data.events || []).length;
+      document.getElementById('count-badge-deaths').textContent = (data.deaths || []).length;
+
+      // Specs in Tab 2
+      document.getElementById('spec-interval').textContent = `${engine.circling_interval_secs || 30} seconds`;
+      document.getElementById('spec-broker').textContent = `${engine.broker_host}:${engine.broker_port}`;
+      document.getElementById('spec-http-port').textContent = `:${engine.http_port}`;
+      document.getElementById('spec-compose').textContent = engine.compose_file;
+      if (data.what_looking_for && data.what_looking_for.active_circler) {
+        document.getElementById('spec-subnets').textContent = data.what_looking_for.active_circler.monitored_subnets.join(', ');
+      }
+
+      renderDevices();
+      renderPlugins(data.plugins);
+      renderMdnsTargets(data.what_looking_for ? data.what_looking_for.mdns_registered_services : []);
+      renderSniffers(data.mdns_services, data.ptp_clocks, data.sap_sessions);
+      renderDeaths(data.deaths);
+      renderEvents(data.events);
+    }
+
+    function renderDevices() {
+      if (!currentData || !currentData.devices) return;
+      const tbody = document.getElementById('devices-table-body');
+      const searchTerm = (document.getElementById('device-search').value || '').toLowerCase();
+
+      let filtered = currentData.devices.filter(d => {
+        if (protocolFilter === 'online' && !d.is_online) return false;
+        if (protocolFilter === 'visa' && d.protocol !== 'visa') return false;
+
+        if (searchTerm) {
+          const hay = `${d.make} ${d.model} ${d.serial} ${d.ip} ${d.resource} ${d.family}`.toLowerCase();
+          return hay.includes(searchTerm);
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="9">
+              <div class="empty-state">
+                <div class="empty-state-icon">🔎</div>
+                <div>No devices match the current filter or none discovered yet.</div>
+              </div>
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(d => {
+        const statusBadge = d.is_online
+          ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`
+          : `<span class="badge badge-offline">Offline</span>`;
+
+        let familyBadgeClass = 'badge-accent';
+        if (d.family === 'Scope') familyBadgeClass = 'badge-purple';
+        else if (d.family === 'Generator') familyBadgeClass = 'badge-orange';
+        else if (d.family === 'PowerSupply') familyBadgeClass = 'badge-ok';
+        else if (d.family === 'Multimeter') familyBadgeClass = 'badge-accent';
+
+        const rawIdnTrunc = d.raw_idn.length > 35 ? d.raw_idn.substring(0, 35) + '...' : d.raw_idn;
+
+        return `
+          <tr>
+            <td>${statusBadge}</td>
+            <td><strong>${d.make}</strong> ${d.model}</td>
+            <td><span class="badge ${familyBadgeClass}">${d.family || 'Instrument'}</span></td>
+            <td><code>${d.ip}:${d.port}</code></td>
+            <td>
+              <code class="copyable" onclick="copyToClipboard('${d.resource}')" title="Click to copy VISA resource string">${d.resource}</code>
+            </td>
+            <td><code>${d.serial || '—'}</code></td>
+            <td>${d.firmware || '—'}</td>
+            <td title="${d.raw_idn}"><small>${rawIdnTrunc || '—'}</small></td>
+            <td><small>${formatRelativeTime(d.last_seen)}</small></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // One cell that says whether an entry is still answering and how long it
+    // has before the reaper takes it. Entries come stamped by the engine.
+    function livenessCell(e) {
+      if (e.alive === false) {
+        return `<span class="badge badge-dead">DEAD</span>`;
+      }
+      if (e.dying) {
+        return `<span class="badge badge-dying">DYING · ${e.expires_in_secs}s left</span>`;
+      }
+      return `<span class="badge badge-ok">LIVE · ${e.expires_in_secs}s left</span>`;
+    }
+
+    function renderPlugins(plugins) {
+      if (!plugins) return;
+      const tbody = document.getElementById('plugins-table-body');
+      tbody.innerHTML = plugins.map(p => {
+        let statusBadge;
+        if (p.is_active) {
+          statusBadge = `<span class="badge badge-ok"><span class="pulse-dot"></span> RUNNING</span>`;
+        } else if (p.grave_secs_remaining) {
+          statusBadge = `<span class="badge badge-dead">BURIED · ${p.grave_secs_remaining}s</span>`;
+        } else {
+          statusBadge = `<span class="badge badge-muted">STOPPED / IDLE</span>`;
+        }
+
+        // What Docker itself reports, not what we hoped.
+        const st = p.docker_status || 'unknown';
+        let dockerBadge;
+        if (st === 'running' && p.health !== 'unhealthy') {
+          dockerBadge = `<span class="badge badge-ok">${st}</span>`;
+        } else if (st === 'absent' || !p.is_active) {
+          // Deliberately down — an idle-stopped or never-started plugin is not
+          // a fault. Red is reserved for a plugin that ought to be running.
+          const label = st === 'exited' ? `${st} (${p.exit_code})` : st;
+          dockerBadge = `<span class="badge badge-muted">${label}</span>`;
+        } else {
+          dockerBadge = `<span class="badge badge-dead">${st}${st === 'exited' ? ` (${p.exit_code})` : ''}</span>`;
+        }
+        if (p.health && p.health !== 'none') {
+          const hc = p.health === 'healthy' ? 'badge-ok' : 'badge-dead';
+          dockerBadge += ` <span class="badge ${hc}">${p.health}</span>`;
+        }
+        if (p.restart_count > 0) {
+          dockerBadge += ` <span class="badge badge-orange">${p.restart_count} restarts</span>`;
+        }
+
+        const lastSeen = p.last_seen_secs_ago !== null && p.last_seen_secs_ago !== undefined
+          ? `${p.last_seen_secs_ago}s ago`
+          : 'None yet';
+
+        const uptime = p.uptime_secs !== null && p.uptime_secs !== undefined
+          ? formatUptime(p.uptime_secs)
+          : '—';
+
+        const deaths = p.deaths > 0
+          ? `<span class="badge badge-dead">💀 ${p.deaths}</span><br><small style="color: var(--ink-dim);">${p.last_death_reason || ''}</small>`
+          : `<small style="color: var(--ink-dim);">none</small>`;
+
+        return `
+          <tr>
+            <td><strong>${p.service_name.toUpperCase()}</strong></td>
+            <td><code>${p.container_name}</code></td>
+            <td>${statusBadge}</td>
+            <td>${dockerBadge}</td>
+            <td>${lastSeen}</td>
+            <td>${uptime}</td>
+            <td>${deaths}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderDeaths(deaths) {
+      const tbody = document.getElementById('deaths-table-body');
+      if (!deaths || deaths.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Nothing has died yet.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = deaths.map(d => {
+        const orphan = d.orphaned_service
+          ? `<br><span class="badge badge-dead">executed Plugin-${d.orphaned_service.toUpperCase()}</span>`
+          : '';
+        return `
+          <tr>
+            <td><strong>${d.label || d.id}</strong></td>
+            <td><span class="badge badge-muted">${d.kind}</span></td>
+            <td><span class="badge badge-accent">${d.protocol}</span></td>
+            <td><code>${d.ip || '—'}</code></td>
+            <td>${d.silent_secs}s</td>
+            <td><small>${formatRelativeTime(d.died_at)}</small></td>
+            <td><small>${d.reason}</small>
+                <br><small style="color: var(--ink-dim);">erased ${(d.topics || []).length} retained topic(s)</small>
+                ${orphan}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderMdnsTargets(targets) {
+      if (!targets) return;
+      const tbody = document.getElementById('mdns-targets-body');
+      tbody.innerHTML = targets.map(t => `
+        <tr>
+          <td><code>${t.service_type}</code></td>
+          <td><span class="badge badge-accent">${t.plugin_token}</span></td>
+          <td>${t.description}</td>
+          <td><small>Auto-launches <code>Plugin-${t.plugin_token.toUpperCase()}</code></small></td>
+        </tr>
+      `).join('');
+    }
+
+    function renderSniffers(mdns, ptp, sap) {
+      // mDNS
+      const mdnsBody = document.getElementById('mdns-table-body');
+      if (!mdns || mdns.length === 0) {
+        mdnsBody.innerHTML = `<tr><td colspan="6" class="empty-state">No mDNS service announcements captured yet.</td></tr>`;
+      } else {
+        mdnsBody.innerHTML = mdns.map(m => `
+          <tr>
+            <td><strong>${m.device_name}</strong></td>
+            <td><code>${m.service_type}</code></td>
+            <td><span class="badge badge-accent">${m.plugin_token}</span></td>
+            <td><code>${m.source_ip}</code></td>
+            <td><small>${formatRelativeTime(m.last_seen)}</small></td>
+            <td>${livenessCell(m)}</td>
+          </tr>
+        `).join('');
+      }
+
+      // PTP
+      const ptpBody = document.getElementById('ptp-table-body');
+      if (!ptp || ptp.length === 0) {
+        ptpBody.innerHTML = `<tr><td colspan="6" class="empty-state">No PTP clock packets captured yet.</td></tr>`;
+      } else {
+        ptpBody.innerHTML = ptp.map(p => `
+          <tr>
+            <td><code>${p.clock_identity}</code></td>
+            <td><span class="badge badge-purple">Domain ${p.domain}</span></td>
+            <td>${p.message_type}</td>
+            <td><code>${p.source_ip}:${p.port}</code></td>
+            <td><small>${formatRelativeTime(p.last_seen)}</small></td>
+            <td>${livenessCell(p)}</td>
+          </tr>
+        `).join('');
+      }
+
+      // SAP
+      const sapBody = document.getElementById('sap-table-body');
+      if (!sap || sap.length === 0) {
+        sapBody.innerHTML = `<tr><td colspan="5" class="empty-state">No SAP multicast sessions captured yet.</td></tr>`;
+      } else {
+        sapBody.innerHTML = sap.map(s => `
+          <tr>
+            <td><strong>${s.session_name}</strong></td>
+            <td><code>${s.source_ip}</code></td>
+            <td><small>${s.payload_preview.substring(0, 40)}...</small></td>
+            <td><small>${formatRelativeTime(s.last_seen)}</small></td>
+            <td>${livenessCell(s)}</td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    function renderEvents(events) {
+      const container = document.getElementById('events-log-container');
+      if (!events || events.length === 0) {
+        container.innerHTML = `<div class="empty-state">No recent activity events recorded.</div>`;
+        return;
+      }
+
+      container.innerHTML = events.map(e => {
+        let badgeClass = 'badge-muted';
+        if (e.category === 'scanner') badgeClass = 'badge-ok';
+        else if (e.category === 'death') badgeClass = 'badge-dead';
+        else if (e.category === 'launcher') badgeClass = 'badge-orange';
+        else if (e.category === 'mdns') badgeClass = 'badge-accent';
+        else if (e.category === 'ptp') badgeClass = 'badge-purple';
+
+        return `
+          <div class="log-item">
+            <div class="log-time">${e.iso_time ? e.iso_time.split('T')[1].replace('Z', '') : ''}</div>
+            <div style="min-width: 90px;"><span class="badge ${badgeClass}">${e.protocol}</span></div>
+            <div class="log-desc">${e.summary}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function startRefreshLoop() {
+      clearInterval(refreshTimer);
+      refreshTimer = setInterval(fetchStatus, refreshIntervalMs);
+    }
+
+    function startCountdown() {
+      clearInterval(countdownTimer);
+      countdownTimer = setInterval(() => {
+        if (nextSweepCountdown > 0) {
+          nextSweepCountdown--;
+          document.getElementById('kpi-countdown').textContent = `next in ${nextSweepCountdown}s`;
+        } else {
+          nextSweepCountdown = (currentData && currentData.engine && currentData.engine.circling_interval_secs) || 30;
+        }
+      }, 1000);
+    }
+
+    // Initial load
+    fetchStatus();
+    startRefreshLoop();
+    startCountdown();
+  </script>
+</body>
+</html>
