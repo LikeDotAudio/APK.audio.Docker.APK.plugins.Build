@@ -137,9 +137,11 @@ resolver = "2"
 members = [
     "RUNNER",
     "ENGINE",
+    "../../plugin/plugin:AES67/SRC",
     "../../plugin/plugin:AES70/SRC",
     "../../plugin/plugin:DANTE/SRC",
     "../../plugin/plugin:MILAN/SRC",
+    "../../plugin/plugin:PING/SRC",
     "../../plugin/plugin:SOUNDCARD_IN/SRC",
     "../../plugin/plugin:SOUNDCARD_OUT/SRC",
     "../../plugin/plugin:PTP/SRC",

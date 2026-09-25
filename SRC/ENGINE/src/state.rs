@@ -3,15 +3,17 @@
 //! Shared state store and data models for APK Discovery Engine.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::dante::{self, DanteDeviceEntry, DanteMsg, DanteRoute};
 use crate::launcher::PluginStatusSnapshot;
 use crate::mdns::MdnsDiscovered;
-use crate::net_utils::list_host_ips;
+use crate::net_utils::{eui64_to_mac, list_host_ips, normalize_mac, read_arp_macs};
+use crate::ping::{PingSeen, PING_TTL_SECS};
 use crate::ptp::PtpDiscovered;
 use crate::sap::SapDiscovered;
-use crate::scanner::{parse_arp_table, DiscoveredDevice};
+use crate::scanner::{parse_arp_table, DiscoveredDevice, VERIFIED_TTL_SECS};
 
 pub fn now_secs() -> u64 {
     SystemTime::now()
@@ -74,6 +76,15 @@ pub fn iso_now() -> String {
 
 /// Serialize an entry and stamp it with how close it is to being declared dead.
 /// `alive` is what the dashboard colours on; `expires_in_secs` is the countdown.
+/// A VISA resource that names an instrument BEHIND a LAN gateway rather than
+/// the host itself: `TCPIP0::44.44.44.222::gpib7,4::INSTR`. The VXI-11 device
+/// name carries the bus address; `inst0` and `SOCKET` resources are the host.
+pub fn is_gateway_bus_resource(resource: &str) -> bool {
+    resource
+        .split("::")
+        .any(|part| part.contains(',') && part.chars().next().map_or(false, |c| c.is_ascii_alphabetic()))
+}
+
 fn with_liveness<T: Serialize>(entry: &T, last_seen: u64, ttl: u64, now: u64) -> serde_json::Value {
     let mut v = serde_json::to_value(entry).unwrap_or_else(|_| serde_json::json!({}));
     let age = now.saturating_sub(last_seen);
@@ -107,11 +118,112 @@ pub struct MdnsServiceEntry {
 pub struct PtpClockEntry {
     pub clock_identity: String,
     pub domain: u8,
+    /// The message type seen MOST RECENTLY. Kept because it is what the log
+    /// line prints, and deliberately NOT what the role is decided from — see
+    /// `messages` below.
     pub message_type: String,
+    /// ⚠️ EVERY MESSAGE TYPE THIS CLOCK HAS SENT, AND HOW MANY OF EACH.
+    ///
+    /// The single `message_type` above is the last packet that happened to
+    /// arrive, and a role cannot be read off it: a grandmaster that has just
+    /// answered a Delay_Req reads `Delay_Resp` for that instant, and a follower
+    /// that has never sent a Sync in its life reads `Delay_Req` forever. The
+    /// table drew both as "a PTP clock" and drew the message beside them as
+    /// though it were a property of the clock rather than of one packet.
+    /// WHAT THE STANDARD SAYS, which is what `role` below is derived from:
+    ///   · Sync (+ Follow_Up when two-step) is sent ONLY by the clock that is
+    ///     currently master on that path. It is the distribution of time, and
+    ///     it is the one unambiguous piece of evidence for "this is the leader".
+    ///   · Announce is sent by a master-CAPABLE clock, advertising itself into
+    ///     the Best Master Clock Algorithm. Announcing is standing for
+    ///     election; syncing is holding office.
+    ///   · Delay_Req / Pdelay_Req come from FOLLOWERS measuring path delay. A
+    ///     clock that only ever sends these is a slave, and calling it a
+    ///     grandmaster — as a flat list of "PTP Clocks Detected" does — is
+    ///     backwards.
+    pub messages: BTreeMap<String, u64>,
+    /// `leader` | `announcer` | `follower` | `responder` | `unknown`.
+    /// Derived from `messages` on every packet; see `ptp_role`.
+    pub role: String,
+    /// Follow_Up seen, so this domain is running TWO-STEP: the Sync carries no
+    /// usable timestamp and the Follow_Up that chases it does.
+    pub two_step: bool,
+    /// When this clock's retained presence doc was last republished. PTP is a
+    /// firehose — see `record_ptp` — and a retained topic rewritten eight times
+    /// a second says nothing a topic rewritten twice a minute does not.
+    #[serde(default)]
+    pub last_announced: u64,
     pub version: u8,
     pub source_ip: String,
     pub port: u16,
     pub sequence_id: u16,
+    pub first_seen: u64,
+    pub last_seen: u64,
+}
+
+/// What changed when a PTP packet arrived — and therefore what, if anything,
+/// is worth SAYING about it.
+///
+/// ⚠️ PTP IS A FIREHOSE AND MOST OF IT IS NOT NEWS. A grandmaster on this bench
+/// sends a Sync roughly eight times a second; two of them were producing 238
+/// Syncs between one sweep and the next. Every single packet used to print a
+/// line, publish an MQTT event, append to the Live Activity Log and rewrite a
+/// retained presence document — so the log a person opens to see what the
+/// engine is DOING was several hundred identical lines of "PTP Sync packet",
+/// and anything else that happened was pushed off the end of a 100-entry ring.
+/// The traffic is ephemeral and its value is entirely in the AGGREGATE: that
+/// the clock is there, what role it is playing, and how many of each message
+/// it has sent. All three live in the clock entry and are on the PTP tab.
+/// So a packet is recorded ALWAYS and announced only when it is news.
+#[derive(Debug, Clone, Copy)]
+pub struct PtpUpdate {
+    /// First time this clock has been heard on this domain.
+    pub is_new: bool,
+    /// Its role changed — a follower that started syncing, most usefully.
+    pub role_changed: bool,
+    /// Its retained presence doc is older than the refresh interval.
+    pub presence_due: bool,
+}
+
+impl PtpUpdate {
+    /// Worth a log line and an event. Everything else is a counter moving.
+    pub fn is_news(&self) -> bool {
+        self.is_new || self.role_changed
+    }
+}
+
+/// How often a clock's retained presence document is rewritten, however many
+/// packets arrive in between.
+pub const PTP_PRESENCE_REFRESH_SECS: u64 = 30;
+
+/// What a clock IS, from every message type it has been heard sending.
+///
+/// Ordered by strength of evidence, strongest first — a clock that both
+/// announces and syncs is a leader, not an announcer.
+pub fn ptp_role(messages: &BTreeMap<String, u64>) -> &'static str {
+    let seen = |name: &str| messages.get(name).copied().unwrap_or(0) > 0;
+    if seen("Sync") {
+        // Holding office: it is distributing time on this domain right now.
+        "leader"
+    } else if seen("Announce") {
+        // Standing for election, or master on a path we cannot see the Sync of.
+        "announcer"
+    } else if seen("Delay_Resp") || seen("Pdelay_Resp") || seen("Pdelay_Resp_Follow_Up") {
+        // Answering delay measurements is master-side behaviour, but a
+        // responder we have never heard Sync from is not something to draw as
+        // the grandmaster of a domain.
+        "responder"
+    } else if seen("Delay_Req") || seen("Pdelay_Req") {
+        // Asking for path delay is what a SLAVE does.
+        "follower"
+    } else {
+        "unknown"
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PingHostEntry {
+    pub host: PingSeen,
     pub first_seen: u64,
     pub last_seen: u64,
 }
@@ -166,6 +278,114 @@ pub struct DeathRecord {
     pub orphaned_service: Option<String>,
 }
 
+/// What a Resurrect press did. `resurrected` is the probe's answer, never the
+/// caller's wish; `sweep` tells the HTTP layer whether to kick one off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResurrectOutcome {
+    pub resurrected: bool,
+    /// False when the id is not in the graveyard at all — a stale page, or a
+    /// row that another tab already resurrected.
+    pub known: bool,
+    pub kind: String,
+    pub label: String,
+    pub sweep: bool,
+    pub note: String,
+}
+
+/// ── ONE SERVICE A DEVICE IS OFFERING, whatever wire it was heard on.
+///
+/// A service is a SUBSET OF A DEVICE and this type is that sentence made
+/// structural. The engine listens on four wires and used to keep four flat
+/// sibling maps — `devices`, `mdns_services`, `ptp_clocks`, `sap_sessions` —
+/// with nothing relating them, so one box announcing two things was two rows
+/// that did not know about each other. Measured on this bench: 44.44.44.168
+/// announces `_nmos-node._tcp` AND `_ravenna._tcp`, 44.44.44.150 answers
+/// `_airplay._tcp` under two names, and 44.44.44.33 is a 33220A that answers
+/// `*IDN?` and could never have carried a service at all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceService {
+    /// Which listener heard it: `mdns` | `ptp` | `sap` | `visa` | `dante`
+    /// (the Dante controller's snapshot, read back off the bus).
+    pub wire: String,
+    /// What the service IS, in that wire's own vocabulary — an mDNS service
+    /// type, a PTP domain, an SAP session name, a VISA resource string.
+    pub kind: String,
+    /// What it called itself, when it said.
+    pub name: String,
+    /// The plugin this service launches, or empty. Carried on the SERVICE and
+    /// not on the device, because it is the service type that maps to a plugin
+    /// — one box can be the reason two different plugins are running.
+    pub plugin_token: String,
+    /// The address this piece of evidence was heard from — not necessarily
+    /// the row's `address`: a box that moved keeps the service it announced
+    /// from where it was, and the page links each to the IP it names.
+    #[serde(default)]
+    pub address: String,
+    pub first_seen: u64,
+    pub last_seen: u64,
+    /// Heard from an address ARP now gives to a different box (or from before
+    /// that box arrived). Shown on its own box's row for the record; it makes
+    /// nothing online. See `DiscoveryState::place`.
+    #[serde(default)]
+    pub stale: bool,
+}
+
+/// Where one piece of evidence is filed in the roster — see `place`.
+#[derive(Debug, Clone)]
+struct Placement {
+    key: String,
+    address: String,
+    mac: Option<String>,
+    current: bool,
+    stale: bool,
+}
+
+/// ── A DEVICE: ONE ADDRESS, AND EVERYTHING HEARD FROM IT.
+///
+/// Keyed on the address because that is the only identity all four wires share
+/// — an mDNS announcement, a PTP Sync and an `*IDN?` reply agree on nothing
+/// else. NOT a replacement for the four maps: those are the OBSERVATIONS, one
+/// per wire, and each listener keeps writing to its own. This is the reading of
+/// them, folded, and it is derived on demand so it can never drift from them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BenchDevice {
+    /// The row's own key — `mac:…`, `res:…` (an instrument behind a gateway)
+    /// or `addr:…` — stable across polls, so the page can link to the device
+    /// itself rather than to whichever address it holds this minute.
+    #[serde(default)]
+    pub key: String,
+    pub address: String,
+    /// Every address any evidence on this row was heard from, current first.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// Who made the box: the MAC's OUI (Plugin-PING's lookup), else what the
+    /// Dante controller or `*IDN?` says the manufacturer is.
+    #[serde(default)]
+    pub vendor: Option<String>,
+    /// Reverse DNS, when Plugin-PING resolved one.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    /// The box's MAC when anything established it — the row's real key.
+    #[serde(default)]
+    pub mac: Option<String>,
+    /// `address` is where it is NOW (verified inside its TTL) rather than
+    /// where it was last seen. A row that is not online never has this.
+    #[serde(default)]
+    pub address_current: bool,
+    /// The best name anything has given it, or the address when nothing has.
+    pub name: String,
+    /// The SCPI/VISA identity, when this device has ever answered `*IDN?`.
+    /// `None` is the ordinary case: most things on a bench are not instruments.
+    pub identity: Option<DiscoveredDevice>,
+    pub services: Vec<DeviceService>,
+    pub first_seen: u64,
+    /// The most recent moment ANY of its services or its identity was seen.
+    pub last_seen: u64,
+    /// True when the probed identity is answering, or any service is inside its
+    /// TTL. A device is as alive as the liveliest thing it is doing.
+    pub is_online: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortProbeTarget {
     pub port: u16,
@@ -206,12 +426,36 @@ pub struct SupervisedPluginTarget {
     pub trigger: String,
 }
 
+/// A topic the engine SUBSCRIBES to — the fifth "wire", where a plugin that
+/// talks to devices tells the engine what it found.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BusSubscriptionTarget {
+    pub topic: String,
+    pub retained: bool,
+    /// Who publishes it.
+    pub source: String,
+    pub description: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WhatLookingFor {
     pub active_circler: ActiveCirclerTarget,
     pub passive_sniffers: Vec<PassiveSnifferTarget>,
     pub mdns_registered_services: Vec<MdnsTargetService>,
     pub supervised_plugins: Vec<SupervisedPluginTarget>,
+    /// What the engine reads back off the bus. Today: the Dante controller.
+    pub bus_subscriptions: Vec<BusSubscriptionTarget>,
+}
+
+/// What one Dante message changed, for the caller to act on.
+#[derive(Debug, Clone, Default)]
+pub struct DanteOutcome {
+    /// A LIVE FORWARD from a running controller about a device that is here.
+    /// The caller refreshes `Plugin-DANTE`'s idle timer on it (never launches
+    /// it — see `record_dante`). A broker replay is never evidence.
+    pub evidence: bool,
+    /// Something worth putting on the engine's own `_event` stream.
+    pub announce: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +476,14 @@ pub struct DiscoveryCounters {
     pub deaths_total: u64,
     /// Live entries whose last sighting is already past half their TTL.
     pub dying_entries: usize,
+    /// Dante devices the controller has described on the bus.
+    pub dante_devices: usize,
+    /// Dante receive channels with a subscription on them (any status).
+    pub dante_subscriptions: usize,
+    /// Dante flows, reported and inferred (`DiscoveryState::dante_flows_view`).
+    pub dante_flows: usize,
+    /// Channel slots across those flows.
+    pub dante_flow_channels: usize,
 }
 
 pub struct DiscoveryState {
@@ -256,6 +508,8 @@ pub struct DiscoveryState {
     pub mdns_services: HashMap<String, MdnsServiceEntry>,
     pub ptp_clocks: HashMap<String, PtpClockEntry>,
     pub sap_sessions: HashMap<String, SapSessionEntry>,
+    /// Hosts that answered Plugin-PING's echo, keyed by address.
+    pub ping_hosts: HashMap<String, PingHostEntry>,
     pub plugins: Vec<PluginStatusSnapshot>,
 
     pub events: Vec<DiscoveryEventEntry>,
@@ -264,6 +518,42 @@ pub struct DiscoveryState {
     /// Rolling list of the most recent deaths, newest first.
     pub deaths: Vec<DeathRecord>,
     pub deaths_total: u64,
+
+    /// ── DANTE, AS THE CONTROLLER DESCRIBES IT ON THE BUS. Keyed by the topic
+    /// segment (`sanitize_segment(name)`), because a zero-length clear names
+    /// the device by its topic and by nothing else.
+    pub dante_devices: HashMap<String, DanteDeviceEntry>,
+    /// The last `Routing` matrix, verbatim.
+    pub dante_routing: Vec<DanteRoute>,
+    /// When `Routing` was last heard; `None` means never (or cleared), and the
+    /// matrix is then read off the device snapshots instead.
+    pub dante_routing_at: Option<u64>,
+    /// The controller's recent events, newest first, capped.
+    pub dante_events: Vec<serde_json::Value>,
+    /// What the engine last published under `dante::FLOW_TOPIC_ROOT`, topic →
+    /// payload, so a flow goes out only when it changed and one that vanished
+    /// is erased exactly once. See `dante_flow_publications`.
+    pub dante_published_flows: BTreeMap<String, String>,
+    /// The last `dante::FLOWS_SUMMARY_TOPIC` payload published.
+    pub dante_published_flow_summary: Option<String>,
+
+    /// Address → MAC, complete ARP entries only, as of the last sweep. What
+    /// the roster asks "who is at this address now". Written by
+    /// `observe_arp`; tests set it directly.
+    pub arp_macs: HashMap<String, String>,
+    /// Address → (MAC, since when it has held it). `since` is 0 for the MAC
+    /// first seen there (no idea how long), and the engine clock when the
+    /// address CHANGED hands — evidence heard before that is somebody else's.
+    pub arp_history: HashMap<String, (String, u64)>,
+
+    /// ── "SWEEP NETWORK NOW" REVOKES ALL TRUST. Evidence last heard before
+    /// this moment proves nothing: not online, address last-known, until it
+    /// is heard again. 0 = never revoked. See `revoke_trust`.
+    pub trust_epoch: u64,
+    /// Set by `revoke_trust`, taken by the circling loop, which revokes the
+    /// scanner's own records before the sweep and asks the VISA hunter to
+    /// rescan.
+    pub revoke_pending: bool,
 }
 
 impl DiscoveryState {
@@ -294,11 +584,22 @@ impl DiscoveryState {
             mdns_services: HashMap::new(),
             ptp_clocks: HashMap::new(),
             sap_sessions: HashMap::new(),
+            ping_hosts: HashMap::new(),
             plugins: Vec::new(),
             events: Vec::new(),
             next_event_id: 1,
             deaths: Vec::new(),
             deaths_total: 0,
+            dante_devices: HashMap::new(),
+            dante_routing: Vec::new(),
+            dante_routing_at: None,
+            dante_events: Vec::new(),
+            dante_published_flows: BTreeMap::new(),
+            dante_published_flow_summary: None,
+            arp_macs: HashMap::new(),
+            arp_history: HashMap::new(),
+            trust_epoch: 0,
+            revoke_pending: false,
         };
         state.update_network_info();
         state.add_event(
@@ -317,15 +618,83 @@ impl DiscoveryState {
     pub fn update_network_info(&mut self) {
         self.host_ips = list_host_ips().into_iter().map(|ip| ip.to_string()).collect();
         self.arp_entries_count = parse_arp_table().len();
+        self.observe_arp(read_arp_macs(), now_secs());
     }
 
-    pub fn record_ptp(&mut self, ptp: &PtpDiscovered) {
+    /// Heard at or after the last revocation of trust.
+    pub fn trusted(&self, last_seen: u64) -> bool {
+        last_seen >= self.trust_epoch
+    }
+
+    /// An instrument is online when it answered AS ITSELF inside
+    /// VERIFIED_TTL_SECS and since trust was last revoked.
+    pub fn device_trusted(&self, d: &DiscoveredDevice, now: u64) -> bool {
+        d.verified_now(now) && self.trusted(d.last_seen)
+    }
+
+    /// `with_liveness`, with anything heard before the trust epoch not alive.
+    fn trusted_liveness<T: Serialize>(&self, entry: &T, last_seen: u64, ttl: u64, now: u64) -> serde_json::Value {
+        let mut v = with_liveness(entry, last_seen, ttl, now);
+        if !self.trusted(last_seen) {
+            v["alive"] = serde_json::json!(false);
+            v["dying"] = serde_json::json!(false);
+            v["untrusted"] = serde_json::json!(true);
+        }
+        v
+    }
+
+    /// ── REVOKE ALL TRUST: what "Sweep Network Now" means.
+    ///
+    /// Every device, clock, announcement and Dante box heard before `now` is
+    /// at once NOT online and its address LAST-KNOWN. Nothing is deleted — the
+    /// stored addresses are still the first place the sweep looks — but
+    /// nothing is shown as present until it answers as itself again. Returns
+    /// how many boxes were being shown as present.
+    pub fn revoke_trust(&mut self, now: u64) -> usize {
+        let was_present = self.roster(now, self.presence_ttl()).iter().filter(|r| r.is_online).count();
+        self.trust_epoch = now;
+        self.revoke_pending = true;
+        for dev in self.devices.values_mut() {
+            dev.is_online = false;
+            dev.status = "unverified".to_string();
+            dev.identified_at = 0;
+        }
+        let summary = format!("trust revoked for {was_present} device(s) — sweeping");
+        println!("🧹 [DISCOVERY] {summary}");
+        self.add_event("engine", "system", &summary, serde_json::json!({"action": "trust_revoked", "devices": was_present, "epoch": now}));
+        was_present
+    }
+
+    /// Take a fresh ARP reading. An address whose MAC CHANGED is stamped with
+    /// `now`; an address missing from the table keeps its history (an entry
+    /// expiring is not a new box).
+    pub fn observe_arp(&mut self, macs: HashMap<String, String>, now: u64) {
+        for (ip, mac) in &macs {
+            match self.arp_history.get(ip) {
+                Some((old, _)) if old == mac => {}
+                Some(_) => {
+                    self.arp_history.insert(ip.clone(), (mac.clone(), now));
+                }
+                None => {
+                    self.arp_history.insert(ip.clone(), (mac.clone(), 0));
+                }
+            }
+        }
+        self.arp_macs = macs;
+    }
+
+    pub fn record_ptp(&mut self, ptp: &PtpDiscovered) -> PtpUpdate {
         let now = now_secs();
         let key = format!("{}:{}", ptp.clock_identity, ptp.domain);
+        let is_new = !self.ptp_clocks.contains_key(&key);
         let entry = self.ptp_clocks.entry(key).or_insert_with(|| PtpClockEntry {
             clock_identity: ptp.clock_identity.clone(),
             domain: ptp.domain,
             message_type: ptp.message_type.clone(),
+            messages: BTreeMap::new(),
+            role: "unknown".to_string(),
+            two_step: false,
+            last_announced: 0,
             version: ptp.version,
             source_ip: ptp.source_ip.clone(),
             port: ptp.port,
@@ -336,6 +705,21 @@ impl DiscoveryState {
         entry.last_seen = now;
         entry.message_type = ptp.message_type.clone();
         entry.sequence_id = ptp.sequence_id;
+        // THE TALLY IS THE RECORD; the role is read back off it every time, so
+        // a clock that starts syncing is promoted on the packet that proves it
+        // rather than whenever something remembers to re-evaluate.
+        *entry.messages.entry(ptp.message_type.clone()).or_insert(0) += 1;
+        if ptp.message_type == "Follow_Up" {
+            entry.two_step = true;
+        }
+        let was = std::mem::replace(&mut entry.role, ptp_role(&entry.messages).to_string());
+        let role_changed = !is_new && was != entry.role;
+        let presence_due =
+            now.saturating_sub(entry.last_announced) >= PTP_PRESENCE_REFRESH_SECS;
+        if presence_due {
+            entry.last_announced = now;
+        }
+        PtpUpdate { is_new, role_changed, presence_due }
     }
 
     pub fn record_sap(&mut self, sap: &SapDiscovered) {
@@ -349,6 +733,22 @@ impl DiscoveryState {
             first_seen: now,
             last_seen: now,
         });
+        entry.last_seen = now;
+    }
+
+    pub fn record_ping(&mut self, host: PingSeen) {
+        let now = now_secs();
+        let entry = self.ping_hosts.entry(host.ip.clone()).or_insert_with(|| PingHostEntry {
+            host: host.clone(),
+            first_seen: now,
+            last_seen: now,
+        });
+        // A different MAC at the address is a different box that took the
+        // lease: its spell starts now.
+        if entry.host.mac.is_some() && host.mac.is_some() && entry.host.mac != host.mac {
+            entry.first_seen = now;
+        }
+        entry.host = host;
         entry.last_seen = now;
     }
 
@@ -366,8 +766,921 @@ impl DiscoveryState {
         entry.last_seen = now;
     }
 
+    /// ── ONE MESSAGE FROM THE DANTE CONTROLLER.
+    ///
+    /// EVIDENCE IS A LIVE FORWARD, NEVER A REPLAY. On subscribe the broker
+    /// replays every retained snapshot with the RETAIN flag set, including
+    /// those of devices — and of a controller — that died while the engine was
+    /// down. A replay may CREATE an entry (so the page is not empty for the
+    /// minutes before the controller next speaks), stamped with the engine's
+    /// clock so it gets one full `dante_ttl` to be confirmed; it never
+    /// REFRESHES one. Anything no wire confirms in that window dies and is
+    /// erased, which is how the ghosts of a dead controller leave the tree.
+    ///
+    /// A ZERO-LENGTH SNAPSHOT IS A RETIREMENT, NOT A DEATH: the controller
+    /// clears the old name on a rename, and the engine's own erasure after a
+    /// death echoes back the same way. Either way the entry simply goes.
+    ///
+    /// `online:false` IS A DEPARTURE. It is kept on the map until the next
+    /// reap, which turns it into a death record — one path for every death.
+    pub fn record_dante(&mut self, msg: DanteMsg) -> DanteOutcome {
+        let now = now_secs();
+        match msg {
+            DanteMsg::Snapshot { segment, payload: None, .. } => {
+                match self.dante_devices.remove(&segment) {
+                    Some(gone) => {
+                        self.add_event(
+                            "dante",
+                            "dante",
+                            &format!("Dante device '{}' retired from the bus (snapshot cleared)", gone.name),
+                            serde_json::json!({"device": gone.name, "action": "cleared"}),
+                        );
+                        DanteOutcome {
+                            evidence: false,
+                            announce: Some(serde_json::json!({
+                                "protocol": "dante", "action": "dante_device_cleared", "device": gone.name,
+                            })),
+                        }
+                    }
+                    None => DanteOutcome::default(),
+                }
+            }
+
+            DanteMsg::Snapshot { segment, payload: Some(v), retained } => {
+                let mut entry = DanteDeviceEntry::from_snapshot(&segment, &v, now);
+                let prev = self.dante_devices.get(&segment);
+                let was_online = prev.map(|p| p.online);
+                if let Some(p) = prev {
+                    entry.first_seen = p.first_seen;
+                    entry.last_seen = if retained { p.last_seen } else { now };
+                    entry.left_reported_live = p.left_reported_live;
+                }
+                if entry.online {
+                    entry.left_reported_live = false;
+                } else if !retained {
+                    entry.left_reported_live = true;
+                }
+
+                let addr = entry.primary_address().unwrap_or("-").to_string();
+                let details = serde_json::json!({
+                    "protocol": "dante",
+                    "device": entry.name,
+                    "manufacturer": entry.manufacturer,
+                    "model": entry.model,
+                    "address": addr,
+                    "tx": entry.tx_count,
+                    "rx": entry.rx_count,
+                    "clock_role": entry.clock_role,
+                    "online": entry.online,
+                    "replayed": retained,
+                });
+                let (summary, action) = match (was_online, entry.online) {
+                    (None, true) => (
+                        format!(
+                            "Dante device found: '{}' ({} {}) at {} — {} tx / {} rx, clock {}",
+                            entry.name, entry.manufacturer, entry.model, addr,
+                            entry.tx_count, entry.rx_count, entry.clock_role
+                        ),
+                        Some("dante_device_found"),
+                    ),
+                    (Some(true), false) | (None, false) => (
+                        format!("Dante controller reports '{}' left ({})", entry.name, addr),
+                        Some("dante_device_left"),
+                    ),
+                    (Some(false), true) => (
+                        format!("Dante device '{}' is back ({})", entry.name, addr),
+                        Some("dante_device_back"),
+                    ),
+                    _ => (String::new(), None),
+                };
+                let evidence = !retained && entry.online;
+                self.dante_devices.insert(segment, entry);
+                let announce = action.map(|a| {
+                    self.add_event("dante", "dante", &summary, details.clone());
+                    let mut d = details;
+                    d["action"] = serde_json::json!(a);
+                    d
+                });
+                DanteOutcome { evidence, announce }
+            }
+
+            DanteMsg::Routing { routes, retained } => {
+                let before = dante::summarise(&self.dante_routing_view());
+                match routes {
+                    Some(r) => {
+                        self.dante_routing = r;
+                        self.dante_routing_at = Some(now);
+                    }
+                    None => {
+                        self.dante_routing.clear();
+                        self.dante_routing_at = None;
+                    }
+                }
+                // Every receiver the matrix names is a device the controller
+                // is talking to right now.
+                if !retained {
+                    let rx: Vec<String> = self.dante_routing.iter().map(|r| r.rx_device.clone()).collect();
+                    for name in rx {
+                        self.touch_dante(&name, now);
+                    }
+                }
+                let after = dante::summarise(&self.dante_routing_view());
+                if after != before {
+                    self.add_event(
+                        "dante",
+                        "dante",
+                        &format!(
+                            "Dante routing: {} subscription(s) — {} connected, {} unresolved, {} failed",
+                            after.total, after.connected, after.unresolved, after.failed
+                        ),
+                        serde_json::json!({"subscriptions": after, "replayed": retained}),
+                    );
+                }
+                DanteOutcome { evidence: !retained && !self.dante_routing.is_empty(), announce: None }
+            }
+
+            DanteMsg::Event { event, retained } => {
+                // The event stream is ephemeral by contract; a retained one is
+                // a stale leftover and says nothing about now.
+                if retained {
+                    return DanteOutcome::default();
+                }
+                let kind = event.get("kind").and_then(|k| k.as_str()).unwrap_or("event").to_string();
+                let device = event.get("device").and_then(|d| d.as_str()).unwrap_or("").to_string();
+                let evidence = !device.is_empty() && self.touch_dante(&device, now);
+
+                let mut stamped = event.clone();
+                if let Some(obj) = stamped.as_object_mut() {
+                    obj.insert("received_at".to_string(), serde_json::json!(now));
+                }
+                self.dante_events.insert(0, stamped);
+                self.dante_events.truncate(50);
+
+                if dante::event_is_news(&kind) {
+                    let detail = event
+                        .get("detail")
+                        .and_then(|d| d.as_str())
+                        .map(|d| format!(" — {d}"))
+                        .unwrap_or_default();
+                    let on = if device.is_empty() { String::new() } else { format!(" on '{device}'") };
+                    self.add_event("dante", "dante", &format!("Dante {kind}{on}{detail}"), event);
+                }
+                DanteOutcome { evidence, announce: None }
+            }
+        }
+    }
+
+    /// Fresh bus evidence for one device, by name or topic segment. True when
+    /// the device is known and online (the evidence counted).
+    fn touch_dante(&mut self, name: &str, now: u64) -> bool {
+        let key = self.dante_key_for(name);
+        match key.and_then(|k| self.dante_devices.get_mut(&k)) {
+            Some(e) if e.online => {
+                e.last_seen = e.last_seen.max(now);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn dante_key_for(&self, name: &str) -> Option<String> {
+        let seg = apkaudio_contracts::topics::sanitize_segment(name);
+        if self.dante_devices.contains_key(&seg) {
+            return Some(seg);
+        }
+        self.dante_devices.iter().find(|(_, e)| e.name == name).map(|(k, _)| k.clone())
+    }
+
+    /// Silence past this and a Dante device is dead: three presence TTLs.
+    ///
+    /// LONGER THAN THE OTHER WIRES ON PURPOSE. The controller publishes a
+    /// snapshot when something CHANGES, not on a clock, so a quiet, healthy
+    /// device can go minutes without a word on the bus. Its freshness is not
+    /// only the bus, though — see `dante_freshness` — and a Dante box is never
+    /// quiet on PTP.
+    pub fn dante_ttl(&self) -> u64 {
+        self.presence_ttl().saturating_mul(3)
+    }
+
+    /// The last moment ANYTHING vouched for this Dante device: a live bus
+    /// message about it, a `dante` mDNS announcement from its address or name,
+    /// or a PTP packet from its address (every Dante device is a PTP clock,
+    /// leader or follower, and talks on 319/320 constantly).
+    ///
+    /// THIS IS WHAT KEEPS THE LIVENESS LOOP HONEST. If the only evidence were
+    /// the plugin's own snapshots, the plugin's liveness and its devices'
+    /// liveness would be the same fact seen twice. The wires the engine hears
+    /// itself are independent of the plugin, so a box that is really there
+    /// stays alive whether or not the controller is up to say so.
+    ///
+    /// ⚠️ ONLY FROM ADDRESSES THAT ARE STILL ITS OWN. The controller's address
+    /// list outlives a DHCP move; wire evidence from an address ARP now gives
+    /// to another box is that box's, and a clock whose EUI-64 names another
+    /// MAC is another clock.
+    pub fn dante_freshness(&self, e: &DanteDeviceEntry) -> u64 {
+        let mac = normalize_mac(&e.mac);
+        let own = |ip: &str| e.addresses.iter().any(|a| a == ip) && !self.arp_contradicts(ip, mac.as_deref());
+        let mut t = e.last_seen;
+        for svc in self.mdns_services.values() {
+            if svc.plugin_token == "dante" && (own(&svc.source_ip) || svc.device_name == e.name) {
+                t = t.max(svc.last_seen);
+            }
+        }
+        for clock in self.ptp_clocks.values() {
+            if self.ptp_clock_is_dante(clock, e, mac.as_deref()) && !self.arp_contradicts(&clock.source_ip, mac.as_deref()) {
+                t = t.max(clock.last_seen);
+            }
+        }
+        t
+    }
+
+    /// Does supervised plugin `token` still have something live to serve?
+    ///
+    /// For every plugin that is "some mDNS service with its token". For
+    /// `dante` it is also "a Dante device the controller says is online" — a
+    /// running controller with devices under control is not orphaned because
+    /// the engine's own mDNS sniffer missed an announcement.
+    pub fn service_has_live_source(&self, token: &str) -> bool {
+        self.mdns_services.values().any(|e| e.plugin_token == token)
+            || (token == "dante" && self.dante_devices.values().any(|d| d.online))
+    }
+
+    /// The routing matrix: the controller's `Routing` topic when it has been
+    /// heard, else every device snapshot's own receive routes.
+    pub fn dante_routing_view(&self) -> Vec<DanteRoute> {
+        if self.dante_routing_at.is_some() {
+            return self.dante_routing.clone();
+        }
+        let mut routes: Vec<DanteRoute> =
+            self.dante_devices.values().flat_map(|d| d.routes.iter().cloned()).collect();
+        routes.sort_by(|a, b| a.rx_device.cmp(&b.rx_device).then(a.rx_channel.cmp(&b.rx_channel)));
+        routes
+    }
+
+    /// Every Dante flow, reported and inferred, with the TX side's receivers
+    /// joined from the routing matrix. Derived on demand from the device
+    /// entries — never stored, so it cannot drift from them.
+    pub fn dante_flows_view(&self) -> Vec<dante::DanteFlowEntry> {
+        let routing = self.dante_routing_view();
+        let mut flows: Vec<dante::DanteFlowEntry> =
+            self.dante_devices.values().flat_map(|d| d.flows.iter().cloned()).collect();
+        dante::join_destinations(&mut flows, &routing);
+        flows.sort_by(|a, b| {
+            a.device
+                .to_lowercase()
+                .cmp(&b.device.to_lowercase())
+                .then(a.direction.cmp(&b.direction))
+                .then(a.origin.cmp(&b.origin))
+                .then(a.id.cmp(&b.id))
+                .then(a.peer.cmp(&b.peer))
+        });
+        flows
+    }
+
+    /// The flow topics to publish now: `(topic, payload)`, an EMPTY payload
+    /// being the retained erase. Diffs the current view against what was last
+    /// published and records the new state, so calling it after every Dante
+    /// message and every reap publishes only what changed. A flow whose
+    /// device died was already erased by the death (it is in `owned_topics`)
+    /// and was forgotten there, so it is not erased twice.
+    pub fn dante_flow_publications(&mut self) -> Vec<(String, Vec<u8>)> {
+        let flows = self.dante_flows_view();
+        let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut want: BTreeMap<String, String> = BTreeMap::new();
+        for f in &flows {
+            want.insert(f.topic(), serde_json::to_string(f).unwrap_or_default());
+        }
+        for topic in self.dante_published_flows.keys() {
+            if !want.contains_key(topic) {
+                out.push((topic.clone(), Vec::new()));
+            }
+        }
+        for (topic, payload) in &want {
+            if self.dante_published_flows.get(topic) != Some(payload) {
+                out.push((topic.clone(), payload.clone().into_bytes()));
+            }
+        }
+        self.dante_published_flows = want;
+
+        let summary = serde_json::Value::Array(flows.iter().map(|f| f.summary_json()).collect()).to_string();
+        if self.dante_published_flow_summary.as_deref() != Some(summary.as_str()) {
+            out.push((dante::FLOWS_SUMMARY_TOPIC.to_string(), summary.clone().into_bytes()));
+            self.dante_published_flow_summary = Some(summary);
+        }
+        out
+    }
+
+    /// `/api/dante` and the `dante` key of `/api/status`.
+    pub fn dante_json(&self, now: u64) -> serde_json::Value {
+        let ttl = self.dante_ttl();
+        let mut list: Vec<&DanteDeviceEntry> = self.dante_devices.values().collect();
+        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        let flows = self.dante_flows_view();
+        let devices: Vec<serde_json::Value> = list
+            .iter()
+            .map(|e| {
+                let fresh = self.dante_freshness(e);
+                let mut v = self.trusted_liveness(*e, fresh, ttl, now);
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("effective_last_seen".to_string(), serde_json::json!(fresh));
+                    // The device's flows WITH the routing joined, in place of
+                    // the entry's own (whose TX receivers are not filled in).
+                    let own: Vec<&dante::DanteFlowEntry> =
+                        flows.iter().filter(|f| f.device_segment == e.segment).collect();
+                    obj.insert("flow_count".to_string(), serde_json::json!(own.len()));
+                    obj.insert(
+                        "inferred_flow_count".to_string(),
+                        serde_json::json!(own.iter().filter(|f| f.origin == dante::ORIGIN_INFERRED).count()),
+                    );
+                    obj.insert("flows".to_string(), serde_json::json!(own));
+                    // WHERE IT IS HEARD NOW, not the first remembered address.
+                    let at = self.dante_current_address(e, now);
+                    obj.insert("address".to_string(), serde_json::json!(at.as_ref().map(|(a, _)| a)));
+                    obj.insert(
+                        "address_current".to_string(),
+                        serde_json::json!(at.as_ref().is_some_and(|(_, current)| *current)),
+                    );
+                    // Online on the controller's word AND inside the TTL.
+                    obj.insert(
+                        "alive".to_string(),
+                        serde_json::json!(e.online && now.saturating_sub(fresh) <= ttl && self.trusted(fresh)),
+                    );
+                }
+                v
+            })
+            .collect();
+        let routing = self.dante_routing_view();
+        let tx_devices: Vec<serde_json::Value> = list
+            .iter()
+            .filter(|e| e.tx_count > 0 || !e.tx_channels.is_empty())
+            .map(|e| {
+                serde_json::json!({
+                    "device": e.name,
+                    "tx_count": e.tx_count,
+                    "channels": e.tx_channels.iter().map(|c| &c.name).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let controller = self.plugins.iter().find(|p| p.service_name == "dante");
+        serde_json::json!({
+            "controller": {
+                "service": "dante",
+                "container": "Plugin-DANTE",
+                "package": "apkaudio-dante",
+                "active": controller.map(|p| p.is_active).unwrap_or(false),
+                "docker_status": controller.map(|p| p.docker_status.clone()),
+            },
+            "ttl_secs": ttl,
+            "topics": dante::SUBSCRIPTIONS,
+            "devices": devices,
+            "routing_source": if self.dante_routing_at.is_some() {
+                "routing_topic"
+            } else if routing.is_empty() {
+                "none"
+            } else {
+                "device_snapshots"
+            },
+            "routing_at": self.dante_routing_at,
+            "routing": routing,
+            "summary": dante::summarise(&routing),
+            "tx_devices": tx_devices,
+            "flow_topics": dante::FLOW_TOPIC_ROOT,
+            "flows_summary_topic": dante::FLOWS_SUMMARY_TOPIC,
+            "flows": flows,
+            "events": self.dante_events,
+        })
+    }
+
+    /// The address a MAC holds in the ARP table now. Lowest first, so a box
+    /// with two addresses on one NIC is filed the same way every time.
+    pub fn address_of_mac(&self, mac: &str) -> Option<String> {
+        self.arp_macs.iter().filter(|(_, m)| m.as_str() == mac).map(|(ip, _)| ip.clone()).min()
+    }
+
+    /// Does ARP give this address to a box OTHER than `mac` right now?
+    fn arp_contradicts(&self, address: &str, mac: Option<&str>) -> bool {
+        matches!((mac, self.arp_macs.get(address)), (Some(m), Some(n)) if m != n)
+    }
+
+    /// ── WHERE ONE PIECE OF EVIDENCE BELONGS, by the box at its address NOW.
+    ///
+    /// Evidence that names its own MAC (an instrument stamped at verification,
+    /// a PTP clock's EUI-64, the Dante controller's `mac`) is filed under that
+    /// MAC. If ARP puts a DIFFERENT box at the address it was heard on — or
+    /// puts its own MAC somewhere else — it is STALE: it is not attached to
+    /// the box that holds that address now, it does not make anything online,
+    /// and its row shows where its MAC is now (or the old address, last-known).
+    /// Evidence with no MAC belongs to whoever ARP says holds the address,
+    /// unless that box only arrived AFTER the evidence was heard — then it is
+    /// stale and dropped.
+    fn place(&self, address: &str, evidence_mac: Option<&str>, heard_at: u64, fixed_key: Option<&str>) -> Option<Placement> {
+        let address = address.trim();
+        if address.is_empty() {
+            return None;
+        }
+        let arp_now = self.arp_macs.get(address).cloned();
+        let (mac, address, current, stale) = match evidence_mac.and_then(normalize_mac) {
+            Some(m) => {
+                let elsewhere = self.address_of_mac(&m).filter(|a| a != address);
+                let contradicted = match &arp_now {
+                    Some(n) => *n != m,
+                    None => elsewhere.is_some(),
+                };
+                match (contradicted, elsewhere) {
+                    (false, _) => (Some(m), address.to_string(), true, false),
+                    (true, Some(y)) => (Some(m), y, true, true),
+                    (true, None) => (Some(m), address.to_string(), false, true),
+                }
+            }
+            None => {
+                let arrived_after = self.arp_history.get(address).is_some_and(|(_, since)| *since > heard_at);
+                (arp_now, address.to_string(), true, arrived_after)
+            }
+        };
+        let key = match (fixed_key, &mac) {
+            (Some(k), _) => format!("res:{k}"),
+            (None, Some(m)) => format!("mac:{m}"),
+            (None, None) => format!("addr:{address}"),
+        };
+        Some(Placement { key, address, mac, current, stale })
+    }
+
+    /// ── WHERE A DANTE DEVICE IS NOW, and whether that is verified.
+    ///
+    /// ⚠️ NOT THE FIRST OF THE CONTROLLER'S `addresses`. That list is memory:
+    /// on this bench it still read `[.152, .164]` after DHCP had moved the
+    /// Metro16 to .164 and given .152 to a 33210A — and the roster filed the
+    /// Dante box, its PTP clocks and its `_netaudio` services under the
+    /// function generator. In order of evidence:
+    ///   1. the address ARP holds its MAC at now;
+    ///   2. the address it is being HEARD on now — the freshest `dante` mDNS
+    ///      announcement or PTP packet (its own EUI-64) inside
+    ///      VERIFIED_TTL_SECS, from an address ARP does not give to another box;
+    ///   3. otherwise the controller's list, minus contradicted addresses, as
+    ///      LAST-KNOWN (`false`) — a hint, not a location.
+    pub fn dante_current_address(&self, e: &DanteDeviceEntry, now: u64) -> Option<(String, bool)> {
+        let mac = normalize_mac(&e.mac);
+        if let Some(a) = mac.as_deref().and_then(|m| self.address_of_mac(m)) {
+            return Some((a, true));
+        }
+        let ok = |ip: &str| !self.arp_contradicts(ip, mac.as_deref());
+        let mut best: Option<(u64, String)> = None;
+        let mut offer = |t: u64, ip: &str| {
+            if best.as_ref().map_or(true, |(bt, _)| t > *bt) {
+                best = Some((t, ip.to_string()));
+            }
+        };
+        for svc in self.mdns_services.values() {
+            if svc.plugin_token == "dante"
+                && (svc.device_name == e.name || e.addresses.contains(&svc.source_ip))
+                && ok(&svc.source_ip)
+            {
+                offer(svc.last_seen, &svc.source_ip);
+            }
+        }
+        for clock in self.ptp_clocks.values() {
+            if self.ptp_clock_is_dante(clock, e, mac.as_deref()) && ok(&clock.source_ip) {
+                offer(clock.last_seen, &clock.source_ip);
+            }
+        }
+        if let Some((t, ip)) = best {
+            if now.saturating_sub(t) <= VERIFIED_TTL_SECS && self.trusted(t) {
+                return Some((ip, true));
+            }
+        }
+        let remembered: Vec<&String> = e.addresses.iter().filter(|a| ok(a)).collect();
+        remembered
+            .iter()
+            .find(|a| a.parse::<std::net::Ipv4Addr>().is_ok())
+            .or_else(|| remembered.first())
+            .map(|a| (a.to_string(), false))
+    }
+
+    /// A PTP clock speaks for this Dante device when its EUI-64 carries the
+    /// device's MAC, or — when either MAC is unknown — when it is heard from
+    /// one of the device's addresses.
+    fn ptp_clock_is_dante(&self, clock: &PtpClockEntry, e: &DanteDeviceEntry, mac: Option<&str>) -> bool {
+        match (eui64_to_mac(&clock.clock_identity), mac) {
+            (Some(c), Some(m)) => c == m,
+            _ => e.addresses.contains(&clock.source_ip),
+        }
+    }
+
+    /// ── THE BENCH AS DEVICES, folded from the four observation maps.
+    ///
+    /// DERIVED, NEVER STORED. The listeners keep writing to `mdns_services`,
+    /// `ptp_clocks`, `sap_sessions` and `devices` exactly as before — those are
+    /// four honest records of four wires, and each is the right shape for the
+    /// thing that writes it. This reads them as what a person actually has in
+    /// front of them: boxes, each doing some number of things. Computing it on
+    /// demand rather than maintaining a fifth map is the whole safety of it —
+    /// a stored roster is a cache of four sources that can disagree with them,
+    /// and the disagreement would show up as a device that is gone from every
+    /// wire and still on the page.
+    ///
+    /// ⚠️ KEYED ON THE BOX, NOT THE ADDRESS. Keying on the address merged
+    /// whatever had ever used it: after DHCP gave the Metro16's old .152 to a
+    /// 33210A, one row at .152 was named "Agilent 33210A" and carried the Dante
+    /// box's PTP clocks and `_netaudio` services. Each piece of evidence is now
+    /// resolved to the MAC at its address (see `place`) and rows are keyed by
+    /// MAC, falling back to the address when ARP has nothing. `address` stays
+    /// the address; `address_current` says whether it is verified now.
+    ///
+    /// `ttl` is the silence past which a passive service stops counting toward
+    /// a device being online; pass `presence_ttl_secs`.
+    pub fn roster(&self, now: u64, ttl: u64) -> Vec<BenchDevice> {
+        let mut rows: BTreeMap<String, BenchDevice> = BTreeMap::new();
+
+        // Put one service on the row its placement names. Stale evidence is
+        // shown (flagged) on its OWN box's row, never anyone else's, and never
+        // makes that row online.
+        let attach = |rows: &mut BTreeMap<String, BenchDevice>, p: &Placement, mut svc: DeviceService, live: bool| -> String {
+            let row = rows.entry(p.key.clone()).or_insert_with(|| BenchDevice {
+                key: p.key.clone(),
+                address: p.address.clone(),
+                addresses: Vec::new(),
+                vendor: None,
+                hostname: None,
+                name: p.address.clone(),
+                mac: p.mac.clone(),
+                address_current: p.current,
+                identity: None,
+                services: Vec::new(),
+                first_seen: u64::MAX,
+                last_seen: 0,
+                is_online: false,
+            });
+            if p.current && !row.address_current {
+                if row.name == row.address {
+                    row.name = p.address.clone();
+                }
+                row.address = p.address.clone();
+                row.address_current = true;
+            }
+            if row.mac.is_none() {
+                row.mac = p.mac.clone();
+            }
+            svc.stale = p.stale;
+            if live && !p.stale {
+                row.is_online = true;
+            }
+            row.first_seen = row.first_seen.min(svc.first_seen);
+            if !p.stale {
+                row.last_seen = row.last_seen.max(svc.last_seen);
+            }
+            row.services.push(svc);
+            p.key.clone()
+        };
+        let service = |wire: &str, kind: String, name: String, token: &str, heard: &str, first: u64, last: u64| DeviceService {
+            wire: wire.to_string(),
+            kind,
+            name,
+            plugin_token: token.to_string(),
+            address: heard.trim().to_string(),
+            first_seen: first,
+            last_seen: last,
+            stale: false,
+        };
+
+        // ── The probed instruments. These bring an IDENTITY as well as a
+        // service: `*IDN?` is both "something is here" and "here is what it is".
+        //
+        // ⚠️ BUT A GPIB INSTRUMENT IS NOT A HOST. Everything on the E5810's bus
+        //    shares 44.44.44.222, and keying on the address folded a 34401A
+        //    and a 54641D into one row named after whichever came last. An
+        //    instrument addressed THROUGH a gateway is its own row, keyed on
+        //    its resource; the row still shows the gateway's address.
+        for dev in self.devices.values() {
+            let fixed = is_gateway_bus_resource(&dev.resource).then_some(dev.resource.as_str());
+            let mac = (!dev.mac.is_empty()).then_some(dev.mac.as_str());
+            let Some(p) = self.place(&dev.ip, mac, dev.last_seen, fixed) else { continue };
+            // An Unknown is named by where it sits on the bus — the one thing
+            // known about it — so eight silent slots of a frame are eight rows
+            // a reader can tell apart.
+            let label = if dev.is_unidentified() {
+                format!("Unknown @ {}", crate::scanner::gateway_device_name(&dev.resource).unwrap_or(&dev.resource))
+            } else {
+                format!("{} {}", dev.make, dev.model).trim().to_string()
+            };
+            let svc = service("visa", dev.resource.clone(), label.clone(), &dev.protocol, &dev.ip, dev.first_seen, dev.last_seen);
+            let key = attach(&mut rows, &p, svc, self.device_trusted(dev, now));
+            if !p.stale {
+                // The instrument's own name wins over anything a passive wire
+                // guessed: `*IDN?` is the device SAYING what it is.
+                let row = rows.get_mut(&key).expect("just attached");
+                row.name = label;
+                row.identity = Some(dev.clone());
+            }
+        }
+
+        // ── mDNS: the richest passive wire, and the only one that carries a
+        // name a human chose ("Living Room", "Brother HL-L2405W").
+        // A name heard more recently from ANOTHER address has moved there; the
+        // older announcement is history, not a second box.
+        for svc in self.mdns_services.values() {
+            let named = !svc.device_name.trim().is_empty() && !svc.device_name.contains(&svc.source_ip);
+            let moved = named
+                && self.mdns_services.values().any(|o| {
+                    o.plugin_token == svc.plugin_token
+                        && o.device_name == svc.device_name
+                        && o.source_ip != svc.source_ip
+                        && o.last_seen > svc.last_seen
+                });
+            if moved {
+                continue;
+            }
+            let Some(p) = self.place(&svc.source_ip, None, svc.last_seen, None) else { continue };
+            if p.stale {
+                continue;
+            }
+            let s = service("mdns", svc.service_type.clone(), svc.device_name.clone(), &svc.plugin_token, &svc.source_ip, svc.first_seen, svc.last_seen);
+            let key = attach(&mut rows, &p, s, now.saturating_sub(svc.last_seen) <= ttl && self.trusted(svc.last_seen));
+            // ONLY IF NOTHING BETTER, and only if the announcement is a name
+            // rather than a restatement of the address: half of these arrive as
+            // `chromecast:44.44.44.156`, which tells a reader nothing the
+            // address column has not already said.
+            let row = rows.get_mut(&key).expect("just attached");
+            if row.identity.is_none() && row.name == row.address && named {
+                row.name = svc.device_name.clone();
+            }
+        }
+
+        // ── PTP: a clock, named by its identity and its domain. Its EUI-64
+        // names the box's MAC, so a clock is never filed under whoever holds
+        // the address it USED to send from.
+        for clock in self.ptp_clocks.values() {
+            let mac = eui64_to_mac(&clock.clock_identity);
+            let Some(p) = self.place(&clock.source_ip, mac.as_deref(), clock.last_seen, None) else { continue };
+            if p.stale && p.mac.is_none() {
+                continue;
+            }
+            let s = service("ptp", format!("PTP domain {}", clock.domain), clock.clock_identity.clone(), "ptp", &clock.source_ip, clock.first_seen, clock.last_seen);
+            attach(&mut rows, &p, s, now.saturating_sub(clock.last_seen) <= ttl && self.trusted(clock.last_seen));
+        }
+
+        // ── SAP: an AES67/Ravenna session being offered.
+        for session in self.sap_sessions.values() {
+            let Some(p) = self.place(&session.source_ip, None, session.last_seen, None) else { continue };
+            if p.stale {
+                continue;
+            }
+            let s = service("sap", "SAP session".to_string(), session.session_name.clone(), "sap", &session.source_ip, session.first_seen, session.last_seen);
+            attach(&mut rows, &p, s, now.saturating_sub(session.last_seen) <= ttl && self.trusted(session.last_seen));
+        }
+
+        // ── PING: "hello, are you there?" answered. The only wire that finds a
+        // box which announces nothing, so for many rows it is the only service.
+        // Its MAC came from ARP at the moment it answered, so it files under
+        // that MAC like any other evidence that names one.
+        for seen in self.ping_hosts.values() {
+            if now.saturating_sub(seen.last_seen) > PING_TTL_SECS * 4 {
+                continue;
+            }
+            let h = &seen.host;
+            let Some(p) = self.place(&h.ip, h.mac.as_deref(), seen.last_seen, None) else { continue };
+            if p.stale {
+                continue;
+            }
+            // No round trip means it answered ARP but not the echo.
+            let rtt = h.rtt_ms.map(|ms| format!("{ms:.1} ms")).unwrap_or_else(|| "ARP only".to_string());
+            let s = service("ping", "ping".to_string(), rtt, "ping", &h.ip, seen.first_seen, seen.last_seen);
+            let live = now.saturating_sub(seen.last_seen) <= PING_TTL_SECS && self.trusted(seen.last_seen);
+            let key = attach(&mut rows, &p, s, live);
+            // Reverse DNS is a name somebody chose; better than a bare address,
+            // worse than anything the device says about itself.
+            let row = rows.get_mut(&key).expect("just attached");
+            if row.vendor.is_none() {
+                row.vendor = h.vendor.clone();
+            }
+            if row.hostname.is_none() {
+                row.hostname = h.hostname.clone();
+            }
+            if let Some(name) = h.hostname.as_ref().filter(|_| row.identity.is_none() && row.name == row.address) {
+                row.name = name.clone();
+            }
+        }
+
+        // ── DANTE: what the controller read off the box itself — name,
+        // manufacturer, channel counts. Filed under the address it is HEARD on
+        // now (dante_current_address), by its MAC, so the box it announced and
+        // the box it is controlling are one row with both services under it.
+        let dante_ttl = self.dante_ttl();
+        for dev in self.dante_devices.values() {
+            let Some((address, verified)) = self.dante_current_address(dev, now) else { continue };
+            let mac = (!dev.mac.is_empty()).then_some(dev.mac.as_str());
+            let fresh = self.dante_freshness(dev);
+            let Some(mut p) = self.place(&address, mac, fresh, None) else { continue };
+            p.current &= verified;
+            let live = dev.online && now.saturating_sub(fresh) <= dante_ttl && self.trusted(fresh);
+            let mut key = p.key.clone();
+            for kind in dev.service_kinds() {
+                key = attach(&mut rows, &p, service("dante", kind, dev.name.clone(), "dante", &address, dev.first_seen, fresh), live);
+            }
+            // The Dante device name is what the device itself reports over
+            // ARC — better than any mDNS guess, second only to `*IDN?`.
+            if let Some(row) = rows.get_mut(&key) {
+                if row.identity.is_none() && !dev.name.trim().is_empty() {
+                    row.name = dev.name.clone();
+                }
+                if row.vendor.is_none() && !dev.manufacturer.trim().is_empty() {
+                    row.vendor = Some(dev.manufacturer.trim().to_string());
+                }
+            }
+        }
+
+        // An address ARP knows nothing about may hold a row by address AND a
+        // row by the MAC some evidence named. When exactly one MAC row claims
+        // that address as current, they are the same box; with two, nothing
+        // says which, and they stay apart.
+        let addr_keys: Vec<String> = rows.keys().filter(|k| k.starts_with("addr:")).cloned().collect();
+        for k in addr_keys {
+            let address = rows[&k].address.clone();
+            let owners: Vec<String> = rows
+                .iter()
+                .filter(|(key, r)| key.starts_with("mac:") && r.address == address && r.address_current)
+                .map(|(key, _)| key.clone())
+                .collect();
+            if let [owner] = &owners[..] {
+                let from = rows.remove(&k).expect("listed");
+                let into = rows.get_mut(owner).expect("listed");
+                if into.identity.is_none() && into.name == into.address && from.name != from.address {
+                    into.name = from.name;
+                }
+                into.is_online |= from.is_online;
+                if into.vendor.is_none() {
+                    into.vendor = from.vendor;
+                }
+                if into.hostname.is_none() {
+                    into.hostname = from.hostname;
+                }
+                into.first_seen = into.first_seen.min(from.first_seen);
+                into.last_seen = into.last_seen.max(from.last_seen);
+                into.services.extend(from.services);
+            }
+        }
+
+        let mut roster: Vec<BenchDevice> = rows.into_values().collect();
+        for device in &mut roster {
+            if device.first_seen == u64::MAX {
+                device.first_seen = device.last_seen;
+            }
+            // Past its TTL a row is history: the address is where it WAS.
+            if !device.is_online {
+                device.address_current = false;
+            }
+            // Newest service first, so the reason a device is on the page is
+            // the first thing read under it.
+            device.services.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+            if device.vendor.is_none() {
+                device.vendor = device.identity.as_ref().map(|i| i.make.trim().to_string()).filter(|m| !m.is_empty());
+            }
+            let mut addresses = vec![device.address.clone()];
+            for svc in &device.services {
+                if !svc.address.is_empty() && !addresses.contains(&svc.address) {
+                    addresses.push(svc.address.clone());
+                }
+            }
+            device.addresses = addresses;
+        }
+        // Instruments first (they are what the bench is FOR), then whatever was
+        // heard most recently.
+        roster.sort_by(|a, b| {
+            b.identity
+                .is_some()
+                .cmp(&a.identity.is_some())
+                .then(b.last_seen.cmp(&a.last_seen))
+                .then(a.address.cmp(&b.address))
+        });
+        roster
+    }
+
     pub fn record_device(&mut self, dev: DiscoveredDevice) {
         self.devices.insert(dev.id.clone(), dev);
+    }
+
+    /// Ask one graveyard entry, right now, whether it is actually gone.
+    ///
+    /// THE PROBE IS THE ANSWER, NOT THE BUTTON. Resurrect does not put a row
+    /// back because somebody wanted it back — it re-runs the same liveness
+    /// probe that condemned it, and the row returns only if the host answers.
+    /// A button that restored an entry on a click would be a button that
+    /// writes fiction into the live maps, and everything downstream of those
+    /// maps (the retained MQTT tree, the plugin supervisor) believes them.
+    ///
+    /// WHAT "BACK" MEANS DEPENDS ON THE KIND, and the two are not the same act:
+    ///   · `device` was found by ACTIVE probing, so a probe that answers is the
+    ///     whole of its evidence. It leaves the graveyard and the caller
+    ///     triggers a sweep, which repopulates it and republishes its topics
+    ///     through the ordinary path rather than a second one written here.
+    ///   · `mdns` / `ptp` / `sap` were found by LISTENING. They died of silence
+    ///     on the wire, and a TCP port answering is not the announcement coming
+    ///     back — so the entry leaves the graveyard and its listener re-adds it
+    ///     the moment the device next announces. Saying anything stronger would
+    ///     be this engine asserting something the wire did not say.
+    /// A row whose probe fails STAYS DEAD and the reason comes back with it.
+    /// Every graveyard row that can be probed, as (id, address, protocol).
+    ///
+    /// ⚠️ THE POINT OF THIS IS THAT PROBING MUST NOT HAPPEN UNDER THE LOCK.
+    /// A liveness probe takes seconds — that is its whole nature — and the
+    /// state mutex is held by the sweep, the patrol, the reaper and every HTTP
+    /// read. Resurrecting ONE row under the lock was already a second of
+    /// stalled engine; "resurrect all" would have multiplied that by the size
+    /// of the graveyard and frozen everything while it ran.
+    /// So the caller takes the targets (instant), probes them outside the lock
+    /// and in parallel, and comes back with the answers.
+    pub fn graveyard_probe_targets(&self) -> Vec<(String, String, String)> {
+        self.deaths
+            .iter()
+            .filter(|d| !d.ip.trim().is_empty() && d.ip != "—")
+            .map(|d| (d.id.clone(), d.ip.clone(), d.protocol.clone()))
+            .collect()
+    }
+
+    /// Apply a probe's verdict to one graveyard row. Instant: no I/O.
+    pub fn resurrect_with(&mut self, id: &str, alive: bool) -> ResurrectOutcome {
+        let index = match self.deaths.iter().position(|d| d.id == id) {
+            Some(i) => i,
+            None => {
+                return ResurrectOutcome {
+                    resurrected: false,
+                    known: false,
+                    kind: String::new(),
+                    label: String::new(),
+                    sweep: false,
+                    note: format!("Nothing in the graveyard is called {id}."),
+                }
+            }
+        };
+
+        let (ip, kind, label, protocol) = {
+            let d = &self.deaths[index];
+            (d.ip.clone(), d.kind.clone(), d.label.clone(), d.protocol.clone())
+        };
+
+        if ip.trim().is_empty() || ip == "—" {
+            return ResurrectOutcome {
+                resurrected: false,
+                known: true,
+                kind,
+                label,
+                sweep: false,
+                note: "This entry carries no address, so there is nothing to probe."
+                    .to_string(),
+            };
+        }
+
+        let _ = &protocol; // the probe that used `protocol` now happens above us
+        if !alive {
+            self.add_event(
+                "engine",
+                &protocol,
+                &format!("Resurrect refused: {label} at {ip} still does not answer"),
+                serde_json::json!({ "id": id, "ip": ip, "kind": kind }),
+            );
+            return ResurrectOutcome {
+                resurrected: false,
+                known: true,
+                kind,
+                label,
+                sweep: false,
+                note: format!("{ip} still does not answer. The row stays dead."),
+            };
+        }
+
+        self.deaths.remove(index);
+        let sweep = kind == "device";
+        let note = if sweep {
+            format!("{ip} answered. Cleared from the graveyard; a sweep is running to put it back on the maps.")
+        } else {
+            format!(
+                "{ip} answered. Cleared from the graveyard — the {kind} listener re-adds it when the device next announces."
+            )
+        };
+        self.add_event(
+            "engine",
+            &protocol,
+            &format!("Resurrected: {label} at {ip} answered a probe"),
+            serde_json::json!({ "id": id, "ip": ip, "kind": kind, "sweep": sweep }),
+        );
+        ResurrectOutcome { resurrected: true, known: true, kind, label, sweep, note }
+    }
+
+    /// One row, probed and applied. Kept for callers that have a single id and
+    /// no lock to worry about — the HTTP routes use the split form above so the
+    /// probe happens with the mutex released.
+    pub fn resurrect(&mut self, id: &str) -> ResurrectOutcome {
+        let target = self
+            .deaths
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| (d.ip.clone(), d.protocol.clone()));
+        let alive = match target {
+            Some((ip, protocol)) if !ip.trim().is_empty() && ip != "—" => {
+                crate::killer::probe_host_liveness(&ip, None, &protocol)
+            }
+            _ => false,
+        };
+        self.resurrect_with(id, alive)
     }
 
     pub fn add_event(&mut self, category: &str, protocol: &str, summary: &str, details: serde_json::Value) {
@@ -515,21 +1828,13 @@ impl DiscoveryState {
                 // under, so a death erases exactly what a sighting wrote. It
                 // used to list two guessed spellings, which is the same bug
                 // seen from the other end.
-                let mut topics = vec![format!(
+                // Only the presence topic: the VISA device tree is the
+                // hunter's, and this engine no longer writes into it.
+                let topics = vec![format!(
                     "APK.audio/Discovery/{}/{}",
                     d.protocol,
                     crate::reporter::presence_device_id(&d)
                 )];
-                // The VISA tree the reporter mirrors into goes with it.
-                if d.protocol == "visa" && !d.model.is_empty() && !d.serial.is_empty() {
-                    let base = format!(
-                        "APK.audio/System/Protocols/visa/Device/{}/{}/{}",
-                        d.family, d.model, d.serial
-                    );
-                    for leaf in ["resource", "raw_idn", "connected", "status"] {
-                        topics.push(format!("{base}/{leaf}"));
-                    }
-                }
                 records.push(DeathRecord {
                     id: key,
                     kind: "device".to_string(),
@@ -551,16 +1856,93 @@ impl DiscoveryState {
             }
         }
 
+        // ── Dante devices ───────────────────────────────────────────────────
+        // Two ways to die: the controller SAID it left (`online:false`), or
+        // nothing — bus, mDNS, PTP — has vouched for it inside `dante_ttl`.
+        let dante_ttl = self.dante_ttl();
+        let dead_dante: Vec<(String, u64, String)> = self
+            .dante_devices
+            .iter()
+            .filter_map(|(k, e)| {
+                let fresh = self.dante_freshness(e);
+                let silent = now.saturating_sub(fresh);
+                if !e.online {
+                    let why = if e.left_reported_live {
+                        "the Dante controller reported it left (online:false)".to_string()
+                    } else {
+                        "its retained snapshot says offline and no running controller confirmed it".to_string()
+                    };
+                    Some((k.clone(), fresh, why))
+                } else if silent > dante_ttl {
+                    Some((
+                        k.clone(),
+                        fresh,
+                        format!("no Dante evidence (controller, mDNS or PTP) for {silent}s (TTL {dante_ttl}s)"),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        // Only a departure a RUNNING controller reported may orphan the plugin.
+        let mut dante_departures: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (key, fresh, reason) in dead_dante {
+            if let Some(e) = self.dante_devices.remove(&key) {
+                if e.left_reported_live {
+                    dante_departures.insert(key.clone());
+                }
+                // The death erases its flow topics with the rest; forget them
+                // here so the next flow diff does not erase them a second time.
+                for t in e.flow_topics() {
+                    self.dante_published_flows.remove(&t);
+                }
+                records.push(DeathRecord {
+                    id: key,
+                    kind: "dante".to_string(),
+                    protocol: "dante".to_string(),
+                    label: {
+                        let what = format!("{} {}", e.manufacturer, e.model).trim().to_string();
+                        if what.is_empty() {
+                            format!("Dante device '{}'", e.name)
+                        } else {
+                            format!("Dante device '{}' ({what})", e.name)
+                        }
+                    },
+                    ip: e.primary_address().unwrap_or("").to_string(),
+                    first_seen: e.first_seen,
+                    last_seen: fresh,
+                    died_at: now,
+                    iso_died: iso_now(),
+                    silent_secs: now.saturating_sub(fresh),
+                    reason,
+                    topics: e.owned_topics(),
+                    orphaned_service: None,
+                });
+            }
+        }
+
         // ── Who is now serving nothing? ─────────────────────────────────────
         // A supervised plugin whose last live source just died has no reason to
         // keep running; mark the death that orphaned it so the caller can act.
+        //
+        // ⚠️ DANTE IS THE ONE PLUGIN WHOSE OWN OUTPUT IS A SOURCE, and that is
+        // a loop waiting to happen, so it is cut in two places:
+        //   · A Dante device the controller holds online VETOES the orphaning
+        //     of Plugin-DANTE when its mDNS sources die (`service_has_live_source`).
+        //   · A Dante device's death orphans Plugin-DANTE ONLY when a running
+        //     controller reported the departure live. A device that died of
+        //     SILENCE never does: silence on the bus is what a dead controller
+        //     sounds like, and executing the plugin for its own silence would
+        //     bury it again the moment traffic relaunched it — the relaunched
+        //     controller has not re-described its devices yet, so their stale
+        //     entries would time out and execute it, round and round. A
+        //     crashed controller is the watchdog's business; a quiet one is
+        //     the idle reaper's.
         for rec in records.iter_mut() {
             let token = rec.protocol.clone();
             let still_live = match rec.kind.as_str() {
-                "mdns" => self
-                    .mdns_services
-                    .values()
-                    .any(|e| e.plugin_token == token),
+                "mdns" => self.service_has_live_source(&token),
+                "dante" => !dante_departures.contains(&rec.id) || self.service_has_live_source("dante"),
                 "ptp" => !self.ptp_clocks.is_empty(),
                 "sap" => !self.sap_sessions.is_empty(),
                 _ => true, // devices do not own a plugin container
@@ -621,6 +2003,11 @@ impl DiscoveryState {
                 .devices
                 .values()
                 .filter(|d| now.saturating_sub(d.last_seen) > half_dev)
+                .count()
+            + self
+                .dante_devices
+                .values()
+                .filter(|e| now.saturating_sub(self.dante_freshness(e)) > self.dante_ttl() / 2)
                 .count()
     }
 
@@ -786,7 +2173,7 @@ impl DiscoveryState {
                 SupervisedPluginTarget {
                     service_name: "dante".to_string(),
                     container_name: "Plugin-DANTE".to_string(),
-                    trigger: "mDNS _netaudio-arc / _audinate seen".to_string(),
+                    trigger: "mDNS _netaudio-arc / _audinate seen; kept serving while the Dante controller reports live devices on the bus".to_string(),
                 },
                 SupervisedPluginTarget {
                     service_name: "ravenna".to_string(),
@@ -839,11 +2226,32 @@ impl DiscoveryState {
                     trigger: "IEEE 802.1BA / AVB Milan streams on interface".to_string(),
                 },
             ],
+            bus_subscriptions: vec![
+                BusSubscriptionTarget {
+                    topic: dante::SNAPSHOT_FILTER.to_string(),
+                    retained: true,
+                    source: "Dante controller (apkaudio-dante, Plugin-DANTE)".to_string(),
+                    description: "One JSON Device per Dante device the controller has interrogated: identity, channel counts, sample rate, clock role, subscriptions, flows. Zero-length = retired; online:false = it left. Its flows (reported, plus receive flows inferred from subscriptions) are republished by the engine at APK.audio/Discovery/dante/_flow/{device}/{tx|rx}-{id} and summarised at APK.audio/Discovery/dante/_flows".to_string(),
+                },
+                BusSubscriptionTarget {
+                    topic: dante::ROUTING_TOPIC.to_string(),
+                    retained: true,
+                    source: "Dante controller (apkaudio-dante, Plugin-DANTE)".to_string(),
+                    description: "The whole Dante routing matrix: every rx channel and the tx channel@device it subscribes to, with status".to_string(),
+                },
+                BusSubscriptionTarget {
+                    topic: dante::EVENT_TOPIC.to_string(),
+                    retained: false,
+                    source: "Dante controller (apkaudio-dante, Plugin-DANTE)".to_string(),
+                    description: "One event per controller hook (device appeared/left/renamed, subscription changed, command completed, control error)".to_string(),
+                },
+            ],
         }
     }
 
     pub fn get_counters(&self) -> DiscoveryCounters {
-        let online_devices = self.devices.values().filter(|d| d.is_online).count();
+        let now = now_secs();
+        let online_devices = self.devices.values().filter(|d| self.device_trusted(d, now)).count();
         let total_devices = self.devices.len();
         let offline_devices = total_devices.saturating_sub(online_devices);
         let visa_instruments = self.devices.values().filter(|d| d.protocol == "visa").count();
@@ -864,6 +2272,15 @@ impl DiscoveryState {
             events_count: self.events.len(),
             deaths_total: self.deaths_total,
             dying_entries: self.dying_count(),
+            dante_devices: self.dante_devices.len(),
+            dante_subscriptions: dante::summarise(&self.dante_routing_view()).total,
+            dante_flows: self.dante_devices.values().map(|d| d.flows.len()).sum(),
+            dante_flow_channels: self
+                .dante_devices
+                .values()
+                .flat_map(|d| d.flows.iter())
+                .map(|f| f.channels.len())
+                .sum(),
         }
     }
 
@@ -877,31 +2294,53 @@ impl DiscoveryState {
         devices_list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
         let devices_json: Vec<serde_json::Value> = devices_list
             .iter()
-            .map(|d| with_liveness(d, d.last_seen, device_ttl, now))
+            .map(|d| {
+                let mut v = self.trusted_liveness(d, d.last_seen, device_ttl, now);
+                // Past VERIFIED_TTL_SECS it is not online, and its address is
+                // where it WAS.
+                v["is_online"] = serde_json::json!(self.device_trusted(d, now));
+                v["address_current"] = serde_json::json!(self.device_trusted(d, now));
+                v["verified_ttl_secs"] = serde_json::json!(VERIFIED_TTL_SECS);
+                v
+            })
             .collect();
 
         let mut mdns_list: Vec<MdnsServiceEntry> = self.mdns_services.values().cloned().collect();
         mdns_list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
         let mdns_json: Vec<serde_json::Value> = mdns_list
             .iter()
-            .map(|e| with_liveness(e, e.last_seen, ttl, now))
+            .map(|e| self.trusted_liveness(e, e.last_seen, ttl, now))
             .collect();
 
         let mut ptp_list: Vec<PtpClockEntry> = self.ptp_clocks.values().cloned().collect();
         ptp_list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
         let ptp_json: Vec<serde_json::Value> = ptp_list
             .iter()
-            .map(|e| with_liveness(e, e.last_seen, ttl, now))
+            .map(|e| self.trusted_liveness(e, e.last_seen, ttl, now))
             .collect();
 
         let mut sap_list: Vec<SapSessionEntry> = self.sap_sessions.values().cloned().collect();
         sap_list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
         let sap_json: Vec<serde_json::Value> = sap_list
             .iter()
-            .map(|e| with_liveness(e, e.last_seen, ttl, now))
+            .map(|e| self.trusted_liveness(e, e.last_seen, ttl, now))
             .collect();
 
-        let online_devices_count = self.devices.values().filter(|d| d.is_online).count();
+        // Hosts that answered Plugin-PING, by address. One that has been silent
+        // four TTLs is history, not a row.
+        let mut ping_list: Vec<&PingHostEntry> = self
+            .ping_hosts
+            .values()
+            .filter(|e| now.saturating_sub(e.last_seen) <= PING_TTL_SECS * 4)
+            .collect();
+        ping_list.sort_by_key(|e| e.host.ip.parse::<std::net::Ipv4Addr>().map(u32::from).unwrap_or(u32::MAX));
+        let ping_json: Vec<serde_json::Value> = ping_list
+            .iter()
+            .map(|e| self.trusted_liveness(e, e.last_seen, PING_TTL_SECS, now))
+            .collect();
+        let ping_live = ping_list.iter().filter(|e| now.saturating_sub(e.last_seen) <= PING_TTL_SECS).count();
+
+        let online_devices_count = self.devices.values().filter(|d| self.device_trusted(d, now)).count();
         let active_plugins_count = self.plugins.iter().filter(|p| p.is_active).count();
 
         serde_json::json!({
@@ -929,17 +2368,31 @@ impl DiscoveryState {
                     "mdns_services": self.mdns_services.len(),
                     "ptp_clocks": self.ptp_clocks.len(),
                     "sap_sessions": self.sap_sessions.len(),
+                    "ping_hosts": ping_live,
                     "total_plugins": self.plugins.len(),
                     "active_plugins": active_plugins_count,
                     "deaths_total": self.deaths_total,
                     "dying_entries": self.dying_count(),
+                    "dante_devices": self.dante_devices.len(),
+                    "dante_subscriptions": dante::summarise(&self.dante_routing_view()).total,
+                    "dante_flows": self.dante_devices.values().map(|d| d.flows.len()).sum::<usize>(),
                 }
             },
             "what_looking_for": self.get_what_looking_for(),
             "devices": devices_json,
+            // THE SAME FACTS, READ AS BOXES. `devices` above is the probed
+            // instruments and the three maps below are the passive wires; this
+            // is all four folded onto the address they share, so one device
+            // that announces two services is one row with two children instead
+            // of two rows that do not know about each other. Derived on every
+            // snapshot, so it cannot drift from the maps it is built from.
+            "roster": self.roster(now, ttl),
             "mdns_services": mdns_json,
             "ptp_clocks": ptp_json,
             "sap_sessions": sap_json,
+            "ping_hosts": ping_json,
+            // What the Dante controller has told the bus — see `dante_json`.
+            "dante": self.dante_json(now),
             "plugins": self.plugins,
             "events": self.events,
             "deaths": self.deaths,
@@ -978,7 +2431,10 @@ mod tests {
             status: "identified".to_string(),
             is_online: true,
             first_seen: 100,
-            last_seen: 200,
+            // Verified just now: online is "answered as itself inside
+            // VERIFIED_TTL_SECS", so an ancient stamp would not count.
+            last_seen: now_secs(),
+            ..Default::default()
         });
 
         let counters = state.get_counters();
@@ -1101,6 +2557,7 @@ mod tests {
             is_online: false,
             first_seen: 0,
             last_seen: now_secs() - 90,
+            ..Default::default()
         };
         state.record_device(dev.clone());
         assert!(
@@ -1130,10 +2587,11 @@ mod tests {
             "erases the D2 topic the sighting wrote: {:?}",
             d.topics
         );
-        assert!(d
-            .topics
-            .iter()
-            .any(|t| t == "APK.audio/System/Protocols/visa/Device/Scope/DSO-X/MY123/connected"));
+        assert!(
+            !d.topics.iter().any(|t| t.starts_with("APK.audio/System/Protocols/visa/Device/")),
+            "the VISA device tree is the hunter's to wipe, not this engine's: {:?}",
+            d.topics
+        );
         assert!(state.devices.is_empty());
     }
 
@@ -1167,5 +2625,626 @@ mod tests {
         assert_eq!(snap["ptp_clocks"][0]["dying"], true);
         assert_eq!(snap["ptp_clocks"][0]["expires_in_secs"], 20);
         assert_eq!(state.get_counters().dying_entries, 1);
+    }
+
+    /// The roles, against the four clocks actually on this bench (screenshot
+    /// 2026-09-24): two Sync-ing clocks on domain 95, a Follow_Up and a
+    /// Delay_Req on domain 44. The Delay_Req one was being drawn in a list
+    /// headed "PTP Clocks Detected" beside the others, which reads as four
+    /// peers when it is two leaders and two other things entirely.
+    #[test]
+    fn test_ptp_role_is_read_from_every_message_not_the_last_one() {
+        let tally = |pairs: &[(&str, u64)]| -> BTreeMap<String, u64> {
+            pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+        };
+
+        // Syncing: holding office on this domain.
+        assert_eq!(ptp_role(&tally(&[("Sync", 40)])), "leader");
+        // Two-step: Sync plus the Follow_Up that carries the timestamp.
+        assert_eq!(ptp_role(&tally(&[("Sync", 40), ("Follow_Up", 40)])), "leader");
+        // Announcing only: standing for election, not distributing time.
+        assert_eq!(ptp_role(&tally(&[("Announce", 8)])), "announcer");
+        // ⚠️ THE ONE THAT WAS WRONG. Delay_Req is what a SLAVE sends.
+        assert_eq!(ptp_role(&tally(&[("Delay_Req", 12)])), "follower");
+        assert_eq!(ptp_role(&tally(&[("Pdelay_Req", 3)])), "follower");
+        // Answering delay measurement is master-side, but weaker evidence than
+        // a Sync — it must not be promoted to leader.
+        assert_eq!(ptp_role(&tally(&[("Delay_Resp", 12)])), "responder");
+        // Strongest evidence wins: a clock that does both is the leader.
+        assert_eq!(
+            ptp_role(&tally(&[("Delay_Resp", 12), ("Announce", 4), ("Sync", 40)])),
+            "leader"
+        );
+        assert_eq!(ptp_role(&tally(&[])), "unknown");
+    }
+
+    /// A follower that later starts syncing is promoted on the packet that
+    /// proves it — the tally is the record, the role is read back off it.
+    #[test]
+    fn test_ptp_clock_is_promoted_when_it_starts_syncing() {
+        let mut st = DiscoveryState::new(
+            8120,
+            "127.0.0.1".to_string(),
+            1883,
+            30,
+            300,
+            120,
+            String::new(),
+        );
+        let packet = |kind: &str| crate::ptp::PtpDiscovered {
+            clock_identity: "00:07:f5:ff:fe:42:06:a2".to_string(),
+            domain: 44,
+            message_type: kind.to_string(),
+            version: 2,
+            source_ip: "44.44.44.168".to_string(),
+            port: 319,
+            sequence_id: 1,
+        };
+
+        st.record_ptp(&packet("Delay_Req"));
+        let key = "00:07:f5:ff:fe:42:06:a2:44";
+        assert_eq!(st.ptp_clocks[key].role, "follower");
+        assert!(!st.ptp_clocks[key].two_step);
+
+        st.record_ptp(&packet("Sync"));
+        assert_eq!(st.ptp_clocks[key].role, "leader", "a Sync makes it the leader");
+
+        st.record_ptp(&packet("Follow_Up"));
+        assert!(st.ptp_clocks[key].two_step, "Follow_Up means two-step");
+        assert_eq!(st.ptp_clocks[key].role, "leader");
+        // And the whole history is kept, not just the newest packet.
+        assert_eq!(st.ptp_clocks[key].messages["Delay_Req"], 1);
+        assert_eq!(st.ptp_clocks[key].messages["Sync"], 1);
+    }
+
+    // ── DANTE, READ BACK OFF THE BUS ────────────────────────────────────────
+
+    fn snapshot(online: bool, retained: bool) -> DanteMsg {
+        DanteMsg::Snapshot {
+            segment: "Stagebox".to_string(),
+            payload: Some(crate::dante::tests::stagebox_json(online)),
+            retained,
+        }
+    }
+
+    /// Drag every Dante device's bus evidence back by `secs`.
+    fn age_dante(st: &mut DiscoveryState, secs: u64) {
+        for e in st.dante_devices.values_mut() {
+            e.last_seen = now_secs() - secs;
+        }
+    }
+
+    fn gpib_instrument(id: &str, model: &str, resource: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            id: id.to_string(),
+            ip: "44.44.44.222".to_string(),
+            port: 1024,
+            protocol: "visa".to_string(),
+            family: "Multimeter".to_string(),
+            make: "HEWLETT-PACKARD".to_string(),
+            model: model.to_string(),
+            serial: "0".to_string(),
+            firmware: "11-5-3".to_string(),
+            raw_idn: format!("HEWLETT-PACKARD,{model},0,11-5-3"),
+            resource: resource.to_string(),
+            status: "identified".to_string(),
+            is_online: true,
+            first_seen: now_secs(),
+            last_seen: now_secs(),
+            ..Default::default()
+        }
+    }
+
+    /// A GPIB INSTRUMENT IS NOT A HOST. Two instruments on the E5810's bus
+    /// share its address and must still be two rows, each showing it.
+    #[test]
+    fn test_instruments_behind_one_gateway_are_separate_rows() {
+        let mut st = test_state(120);
+        st.record_device(gpib_instrument("a", "34401A", "TCPIP0::44.44.44.222::gpib7,4::INSTR"));
+        st.record_device(gpib_instrument("b", "54641D", "TCPIP0::44.44.44.222::gpib7,16::INSTR"));
+        let roster = st.roster(now_secs(), st.presence_ttl());
+        assert_eq!(roster.len(), 2, "one row per instrument on the bus: {roster:?}");
+        assert!(roster.iter().all(|r| r.address == "44.44.44.222"));
+        let mut names: Vec<_> = roster.iter().map(|r| r.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["HEWLETT-PACKARD 34401A", "HEWLETT-PACKARD 54641D"]);
+    }
+
+    #[test]
+    fn test_gateway_bus_resource() {
+        assert!(is_gateway_bus_resource("TCPIP0::44.44.44.222::gpib7,4::INSTR"));
+        assert!(is_gateway_bus_resource("TCPIP::44.44.44.222::gpib0,22::INSTR"));
+        assert!(!is_gateway_bus_resource("TCPIP0::44.44.44.33::5025::SOCKET"));
+        assert!(!is_gateway_bus_resource("TCPIP0::44.44.44.66::inst0::INSTR"));
+        assert!(!is_gateway_bus_resource("TCPIP0::44.44.44.66::INSTR"));
+    }
+
+    /// ONE BOX, ONE ROW. Heard on mDNS and described by the controller, at the
+    /// same address: the roster must fold them, and the controller's name wins.
+    #[test]
+    fn test_dante_device_folds_into_the_roster_row_mdns_already_made() {
+        let mut st = test_state(120);
+        st.record_mdns(&MdnsDiscovered {
+            service_type: "_netaudio-arc._sub._audinate._udp".to_string(),
+            plugin_token: "dante".to_string(),
+            device_name: "dante:192.168.1.40".to_string(),
+            source_ip: "192.168.1.40".to_string(),
+        });
+        let out = st.record_dante(snapshot(true, false));
+        assert!(out.evidence, "a live forward about an online device is evidence");
+        assert_eq!(out.announce.as_ref().unwrap()["action"], "dante_device_found");
+
+        let roster = st.roster(now_secs(), st.presence_ttl());
+        assert_eq!(roster.len(), 1, "one address, one row: {roster:?}");
+        let row = &roster[0];
+        assert_eq!(row.address, "192.168.1.40");
+        assert_eq!(row.name, "Stagebox");
+        assert!(row.is_online);
+        assert!(row.services.iter().any(|s| s.wire == "mdns"));
+        let dante: Vec<_> = row.services.iter().filter(|s| s.wire == "dante").collect();
+        assert_eq!(dante.len(), 3, "arc, cmc, chan");
+        assert!(dante.iter().all(|s| s.plugin_token == "dante"));
+        assert!(dante.iter().any(|s| s.kind == "_netaudio-arc._udp"));
+
+        let c = st.get_counters();
+        assert_eq!(c.dante_devices, 1);
+        assert_eq!(c.dante_subscriptions, 2, "read off the snapshot until Routing is heard");
+        assert!(st.events.iter().any(|e| e.category == "dante" && e.summary.contains("Stagebox")));
+    }
+
+    /// A departure a RUNNING controller reported is a death that erases the
+    /// device's tree and — being the last dante source — orphans the plugin.
+    #[test]
+    fn test_dante_departure_reported_live_dies_and_orphans_the_plugin() {
+        let mut st = test_state(120);
+        st.record_dante(snapshot(true, false));
+        let out = st.record_dante(snapshot(false, false));
+        assert!(!out.evidence);
+        assert_eq!(out.announce.as_ref().unwrap()["action"], "dante_device_left");
+        assert!(!st.service_has_live_source("dante"));
+
+        let deaths = st.reap_dead();
+        assert_eq!(deaths.len(), 1);
+        let d = &deaths[0];
+        assert_eq!(d.kind, "dante");
+        assert_eq!(d.protocol, "dante");
+        assert_eq!(d.ip, "192.168.1.40");
+        assert!(d.reason.contains("reported it left"), "{}", d.reason);
+        assert!(d.topics.contains(&"APK.audio/System/Protocols/dante/Device/Stagebox/snapshot".to_string()));
+        assert!(d.topics.iter().any(|t| t.ends_with("/Device/Stagebox/Channel/Mic_1/last_online")));
+        assert_eq!(d.orphaned_service.as_deref(), Some("dante"));
+        assert!(st.dante_devices.is_empty());
+
+        // Our own erasure echoes back as a zero-length snapshot: not a second death.
+        let echo = st.record_dante(DanteMsg::Snapshot {
+            segment: "Stagebox".to_string(), payload: None, retained: false,
+        });
+        assert!(echo.announce.is_none());
+        assert!(st.reap_dead().is_empty());
+    }
+
+    /// A REPLAYED `online:false` is a ghost to clean up, not a controller
+    /// speaking — it dies and is erased, and orphans nothing.
+    #[test]
+    fn test_replayed_departure_is_erased_without_orphaning() {
+        let mut st = test_state(120);
+        st.record_dante(snapshot(false, true));
+        let deaths = st.reap_dead();
+        assert_eq!(deaths.len(), 1);
+        assert!(deaths[0].reason.contains("no running controller"));
+        assert!(deaths[0].orphaned_service.is_none());
+    }
+
+    /// Silence kills on the Dante TTL — but never orphans the plugin, which is
+    /// the cut that stops "relaunch → stale entries time out → execute →
+    /// relaunch" from going round.
+    #[test]
+    fn test_silent_dante_device_dies_on_its_ttl_and_orphans_nothing() {
+        let mut st = test_state(60);
+        assert_eq!(st.dante_ttl(), 180);
+        st.record_dante(snapshot(true, false));
+        age_dante(&mut st, 120);
+        assert!(st.reap_dead().is_empty(), "past the presence TTL, inside the Dante TTL");
+        assert_eq!(st.get_counters().dying_entries, 1, "but past half of it");
+
+        age_dante(&mut st, 400);
+        let deaths = st.reap_dead();
+        assert_eq!(deaths.len(), 1);
+        assert!(deaths[0].reason.contains("no Dante evidence"));
+        assert!(deaths[0].orphaned_service.is_none(), "silence never executes the controller");
+    }
+
+    /// The box talks PTP whether or not the controller does: a PTP packet from
+    /// its address is evidence independent of the plugin, and keeps it alive.
+    #[test]
+    fn test_ptp_from_the_device_keeps_a_quiet_dante_device_alive() {
+        let mut st = test_state(60);
+        st.record_dante(snapshot(true, false));
+        age_dante(&mut st, 400);
+        st.record_ptp(&PtpDiscovered {
+            clock_identity: "00-1d-c1-ff-fe-12-34-56".to_string(),
+            domain: 0,
+            message_type: "Sync".to_string(),
+            version: 2,
+            source_ip: "192.168.1.40".to_string(),
+            port: 319,
+            sequence_id: 1,
+        });
+        assert!(st.reap_dead().is_empty());
+        assert_eq!(st.dante_devices.len(), 1);
+        let v = st.dante_json(now_secs());
+        assert_eq!(v["devices"][0]["alive"], true);
+    }
+
+    /// A running controller with devices under control keeps Plugin-DANTE
+    /// from being executed when the engine's own mDNS sniffer loses the box.
+    #[test]
+    fn test_live_dante_device_vetoes_orphaning_by_mdns_death() {
+        let mut st = test_state(60);
+        st.record_mdns(&MdnsDiscovered {
+            service_type: "_audinate._udp".to_string(),
+            plugin_token: "dante".to_string(),
+            device_name: "Other-Box".to_string(),
+            source_ip: "192.168.1.99".to_string(),
+        });
+        for e in st.mdns_services.values_mut() {
+            e.last_seen = now_secs() - 300;
+        }
+        st.record_dante(snapshot(true, false));
+        let deaths = st.reap_dead();
+        assert_eq!(deaths.len(), 1);
+        assert_eq!(deaths[0].kind, "mdns");
+        assert!(deaths[0].orphaned_service.is_none(), "the controller still has a live device");
+    }
+
+    /// A broker replay may create an entry but never refreshes one.
+    #[test]
+    fn test_a_replay_is_not_evidence() {
+        let mut st = test_state(120);
+        let first = st.record_dante(snapshot(true, true));
+        assert!(!first.evidence, "a replay proves nothing about now");
+        assert_eq!(st.dante_devices.len(), 1, "but it does put the device on the page");
+        age_dante(&mut st, 100);
+        let before = st.dante_devices["Stagebox"].last_seen;
+        st.record_dante(snapshot(true, true));
+        assert_eq!(st.dante_devices["Stagebox"].last_seen, before, "replay did not refresh");
+        st.record_dante(snapshot(true, false));
+        assert!(st.dante_devices["Stagebox"].last_seen > before, "a live forward did");
+        // Retained events are stale leftovers and are ignored entirely.
+        let ev = serde_json::json!({"kind": "device_updated", "device": "Stagebox", "ts": 1});
+        assert!(!st.record_dante(DanteMsg::Event { event: ev, retained: true }).evidence);
+        assert!(st.dante_events.is_empty());
+    }
+
+    /// THE FLOW TREE: published on change only, erased when a flow goes, and
+    /// a death erases a device's flows with the rest of its topics — once.
+    #[test]
+    fn test_dante_flow_topics_diff_and_erase() {
+        let mut st = test_state(120);
+        st.record_dante(DanteMsg::Snapshot {
+            segment: "Desk".to_string(),
+            payload: Some(crate::dante::tests::desk_json()),
+            retained: false,
+        });
+        let first = st.dante_flow_publications();
+        let topics: Vec<&str> = first.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(topics.contains(&"APK.audio/Discovery/dante/_flow/Desk/tx-3"));
+        assert!(topics.contains(&"APK.audio/Discovery/dante/_flow/Desk/rx-from-Laptop"));
+        assert!(topics.contains(&crate::dante::FLOWS_SUMMARY_TOPIC));
+        assert_eq!(first.len(), 4 + 1, "four flows and the summary");
+        let tx: serde_json::Value = serde_json::from_slice(
+            &first.iter().find(|(t, _)| t.ends_with("/Desk/tx-3")).unwrap().1,
+        )
+        .unwrap();
+        assert_eq!(tx["channels"][0]["name"], "Main R");
+        assert_eq!(tx["origin"], "reported");
+        let summary: serde_json::Value = serde_json::from_slice(&first.last().unwrap().1).unwrap();
+        assert_eq!(summary.as_array().unwrap().len(), 4);
+        assert!(summary[0].get("channels").is_none(), "the summary counts channels, it does not nest them");
+
+        // Nothing changed: nothing to publish.
+        st.record_dante(DanteMsg::Snapshot {
+            segment: "Desk".to_string(),
+            payload: Some(crate::dante::tests::desk_json()),
+            retained: false,
+        });
+        assert!(st.dante_flow_publications().is_empty(), "only on change");
+
+        // A matrix naming a receiver of Desk's tx changes exactly the tx flow.
+        let routes = crate::dante::parse_routes(&serde_json::json!([
+            {"rx_device": "Amp", "rx_channel": 1, "rx_channel_name": "In",
+             "tx_device": "Desk", "tx_channel_name": "Main L", "status": "connected_multicast"}
+        ]))
+        .unwrap();
+        st.record_dante(DanteMsg::Routing { routes: Some(routes), retained: false });
+        let changed = st.dante_flow_publications();
+        assert!(changed.iter().any(|(t, p)| t.ends_with("/Desk/tx-3")
+            && String::from_utf8_lossy(p).contains("In@Amp")));
+        assert!(!changed.iter().any(|(t, _)| t.ends_with("/Desk/rx-1")), "untouched flows stay quiet");
+
+        // A flow disappears from the snapshot: erased (zero-length), once.
+        let mut v = crate::dante::tests::desk_json();
+        v["flows"].as_array_mut().unwrap().remove(0);
+        st.record_dante(DanteMsg::Snapshot { segment: "Desk".to_string(), payload: Some(v), retained: false });
+        let gone = st.dante_flow_publications();
+        assert!(gone.iter().any(|(t, p)| t.ends_with("/Desk/tx-3") && p.is_empty()));
+        assert!(!st.dante_flow_publications().iter().any(|(t, _)| t.ends_with("/Desk/tx-3")));
+
+        let c = st.get_counters();
+        assert_eq!(c.dante_flows, 3);
+        assert_eq!(c.dante_flow_channels, 2, "rx-1's one channel and the inferred Laptop one");
+        let api = st.dante_json(now_secs());
+        assert_eq!(api["flows"].as_array().unwrap().len(), 3);
+        assert_eq!(api["devices"][0]["flow_count"], 3);
+        assert_eq!(api["devices"][0]["inferred_flow_count"], 1);
+    }
+
+    #[test]
+    fn test_dante_death_erases_flow_topics() {
+        let mut st = test_state(120);
+        st.record_dante(snapshot(true, false));
+        let pubs = st.dante_flow_publications();
+        assert!(pubs.iter().any(|(t, _)| t == "APK.audio/Discovery/dante/_flow/Stagebox/rx-from-Desk"));
+
+        st.record_dante(snapshot(false, false));
+        st.dante_flow_publications();
+        let deaths = st.reap_dead();
+        assert_eq!(deaths.len(), 1);
+        assert!(
+            deaths[0].topics.contains(&"APK.audio/Discovery/dante/_flow/Stagebox/rx-from-Desk".to_string()),
+            "the death erases the flow exactly like the device's other topics"
+        );
+        // Already erased by the death: the diff only has the summary left to say.
+        let after = st.dante_flow_publications();
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!(after[0].0, crate::dante::FLOWS_SUMMARY_TOPIC);
+        assert_eq!(after[0].1, b"[]".to_vec());
+        assert_eq!(st.get_counters().dante_flows, 0);
+    }
+
+    /// Routing prefers the controller's whole matrix once it has been heard;
+    /// events refresh the device they name and log what is news.
+    #[test]
+    fn test_dante_routing_and_events() {
+        let mut st = test_state(120);
+        st.record_dante(snapshot(true, false));
+        assert_eq!(st.dante_json(now_secs())["routing_source"], "device_snapshots");
+
+        let routes = crate::dante::parse_routes(&serde_json::json!([
+            {"rx_device": "Stagebox", "rx_channel": 1, "rx_channel_name": "Out L",
+             "tx_device": "Desk", "tx_channel_name": "Main L", "status": "connected_multicast"},
+            {"rx_device": "Stagebox", "rx_channel": 2, "rx_channel_name": "Out R",
+             "tx_device": "", "tx_channel_name": "", "status": "none"},
+        ]))
+        .unwrap();
+        age_dante(&mut st, 100);
+        let out = st.record_dante(DanteMsg::Routing { routes: Some(routes), retained: false });
+        assert!(out.evidence);
+        assert!(now_secs() - st.dante_devices["Stagebox"].last_seen < 5, "a named receiver was refreshed");
+        let v = st.dante_json(now_secs());
+        assert_eq!(v["routing_source"], "routing_topic");
+        assert_eq!(v["summary"]["total"], 1, "an empty rx channel is not a subscription");
+        assert_eq!(st.get_counters().dante_subscriptions, 1);
+        assert!(st.events.iter().any(|e| e.summary.starts_with("Dante routing: 1 subscription")));
+
+        let ev = serde_json::json!({"kind": "subscription_changed", "device": "Stagebox", "ts": 1});
+        assert!(st.record_dante(DanteMsg::Event { event: ev, retained: false }).evidence);
+        assert_eq!(st.dante_events.len(), 1);
+        assert!(st.events.iter().any(|e| e.summary == "Dante subscription_changed on 'Stagebox'"));
+        let meter = serde_json::json!({"kind": "metering", "device": "Stagebox"});
+        let logged = st.events.len();
+        st.record_dante(DanteMsg::Event { event: meter, retained: false });
+        assert_eq!(st.events.len(), logged, "metering is evidence, not news");
+
+        // Status carries it all.
+        let snap = st.status_snapshot_json();
+        assert_eq!(snap["engine"]["stats"]["dante_devices"], 1);
+        assert_eq!(snap["dante"]["devices"][0]["name"], "Stagebox");
+    }
+
+    // ── IT SHOULD NOT TRUST ANYTHING: ONE BOX, ONE ROW, BY MAC ───────────────
+
+    const AGILENT_MAC: &str = "00:30:d3:0a:be:d9";
+    const DANTE_MAC: &str = "00:1d:c1:aa:bb:cc";
+
+    /// A state whose ARP view is exactly `arp` — nothing from this host's table.
+    fn state_with_arp(arp: &[(&str, &str)]) -> DiscoveryState {
+        let mut st = test_state(120);
+        st.arp_macs.clear();
+        st.arp_history.clear();
+        let macs = arp.iter().map(|(ip, mac)| (ip.to_string(), mac.to_string())).collect();
+        st.observe_arp(macs, 1);
+        st
+    }
+
+    fn agilent_at(ip: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            id: "33210a-my48000299".to_string(),
+            ip: ip.to_string(),
+            port: 5025,
+            protocol: "visa".to_string(),
+            family: "Generator".to_string(),
+            make: "Agilent Technologies".to_string(),
+            model: "33210A".to_string(),
+            serial: "MY48000299".to_string(),
+            resource: format!("TCPIP0::{ip}::5025::SOCKET"),
+            status: "identified".to_string(),
+            is_online: true,
+            first_seen: now_secs(),
+            last_seen: now_secs(),
+            mac: AGILENT_MAC.to_string(),
+            identified_at: now_secs(),
+            ..Default::default()
+        }
+    }
+
+    fn metro16_snapshot(addresses: &[&str]) -> DanteMsg {
+        let mut v = crate::dante::tests::stagebox_json(true);
+        v["name"] = serde_json::json!("Metro16-DANTE2AVB");
+        v["mac"] = serde_json::json!(DANTE_MAC);
+        v["endpoints"]["addresses"] = serde_json::json!(addresses);
+        DanteMsg::Snapshot { segment: "Metro16-DANTE2AVB".to_string(), payload: Some(v), retained: false }
+    }
+
+    fn dante_mdns(st: &mut DiscoveryState, ip: &str, age: u64) {
+        st.record_mdns(&MdnsDiscovered {
+            service_type: "_netaudio-arc._sub._audinate._udp".to_string(),
+            plugin_token: "dante".to_string(),
+            device_name: "Metro16-DANTE2AVB".to_string(),
+            source_ip: ip.to_string(),
+        });
+        for e in st.mdns_services.values_mut().filter(|e| e.source_ip == ip) {
+            e.last_seen = now_secs() - age;
+        }
+    }
+
+    fn dante_clock(st: &mut DiscoveryState, ip: &str) {
+        st.record_ptp(&PtpDiscovered {
+            clock_identity: "00:1d:c1:ff:fe:aa:bb:cc".to_string(),
+            domain: 0,
+            message_type: "Sync".to_string(),
+            version: 2,
+            source_ip: ip.to_string(),
+            port: 319,
+            sequence_id: 1,
+        });
+    }
+
+    /// THE BENCH AFTER DHCP: the 33210A holds .152, the Metro16 moved to .164
+    /// but the controller still lists .152 first and its clock was heard from
+    /// .152. Two boxes, two rows — the generator's row carries nothing Dante.
+    #[test]
+    fn test_a_shared_ip_does_not_merge_two_boxes() {
+        let mut st = state_with_arp(&[("44.44.44.152", AGILENT_MAC), ("44.44.44.164", DANTE_MAC)]);
+        st.record_device(agilent_at("44.44.44.152"));
+        st.record_dante(metro16_snapshot(&["44.44.44.152", "44.44.44.164"]));
+        dante_mdns(&mut st, "44.44.44.152", 100);
+        dante_mdns(&mut st, "44.44.44.164", 1);
+        dante_clock(&mut st, "44.44.44.152");
+
+        let roster = st.roster(now_secs(), st.presence_ttl());
+        assert_eq!(roster.len(), 2, "{roster:#?}");
+        let generator = roster.iter().find(|r| r.mac.as_deref() == Some(AGILENT_MAC)).unwrap();
+        assert_eq!(generator.address, "44.44.44.152");
+        assert_eq!(generator.name, "Agilent Technologies 33210A");
+        assert!(generator.address_current && generator.is_online);
+        assert!(generator.services.iter().all(|s| s.wire == "visa"), "no Dante evidence on the generator: {:?}", generator.services);
+
+        let metro = roster.iter().find(|r| r.mac.as_deref() == Some(DANTE_MAC)).unwrap();
+        assert_eq!(metro.address, "44.44.44.164");
+        assert_eq!(metro.name, "Metro16-DANTE2AVB");
+        assert!(metro.address_current && metro.is_online);
+        assert!(metro.services.iter().any(|s| s.wire == "dante"));
+        let ptp = metro.services.iter().find(|s| s.wire == "ptp").expect("its own clock, on its own row");
+        assert!(ptp.stale, "heard from .152, which is not its address any more");
+    }
+
+    /// TWO MACS AT ONE IP OVER TIME ARE TWO ROWS. A clock whose EUI-64 names
+    /// box X was heard at .152; ARP now puts box Y there. And an mDNS
+    /// announcement heard at .152 before Y arrived is X's, so Y does not get it.
+    #[test]
+    fn test_two_macs_at_one_ip_over_time_are_two_rows() {
+        let mut st = state_with_arp(&[("44.44.44.152", DANTE_MAC)]);
+        dante_clock(&mut st, "44.44.44.152");
+        st.record_mdns(&MdnsDiscovered {
+            service_type: "_airplay._tcp".to_string(),
+            plugin_token: "appletv".to_string(),
+            device_name: "Old Box".to_string(),
+            source_ip: "44.44.44.152".to_string(),
+        });
+        for e in st.mdns_services.values_mut() {
+            e.last_seen = now_secs() - 20;
+        }
+        // DHCP hands .152 to the generator.
+        st.observe_arp([("44.44.44.152".to_string(), AGILENT_MAC.to_string())].into(), now_secs() - 10);
+        st.record_device(agilent_at("44.44.44.152"));
+
+        let roster = st.roster(now_secs(), st.presence_ttl());
+        assert_eq!(roster.len(), 2, "{roster:#?}");
+        let generator = roster.iter().find(|r| r.mac.as_deref() == Some(AGILENT_MAC)).unwrap();
+        assert!(generator.services.iter().all(|s| s.wire == "visa"), "{:?}", generator.services);
+        assert_eq!(generator.name, "Agilent Technologies 33210A");
+        let old = roster.iter().find(|r| r.mac.as_deref() == Some(DANTE_MAC)).unwrap();
+        assert_eq!(old.address, "44.44.44.152");
+        assert!(!old.is_online && !old.address_current, "last-known, not current");
+    }
+
+    /// DANTE ADDRESS FOLLOWS THE LIVE SOURCE, not the head of the list.
+    #[test]
+    fn test_dante_address_follows_the_live_source() {
+        let mut st = state_with_arp(&[]);
+        st.record_dante(metro16_snapshot(&["44.44.44.152", "44.44.44.164"]));
+        let e = st.dante_devices.values().next().unwrap().clone();
+        assert_eq!(
+            st.dante_current_address(&e, now_secs()),
+            Some(("44.44.44.152".to_string(), false)),
+            "with nothing heard, the list is only a last-known hint"
+        );
+        dante_mdns(&mut st, "44.44.44.164", 1);
+        assert_eq!(st.dante_current_address(&e, now_secs()), Some(("44.44.44.164".to_string(), true)));
+        let json = st.dante_json(now_secs());
+        assert_eq!(json["devices"][0]["address"], "44.44.44.164");
+        assert_eq!(json["devices"][0]["address_current"], true);
+        // ARP naming the MAC settles it outright.
+        st.observe_arp([("44.44.44.170".to_string(), DANTE_MAC.to_string())].into(), now_secs());
+        assert_eq!(st.dante_current_address(&e, now_secs()), Some(("44.44.44.170".to_string(), true)));
+    }
+
+    /// Past VERIFIED_TTL_SECS an instrument is not online and its address is
+    /// last-known — in the roster and in the counters.
+    #[test]
+    fn test_an_instrument_past_the_verified_ttl_is_history() {
+        let mut st = state_with_arp(&[]);
+        let mut dev = agilent_at("44.44.44.152");
+        dev.last_seen = now_secs() - VERIFIED_TTL_SECS - 1;
+        st.record_device(dev);
+        let roster = st.roster(now_secs(), st.presence_ttl());
+        assert_eq!(roster.len(), 1);
+        assert!(!roster[0].is_online && !roster[0].address_current);
+        assert_eq!(st.get_counters().online_devices, 0);
+        assert_eq!(st.status_snapshot_json()["devices"][0]["is_online"], false);
+    }
+
+    /// "SWEEP NETWORK NOW" REVOKES ALL TRUST: after it nothing is online — not
+    /// the instrument, not the Dante box, not its clock — until it is heard
+    /// again; then exactly what answered comes back.
+    #[test]
+    fn test_after_revoking_trust_nothing_is_online_until_reverified() {
+        let mut st = state_with_arp(&[("44.44.44.152", AGILENT_MAC), ("44.44.44.164", DANTE_MAC)]);
+        let t = now_secs();
+        let mut dev = agilent_at("44.44.44.152");
+        dev.last_seen = t - 5;
+        st.record_device(dev.clone());
+        st.record_dante(metro16_snapshot(&["44.44.44.164"]));
+        dante_mdns(&mut st, "44.44.44.164", 5);
+        dante_clock(&mut st, "44.44.44.164");
+        for c in st.ptp_clocks.values_mut() {
+            c.last_seen = t - 5;
+        }
+        for d in st.dante_devices.values_mut() {
+            d.last_seen = t - 5;
+        }
+        assert_eq!(st.roster(t, st.presence_ttl()).iter().filter(|r| r.is_online).count(), 2);
+
+        assert_eq!(st.revoke_trust(t), 2);
+        let roster = st.roster(t, st.presence_ttl());
+        assert!(roster.iter().all(|r| !r.is_online && !r.address_current), "{roster:#?}");
+        assert_eq!(roster.len(), 2, "remembered, as hints");
+        assert_eq!(st.get_counters().online_devices, 0);
+        let snap = st.status_snapshot_json();
+        assert_eq!(snap["devices"][0]["is_online"], false);
+        assert_eq!(snap["ptp_clocks"][0]["alive"], false);
+        assert_eq!(snap["dante"]["devices"][0]["alive"], false);
+        assert!(st.revoke_pending);
+
+        // The instrument answers as itself again; only it comes back.
+        dev.last_seen = t + 1;
+        dev.is_online = true;
+        st.record_device(dev);
+        let roster = st.roster(t + 1, st.presence_ttl());
+        let online: Vec<_> = roster.iter().filter(|r| r.is_online).collect();
+        assert_eq!(online.len(), 1);
+        assert_eq!(online[0].mac.as_deref(), Some(AGILENT_MAC));
+        assert!(online[0].address_current);
     }
 }

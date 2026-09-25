@@ -62,9 +62,11 @@ COPY ["PODS/POD:THICK/LIBRARY/lib:SNMP/SRC",          "./PODS/POD:THICK/LIBRARY/
 COPY ["PODS/POD:THICK/INSTRUMENTS",                     "./PODS/POD:THICK/INSTRUMENTS"]
 COPY ["PODS/POD:THICK/DATA/data:ESP32/SRC",        "./PODS/POD:THICK/DATA/data:ESP32/SRC"]
 COPY ["PODS/POD:THICK/DATA/data:NETWORK/SRC",      "./PODS/POD:THICK/DATA/data:NETWORK/SRC"]
+COPY ["PODS/POD:THICK/plugin/plugin:AES67/SRC",      "./PODS/POD:THICK/plugin/plugin:AES67/SRC"]
 COPY ["PODS/POD:THICK/plugin/plugin:AES70/SRC",      "./PODS/POD:THICK/plugin/plugin:AES70/SRC"]
 COPY ["PODS/POD:THICK/plugin/plugin:DANTE/SRC",      "./PODS/POD:THICK/plugin/plugin:DANTE/SRC"]
 COPY ["PODS/POD:THICK/plugin/plugin:MILAN/SRC",      "./PODS/POD:THICK/plugin/plugin:MILAN/SRC"]
+COPY ["PODS/POD:THICK/plugin/plugin:PING/SRC",       "./PODS/POD:THICK/plugin/plugin:PING/SRC"]
 COPY ["PODS/POD:THICK/plugin/plugin:SOUNDCARD_IN/SRC",  "./PODS/POD:THICK/plugin/plugin:SOUNDCARD_IN/SRC"]
 COPY ["PODS/POD:THICK/plugin/plugin:SOUNDCARD_OUT/SRC", "./PODS/POD:THICK/plugin/plugin:SOUNDCARD_OUT/SRC"]
 COPY ["PODS/POD:THICK/plugin/plugin:PTP/SRC",        "./PODS/POD:THICK/plugin/plugin:PTP/SRC"]
@@ -113,6 +115,9 @@ COPY --from=build /out/ /usr/local/bin/
 #   apk-milan  AVDECC over AF_PACKET                     -> net_raw, net_admin
 #   apk-ptp    gPTP over raw Ethernet, PTPv1/v2 on UDP
 #              319/320 (below 1024)                      -> net_raw, net_bind_service
+#   apk-aes67  its PTPv2 slave on UDP 319/320            -> net_bind_service
+#   apk-ping   ICMP echo on a raw socket (ping_group_range
+#              forbids the unprivileged kind on this host) -> net_raw
 # The container runs as uid 1000, and a non-root process gets a capability only
 # from the FILE — `+eip` — AND only if compose's cap_add leaves it in the
 # bounding set. Either half alone fails silently ("raw packet capture denied").
@@ -121,6 +126,8 @@ COPY --from=build /out/ /usr/local/bin/
 RUN setcap cap_net_raw,cap_net_admin+eip /usr/local/bin/apk-milan \
  && setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/apk-ptp \
  && setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/apk-discovery-engine \
+ && setcap cap_net_bind_service+eip /usr/local/bin/apk-aes67 \
+ && setcap cap_net_raw+eip /usr/local/bin/apk-ping \
  && apt-get purge -y libcap2-bin && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 
@@ -128,7 +135,8 @@ RUN setcap cap_net_raw,cap_net_admin+eip /usr/local/bin/apk-milan \
 # plugin that resolves an OUI (audit §10.2, "library only"). Created here and
 # owned by 1000 so the volume is seeded writable: a fresh named volume copies
 # the image directory's ownership once, and never again.
-RUN mkdir -p /var/lib/apkaudio/mac && chown -R 1000:1000 /var/lib/apkaudio
+# aes67/ likewise for `aes67-state`, where APK:plugin:AES67 saves its settings.
+RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 && chown -R 1000:1000 /var/lib/apkaudio
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 
 USER 1000:1000

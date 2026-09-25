@@ -201,7 +201,15 @@ impl Launcher {
         launcher.register("osc", "Plugin-OSC");
         launcher.register("playstation", "Plugin-PLAYSTATION");
         launcher.register("milan", "Plugin-MILAN");
-        launcher.register("visa", "Plugin-VISA");
+        // NOT PING either: it is an always-on sweep that no wire "touches", and
+        // this launcher stops a registered plugin that goes untouched.
+        // NOT VISA. It has no container of its own yet — it runs inside the
+        // orchestrator in Node-BareMetal (APK:plugin:VISA's README, PLAN-3316.01
+        // step 6.5) — so a `Plugin-VISA` target could only ever read "absent",
+        // which the page showed as VISA being down while seven instruments were
+        // answering. Nor may it point at Node-BareMetal: this launcher STOPS an
+        // idle plugin, and idling out the orchestrator takes the bench with it.
+        // Register it here the day it gets its own compose service.
 
         launcher
     }
@@ -312,7 +320,25 @@ impl Launcher {
         }
 
         eprintln!("🛑 [LAUNCHER] Failed to start plugin '{}'", target.service_name);
+        target.grave_until = Some(Instant::now() + self.grave_period);
         None
+    }
+
+    /// Refresh a RUNNING plugin's idle timer without any power to start it.
+    ///
+    /// For evidence that comes from the plugin itself — the Dante controller's
+    /// own reports on the bus. That evidence proves the plugin is serving, so
+    /// it must not be idled out; it must never LAUNCH anything, because a
+    /// plugin that could start itself by talking would make the grave period
+    /// meaningless. Returns whether the timer moved.
+    pub fn touch(&mut self, service_name: &str) -> bool {
+        match self.plugins.get_mut(service_name) {
+            Some(target) if target.is_active => {
+                target.last_seen = Some(Instant::now());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Read back what Docker really thinks of every plugin we believe is up, and
@@ -512,8 +538,40 @@ fn docker_socket_request(method: &str, path: &str, body: Option<&str>) -> Option
         .parse::<u16>()
         .ok()?;
 
-    let body_part = resp.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
-    Some((status, body_part))
+    let (head, body_part) = resp.split_once("\r\n\r\n").unwrap_or((resp.as_str(), ""));
+    // ⚠️ DOCKER 29 CHUNKS ITS JSON. Read raw, the body began `1a47\r\n{"Id":…`,
+    // serde refused it, and inspect_container() reported every live plugin as
+    // "absent" — so the watchdog logged a death per tick, "relaunched" a
+    // container that was already up, and never adopted the rest.
+    let chunked = head.lines().any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.starts_with("transfer-encoding:") && l.contains("chunked")
+    });
+    let body = if chunked { dechunk(body_part) } else { body_part.to_string() };
+    Some((status, body))
+}
+
+/// An HTTP/1.1 chunked body, joined. Stops at the zero-size chunk, or at the
+/// first malformed size line with whatever was read before it.
+fn dechunk(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some((size_line, after)) = rest.split_once("\r\n") {
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let size = match usize::from_str_radix(size_hex, 16) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        match after.get(..size) {
+            Some(chunk) => out.push_str(chunk),
+            None => {
+                out.push_str(after);
+                break;
+            }
+        }
+        rest = after.get(size..).unwrap_or("").strip_prefix("\r\n").unwrap_or("");
+    }
+    out
 }
 
 fn name_candidates(container_name: &str) -> [String; 2] {
@@ -997,6 +1055,26 @@ mod tests {
         assert!(docker.executed().is_empty());
     }
 
+    /// The Dante controller's own reports keep it from idling out, and can
+    /// never start it — not while it is buried, not when it is merely stopped.
+    #[test]
+    fn test_touch_keeps_a_running_plugin_but_never_launches_one() {
+        let (mut launcher, docker) = fake_launcher(1, 60);
+        assert!(!launcher.touch("dante"), "not running: nothing to keep alive");
+        assert!(docker.started().is_empty(), "and a touch launched nothing");
+        assert!(launcher.plugins.get("dante").unwrap().last_seen.is_none());
+
+        launcher.on_traffic_seen("dante", "mDNS _audinate from 192.168.1.21");
+        launcher.plugins.get_mut("dante").unwrap().last_seen =
+            Some(Instant::now() - Duration::from_secs(5));
+        assert!(launcher.touch("dante"));
+        assert!(launcher.reap_idle().is_empty(), "touched inside the window, so not idle");
+
+        launcher.on_source_death("dante", "last source reported gone");
+        assert!(!launcher.touch("dante"), "a buried plugin is not touched back to life");
+        assert_eq!(docker.started().len(), 1);
+    }
+
     #[test]
     fn test_source_death_executes_the_plugin_and_blocks_relaunch() {
         let (mut launcher, docker) = fake_launcher(300, 60);
@@ -1027,6 +1105,13 @@ mod tests {
         let (mut launcher, docker) = fake_launcher(300, 60);
         assert!(launcher.on_source_death("printers", "no printers left").is_none());
         assert!(docker.executed().is_empty());
+    }
+
+    #[test]
+    fn test_dechunk_joins_a_chunked_docker_body() {
+        let raw = "5\r\n{\"Id\"\r\n7\r\n:\"abc\"}\r\n0\r\n\r\n";
+        assert_eq!(dechunk(raw), "{\"Id\":\"abc\"}");
+        assert_eq!(dechunk("0\r\n\r\n"), "");
     }
 
     #[test]

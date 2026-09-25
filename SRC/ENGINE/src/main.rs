@@ -2,12 +2,14 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! `apk-discovery-engine` — Network device search, reporting, and dynamic plugin supervisor.
 
+mod dante;
 mod http_server;
 #[path = "Killer.rs"]
 pub mod killer;
 mod launcher;
 mod mdns;
 mod net_utils;
+mod ping;
 mod ptp;
 mod reporter;
 mod sap;
@@ -34,6 +36,13 @@ pub enum DiscoveryMsg {
     Sap(SapDiscovered),
     Mdns(MdnsDiscovered),
     Scanner(ScannerEvent),
+    /// Read back off the bus: the Dante controller's snapshots, routing and events.
+    Dante(dante::DanteMsg),
+    /// Read back off the bus: a host that answered Plugin-PING's echo.
+    Ping(ping::PingSeen),
+    /// "Sweep Network Now" revoked all trust; the scanner has reset this many
+    /// records. The VISA hunter is asked to do the same.
+    TrustRevoked(usize),
     Tick,
 }
 
@@ -143,14 +152,64 @@ fn main() {
     println!("⏱️  Active discovery circling interval: {}s", circling_interval);
 
     let (reporter, mut connection) = Reporter::new(&host, port);
+    let subscriber = reporter.client_handle();
     let reporter = Arc::new(reporter);
 
-    // Keep MQTT connection alive in a background thread
+    let (tx, rx): (Sender<DiscoveryMsg>, Receiver<DiscoveryMsg>) = channel();
+
+    // THE CONNECTION IS NO LONGER ONLY DRAINED. The engine used to subscribe to
+    // nothing; it now reads the Dante controller's branch back (see dante.rs).
+    // Subscribing on EVERY ConnAck, not once: the session is clean, so a
+    // reconnect forgets every subscription and would otherwise leave the
+    // engine silently deaf to Dante until it restarted.
+    let bus_tx = tx.clone();
+    let bus_reporter = Arc::clone(&reporter);
     std::thread::Builder::new()
         .name("mqtt-connection".to_string())
         .spawn(move || {
-            for _ in connection.iter() {
-                // Keep pumping packets
+            for notification in connection.iter() {
+                match notification {
+                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
+                        // A broker that lost its retained store hears every
+                        // status again on the next sighting, stamps unchanged.
+                        bus_reporter.presence_reconnected();
+                        // BLOCKING, ON ITS OWN THREAD. `try_subscribe` fails outright
+                        // when the request queue is full — and right after a
+                        // reconnect it is, with everything queued while the broker
+                        // was down — which left the engine deaf to Dante and Ping
+                        // until its next restart. `subscribe` waits for room; it
+                        // cannot wait HERE, because this thread is the one that
+                        // drains the queue.
+                        let client = subscriber.clone();
+                        std::thread::spawn(move || {
+                            for topic in dante::SUBSCRIPTIONS.iter().copied().chain([ping::SUBSCRIPTION]) {
+                                if let Err(e) = client.subscribe(topic, rumqttc::QoS::AtLeastOnce) {
+                                    eprintln!("⚠️ [MQTT] could not subscribe to {topic}: {e}");
+                                }
+                            }
+                        });
+                        println!("📡 [MQTT] connected; reading the Dante controller's branch back");
+                    }
+                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
+                        if let Some(host) = ping::classify(&p.topic, &p.payload) {
+                            let _ = bus_tx.send(DiscoveryMsg::Ping(host));
+                            continue;
+                        }
+                        match dante::classify(&p.topic, &p.payload, p.retain) {
+                            Some(msg) => {
+                                let _ = bus_tx.send(DiscoveryMsg::Dante(msg));
+                            }
+                            None if p.topic.starts_with(dante::DANTE_ROOT) => {
+                                eprintln!("⚠️ [DANTE] unreadable message on {} ({} bytes) — dropped", p.topic, p.payload.len());
+                            }
+                            None => {}
+                        }
+                    }
+                    Ok(_) => {}
+                    // rumqttc reconnects on the next poll; without a pause a
+                    // broker that is down turns this loop into a spin.
+                    Err(_) => std::thread::sleep(Duration::from_secs(1)),
+                }
             }
         })
         .expect("spawn mqtt conn thread");
@@ -178,7 +237,6 @@ fn main() {
         st.plugins = launcher.lock().unwrap().status_snapshot();
     }
 
-    let (tx, rx): (Sender<DiscoveryMsg>, Receiver<DiscoveryMsg>) = channel();
     let (trigger_tx, trigger_rx): (Sender<()>, Receiver<()>) = channel();
 
     // 1. Start HTTP status page server
@@ -303,39 +361,58 @@ fn main() {
 
             DiscoveryMsg::Ptp(ptp) => {
                 let device_id = format!("ptp:{}", ptp.clock_identity);
-                println!(
-                    "🎯 [DISCOVERY] PTP packet seen: domain={}, msg={}, clock={}, src={}:{}",
-                    ptp.domain, ptp.message_type, ptp.clock_identity, ptp.source_ip, ptp.port
-                );
 
-                // 1. Report Presence to MQTT (retained status document)
-                reporter.report_presence("ptp", &device_id, Some(&ptp.source_ip));
-
-                // 2. Publish live discovery event
-                reporter.publish_event(
-                    "ptp",
-                    json!({
-                        "protocol": "ptp",
-                        "clockIdentity": ptp.clock_identity,
-                        "domain": ptp.domain,
-                        "messageType": ptp.message_type,
-                        "version": ptp.version,
-                        "sourceIp": ptp.source_ip,
-                        "port": ptp.port,
-                        "sequenceId": ptp.sequence_id,
-                    }),
-                );
-
-                // 3. Update in shared status state
-                {
+                // ── 1. RECORD ALWAYS. The tally, the role and last_seen are
+                // what the PTP tab and the liveness reaper read, and they must
+                // see every packet.
+                let update = {
                     let mut st = state.lock().unwrap();
-                    st.record_ptp(&ptp);
+                    st.record_ptp(&ptp)
+                };
+
+                // ── 2. ANNOUNCE ALMOST NEVER. A grandmaster sends eight Syncs a
+                // second; two of them put 238 identical lines into a 100-entry
+                // activity log between one sweep and the next, so the log of
+                // what the engine was DOING held nothing but PTP and everything
+                // else had already scrolled out of it. The packets are
+                // ephemeral and their value is the aggregate — that the clock is
+                // there, what role it plays, how many of each message it has
+                // sent — all of which is on the clock entry and on the tab.
+                // So: a new clock is news, a clock that changes role is news
+                // (a follower that starts syncing has taken over a domain), and
+                // the four hundred packets in between are a counter moving.
+                if update.is_news() {
+                    println!(
+                        "🎯 [DISCOVERY] PTP clock {}: domain={}, clock={}, src={}:{} (first {})",
+                        if update.is_new { "found" } else { "changed role" },
+                        ptp.domain, ptp.clock_identity, ptp.source_ip, ptp.port, ptp.message_type
+                    );
+                    let mut st = state.lock().unwrap();
+                    let role = st
+                        .ptp_clocks
+                        .get(&format!("{}:{}", ptp.clock_identity, ptp.domain))
+                        .map(|c| c.role.clone())
+                        .unwrap_or_else(|| "unknown".to_string());
                     st.add_event(
                         "ptp",
                         "ptp",
-                        &format!("PTP {} packet (Domain {}, Clock {}) from {}:{}", ptp.message_type, ptp.domain, ptp.clock_identity, ptp.source_ip, ptp.port),
-                        json!({"clock": ptp.clock_identity, "domain": ptp.domain, "type": ptp.message_type, "source": ptp.source_ip}),
+                        &format!(
+                            "PTP clock {} on domain {} is the {} — {} from {}",
+                            ptp.clock_identity, ptp.domain, role, ptp.message_type, ptp.source_ip
+                        ),
+                        json!({"clock": ptp.clock_identity, "domain": ptp.domain,
+                               "role": role, "source": ptp.source_ip,
+                               "event": if update.is_new { "found" } else { "role_changed" }}),
                     );
+                }
+
+                // ── 3. THE RETAINED DOC, ON A CLOCK OF ITS OWN. It says "this
+                // exists" and rewriting it eight times a second says nothing a
+                // rewrite every 30s does not — but it must keep being written,
+                // because a retained topic is how anything not watching this
+                // process knows the clock is still there.
+                if update.presence_due {
+                    reporter.report_presence("ptp", &device_id, Some(&ptp.source_ip));
                 }
 
                 // 4. Auto-launch PTP plugin container if not running!
@@ -360,14 +437,6 @@ fn main() {
                 );
 
                 reporter.report_presence("sap", &device_id, Some(&sap.source_ip));
-                reporter.publish_event(
-                    "sap",
-                    json!({
-                        "protocol": "sap",
-                        "sessionName": sap.session_name,
-                        "sourceIp": sap.source_ip,
-                    }),
-                );
 
                 {
                     let mut st = state.lock().unwrap();
@@ -400,15 +469,6 @@ fn main() {
                 );
 
                 reporter.report_presence(&mdns.plugin_token, &mdns.device_name, Some(&mdns.source_ip));
-                reporter.publish_event(
-                    &mdns.plugin_token,
-                    json!({
-                        "protocol": mdns.plugin_token,
-                        "serviceType": mdns.service_type,
-                        "deviceName": mdns.device_name,
-                        "sourceIp": mdns.source_ip,
-                    }),
-                );
 
                 {
                     let mut st = state.lock().unwrap();
@@ -437,6 +497,40 @@ fn main() {
                 reporter.publish_counters(&counters);
             }
 
+            DiscoveryMsg::Ping(host) => {
+                state.lock().unwrap().record_ping(host);
+            }
+
+            DiscoveryMsg::Dante(msg) => {
+                let outcome = {
+                    let mut st = state.lock().unwrap();
+                    st.record_dante(msg)
+                };
+                if let Some(details) = outcome.announce {
+                    println!("🎛️  [DANTE] {}", details);
+                }
+                // A LIVE word from the controller about a device that is here
+                // keeps Plugin-DANTE's idle timer honest — it is serving. It is
+                // a TOUCH, never a launch: the words come from the plugin
+                // itself, and a message that could start its own author would
+                // let a stale publish resurrect a container the supervisor has
+                // just buried. Launching stays with the wire (mDNS).
+                if outcome.evidence {
+                    launcher.lock().unwrap().touch("dante");
+                }
+                // The flow tree follows every snapshot and routing change;
+                // the diff publishes only what changed and erases what went.
+                let flow_pubs = state.lock().unwrap().dante_flow_publications();
+                reporter.publish_dante_flows(&flow_pubs);
+                let counters = state.lock().unwrap().get_counters();
+                reporter.publish_counters(&counters);
+            }
+
+            DiscoveryMsg::TrustRevoked(_) => {
+                // The whole bench re-verifies: the hunter revokes on its side.
+                reporter.publish_visa_rescan();
+            }
+
             DiscoveryMsg::Tick => {
                 // Heartbeat & status
                 reporter.publish_heartbeat();
@@ -459,6 +553,12 @@ fn main() {
                         rec.topics.len()
                     );
                     reporter.report_death(rec);
+                }
+                // A Dante death erased its flow topics above; the summary
+                // (and any flow the death did not own) still has to follow.
+                if deaths.iter().any(|d| d.kind == "dante") {
+                    let flow_pubs = state.lock().unwrap().dante_flow_publications();
+                    reporter.publish_dante_flows(&flow_pubs);
                 }
 
                 // 2. A plugin whose last source just died has nothing left to

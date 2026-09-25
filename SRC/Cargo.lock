@@ -154,6 +154,7 @@ version = "0.1.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-visa",
  "libc",
  "rumqttc",
  "serde",
@@ -168,6 +169,22 @@ dependencies = [
  "apkaudio-contracts",
  "rumqttc",
  "serde_json",
+]
+
+[[package]]
+name = "apkaudio-aes67"
+version = "0.1.0"
+dependencies = [
+ "alsa 0.9.1",
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "cpal",
+ "libc",
+ "mdns-sd",
+ "rumqttc",
+ "serde",
+ "serde_json",
+ "socket2 0.6.4",
 ]
 
 [[package]]
@@ -227,6 +244,9 @@ dependencies = [
  "apkaudio-ravenna",
  "mdns-sd",
  "rumqttc",
+ "serde",
+ "serde_json",
+ "socket2 0.6.4",
 ]
 
 [[package]]
@@ -284,6 +304,7 @@ dependencies = [
  "apkaudio-maclookup",
  "libc",
  "rumqttc",
+ "serde_json",
 ]
 
 [[package]]
@@ -364,6 +385,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "apkaudio-ping"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "apkaudio-maclookup",
+ "if-addrs",
+ "libc",
+ "rumqttc",
+ "serde_json",
 ]
 
 [[package]]
@@ -452,6 +486,7 @@ dependencies = [
  "apkaudio-ravenna",
  "if-addrs",
  "rumqttc",
+ "serde_json",
  "socket2 0.6.4",
 ]
 

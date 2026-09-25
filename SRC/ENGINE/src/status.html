@@ -26,6 +26,11 @@
       --warn: #ffb300;         /* Standby Yellow */
       --bad: #ff5252;          /* Disabled Red */
       --purple: #b388ff;       /* Protocol Purple */
+
+      /* How much room <main> leaves under itself for the fixed counter dock.
+         Written once: the dock is out of flow, so if these two ever disagree
+         the band covers the last rows of whatever table is open. */
+      --dock-height: 92px;
     }
 
     * { box-sizing: border-box; }
@@ -168,10 +173,36 @@
       100% { opacity: 1; transform: scale(1); }
     }
 
+    /* EDGE TO EDGE. The page was a 1540px column centred in the window, which
+       floated the section rail in mid-screen and left the tables — the widest
+       thing here — the least room. The rail now sits on the left edge and the
+       pane takes everything to the right of it. */
     main {
-      padding: 24px;
-      max-width: 1540px;
-      margin: 0 auto;
+      padding: 10px 10px 10px 0;
+      /* ROOM FOR THE DOCK. It is position:fixed, so it is out of flow and would
+         otherwise sit on top of the last rows of every table. One variable, set
+         here and used by the dock itself, so the two cannot disagree. */
+      padding-bottom: calc(var(--dock-height) + 12px);
+    }
+
+    /* ── THE WORKSPACE: a rail of sections on the left, one pane on the right.
+       The tabs were a horizontal bar, which is fine for four and not for eight
+       — they overflowed into a scrollbar, then into a second wrapped row that
+       pushed the content down every time it changed. Down the side they have
+       room to grow, each one reads as a line rather than a chip, and the count
+       badge lands in a column instead of wherever the label happened to end. */
+    .workspace {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+
+    /* `minmax(0, 1fr)` above is what lets this hold a table wider than the
+       column: without it a grid item's min-content width wins and the whole
+       page gets a horizontal scrollbar instead of the table. */
+    .tab-pane {
+      min-width: 0;
     }
 
     /* KPI Summary Row */
@@ -235,38 +266,67 @@
     }
 
     /* Tabs */
+    /* THE RAIL. Sticky under the header so the sections stay reachable while a
+       long table scrolls beside them. */
     .tab-bar {
       display: flex;
-      border-bottom: 1px solid var(--edge);
-      gap: 4px;
-      margin-bottom: 20px;
-      overflow-x: auto;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 0 6px 6px 0;
+      border-left: none;
+      padding: 8px;
+      position: sticky;
+      top: 84px;
+      /* A rail taller than the window scrolls on its own rather than
+         scrolling away with the page. */
+      max-height: calc(100vh - 84px - var(--dock-height) - 12px);
+      overflow-y: auto;
     }
 
+    /* A ROW, NOT A CHIP: full width, label left, count right, so the badges
+       line up in a column and the active marker is a bar down the leading edge
+       rather than an underline that moved with the text. */
     .tab-btn {
       background: none;
       border: none;
-      border-bottom: 2px solid transparent;
+      border-left: 3px solid transparent;
+      border-radius: 4px;
       color: var(--ink-dim);
       font-family: inherit;
       font-size: 13px;
       font-weight: 600;
-      padding: 10px 18px;
+      padding: 9px 10px;
       cursor: pointer;
-      display: inline-flex;
+      display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      transition: all 0.15s ease;
+      text-align: left;
+      width: 100%;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tab-btn > span:first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
 
     .tab-btn:hover {
       color: var(--ink);
+      background: var(--panel-hover);
     }
 
+    /* The active marker is the leading edge now that the rail is vertical — an
+       underline on a full-width row reads as a separator between two sections,
+       not as a selection. */
     .tab-btn.active {
       color: var(--accent);
-      border-bottom-color: var(--accent);
+      border-left-color: var(--accent);
+      background: var(--panel-alt);
     }
 
     .tab-count {
@@ -282,12 +342,283 @@
       color: var(--accent);
     }
 
+    /* 🫀 RESURRECT. Sized and coloured off the same tokens as everything else on
+       this page; `--ok` because a press that succeeds is a thing coming back,
+       and the disabled state is what a probe in flight looks like (350ms to a
+       few hundred, so it IS visible and should be). */
+    .resurrect-btn {
+      background: var(--panel-alt);
+      border: 1px solid var(--edge-bright);
+      color: var(--ok);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .resurrect-btn:hover:not(:disabled) {
+      background: var(--panel-hover);
+      border-color: var(--ok);
+    }
+
+    .resurrect-btn:disabled {
+      color: var(--ink-muted);
+      border-color: var(--edge);
+      cursor: progress;
+    }
+
+    /* The probe's answer, under the button that asked for it. It stays until
+       the row goes or the next press replaces it — a result that vanishes on a
+       timer is one the reader has to have been watching for. */
+    .resurrect-note {
+      font-size: 11px;
+      line-height: 1.4;
+      margin-top: 6px;
+      max-width: 260px;
+    }
+
+    .graveyard-verbs {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .graveyard-verbs .resurrect-note { margin-top: 0; max-width: none; }
+
+    .resurrect-note:empty { display: none; }
+    .resurrect-note.ok   { color: var(--ok); }
+    .resurrect-note.dead { color: var(--ink-dim); }
+
     .tab-content {
       display: none;
     }
 
     .tab-content.active {
       display: block;
+    }
+
+    /* ── PTP: a domain is a clock tree, and the roles inside it are not peers.
+       The header row is the tree; the badge says which clock is holding office
+       and which is only asking the time. */
+    .domain-head td {
+      background: var(--panel-alt);
+      border-top: 2px solid var(--edge-bright);
+      padding-top: 10px;
+    }
+
+    .domain-summary {
+      color: var(--ink-dim);
+      font-size: 11px;
+      margin-left: 10px;
+    }
+
+    .role-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      cursor: help;
+    }
+
+    /* Green for the one distributing time, dim for the one consuming it — the
+       point of the colour is that they are NOT the same kind of thing. */
+    .role-leader    { color: var(--ok);      border-color: rgba(0,255,102,0.45);  background: rgba(0,255,102,0.12); }
+    .role-announcer { color: var(--warn);    border-color: rgba(255,179,0,0.45);  background: rgba(255,179,0,0.12); }
+    .role-responder { color: var(--accent);  border-color: rgba(0,229,255,0.35);  background: rgba(0,229,255,0.10); }
+    .role-follower  { color: var(--ink-dim); border-color: var(--edge);           background: var(--panel); }
+    .role-unknown   { color: var(--ink-muted); border-color: var(--edge);         background: var(--panel); }
+
+    /* The evidence the role was read from, so it can be checked. */
+    .msg-chip {
+      display: inline-block;
+      background: var(--panel-alt);
+      border: 1px solid var(--edge);
+      border-radius: 4px;
+      padding: 1px 6px;
+      margin: 1px 2px 1px 0;
+      font-size: 10px;
+      color: var(--ink-dim);
+      white-space: nowrap;
+    }
+
+    .two-step { color: var(--ink-muted); font-size: 10px; }
+
+    /* Sortable headers: the whole point is that they look pressable. */
+    thead th {
+      cursor: pointer;
+      user-select: none;
+      position: relative;
+    }
+
+    thead th:hover { color: var(--accent); }
+
+    thead th.sorted-asc::after  { content: " ▲"; color: var(--accent); font-size: 9px; }
+    thead th.sorted-desc::after { content: " ▼"; color: var(--accent); font-size: 9px; }
+
+    /* ── THE ROSTER: a device, with the services heard from it beneath it. */
+    .svc-chip {
+      display: inline-block;
+      border-radius: 4px;
+      padding: 1px 6px;
+      margin: 1px 3px 1px 0;
+      font-size: 10px;
+      white-space: nowrap;
+      border: 1px solid var(--edge);
+      background: var(--panel-alt);
+      color: var(--ink-dim);
+    }
+
+    .svc-wire-visa  { color: var(--ok);     border-color: rgba(0,255,102,0.4); }
+    .svc-wire-mdns  { color: var(--accent); border-color: rgba(0,229,255,0.35); }
+    .svc-wire-ptp   { color: var(--purple); border-color: rgba(179,136,255,0.4); }
+    .svc-wire-sap   { color: var(--orange); border-color: rgba(255,144,0,0.4); }
+    .svc-wire-ping  { color: var(--ink-dim); border-color: var(--edge-bright); }
+
+    .device-name { font-weight: 700; color: var(--ink); }
+    .device-sub  { color: var(--ink-dim); font-size: 11px; }
+    .svc-wire-dante { color: var(--purple); border-color: rgba(179,136,255,0.4); }
+
+    /* ── EVERYTHING LINKS TO EVERYTHING. An IP, a MAC, a vendor or a device
+       name printed anywhere on this page is one of these: a device name or an
+       address opens that device's card, a vendor opens the Vendors tab on it.
+       Dotted rather than solid so a table full of them still reads as data. */
+    .xlink {
+      color: inherit;
+      text-decoration: none;
+      border-bottom: 1px dotted var(--edge-bright);
+      cursor: pointer;
+    }
+    .xlink:hover { color: var(--accent); border-bottom-color: var(--accent); }
+    code.xlink, .xlink code { color: inherit; }
+    .xlink.xl-dev { font-weight: 700; }
+    tr.flash td { animation: flash-row 1.6s ease-out; }
+    @keyframes flash-row { from { background: var(--accent-glow); } to { background: transparent; } }
+
+    /* ── THE DEVICE CARD: one box, everything heard about it. A drawer over the
+       page rather than a tab, so it opens from any table without losing the
+       table, and a URL (#device=…) so it survives a reload and can be shared. */
+    #device-card-backdrop {
+      position: fixed; inset: 0; z-index: 200;
+      background: rgba(0, 0, 0, 0.55);
+      display: none;
+    }
+    #device-card-backdrop.open { display: block; }
+    #device-card {
+      position: fixed; top: 0; right: 0; bottom: 0; z-index: 201;
+      width: min(760px, 100vw);
+      background: var(--panel);
+      border-left: 1px solid var(--edge-bright);
+      box-shadow: -10px 0 30px rgba(0, 0, 0, 0.5);
+      overflow-y: auto;
+      padding: 18px 22px 40px;
+      transform: translateX(100%);
+      transition: transform 0.18s ease-out;
+    }
+    #device-card.open { transform: translateX(0); }
+    .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .card-title { font-size: 18px; font-weight: 800; margin: 0; word-break: break-word; }
+    .card-sub { color: var(--ink-dim); font-size: 11px; margin-top: 4px; word-break: break-all; }
+    .card-close {
+      background: var(--panel-alt); color: var(--ink); border: 1px solid var(--edge-bright);
+      border-radius: 4px; padding: 4px 10px; cursor: pointer; font-family: inherit;
+    }
+    .card-grid {
+      display: grid; grid-template-columns: 130px 1fr; gap: 6px 14px;
+      margin: 16px 0; padding: 12px; background: var(--panel-alt);
+      border: 1px solid var(--edge); border-radius: 6px;
+    }
+    .card-grid dt { color: var(--ink-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .card-grid dd { margin: 0; word-break: break-word; }
+    .card-section { margin-top: 18px; }
+    .card-section h4 {
+      margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px;
+      color: var(--accent); border-bottom: 1px solid var(--edge); padding-bottom: 4px;
+    }
+    .card-section table { width: 100%; font-size: 12px; }
+    .card-section td, .card-section th { padding: 4px 6px; text-align: left; vertical-align: top; }
+    .card-section th { cursor: default; color: var(--ink-dim); font-size: 10px; text-transform: uppercase; }
+    .card-empty { color: var(--ink-muted); font-size: 12px; }
+    .card-peers { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    /* ── 📊 THE COUNTER DOCK — FIXED, AND IT NEVER MOVES.
+       These six were the first row of the page, so they scrolled away the
+       moment anybody read a table, which is exactly when "how many devices"
+       and "next sweep in 20s" are worth glancing at. Fixed to the bottom they
+       are always on screen and cost nothing but the height <main> reserves for
+       them above (--dock-height, the one place it is written).
+       COMPACT, BECAUSE IT IS ALWAYS THERE: the cards keep their colour and
+       their numbers and lose the padding — a permanent band has to earn its
+       height every second, not just when you look at it. */
+    .kpi-dock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 90;
+      background: var(--panel);
+      border-top: 1px solid var(--edge-bright);
+      /* The page behind it is dark and the dock is nearly the same tone, so
+         without this the two merge and the band reads as the end of the
+         content rather than as a layer over it. */
+      box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.45);
+      padding: 8px 24px;
+    }
+
+    .kpi-dock .kpi-grid {
+      margin: 0;
+      gap: 10px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .kpi-dock .kpi-card { padding: 8px 10px; }
+    .kpi-dock .kpi-value { font-size: 18px; }
+    .kpi-dock .kpi-sub {
+      margin-top: 2px;
+      /* One line. A sub-line that wraps changes the dock's height, and a
+         fixed band that changes height uncovers or hides content under it. */
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      word-break: normal;
+    }
+
+    /* ── NARROW SCREENS: the rail goes back on top (a 200px column beside a
+       six-column table is neither), and the dock scrolls sideways rather than
+       growing taller, because its height is reserved by a constant. */
+    @media (max-width: 900px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      main { padding-left: 10px; }
+      .tab-bar {
+        flex-direction: row;
+        flex-wrap: wrap;
+        position: static;
+        max-height: none;
+        border-left: 1px solid var(--edge);
+        border-radius: 6px;
+      }
+      .tab-btn {
+        width: auto;
+        border-left: none;
+        border-bottom: 3px solid transparent;
+      }
+      .tab-btn.active {
+        border-left-color: transparent;
+        border-bottom-color: var(--accent);
+      }
+      .kpi-dock .kpi-grid {
+        grid-template-columns: repeat(6, minmax(150px, 1fr));
+        overflow-x: auto;
+      }
     }
 
     /* Filter Bar */
@@ -599,85 +930,36 @@
   <main>
 
     <!-- Top KPI Cards -->
-    <div class="kpi-grid">
-      <div class="kpi-card accent">
-        <div class="kpi-title">
-          <span>Discovered Devices</span>
-          <span>🎯</span>
-        </div>
-        <div class="kpi-value">
-          <span id="kpi-total-devices">0</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--ok);" id="kpi-online-devices">(0 online)</span>
-        </div>
-        <div class="kpi-sub">Identified via SCPI, LXI, and VISA</div>
-      </div>
-
-      <div class="kpi-card ok">
-        <div class="kpi-title">
-          <span>Passive Wire Listeners</span>
-          <span>📻</span>
-        </div>
-        <div class="kpi-value">
-          <span id="kpi-listeners">3</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">Active</span>
-        </div>
-        <div class="kpi-sub">mDNS (5353) · PTP (319/320) · SAP (9875)</div>
-      </div>
-
-      <div class="kpi-card orange">
-        <div class="kpi-title">
-          <span>Supervised Plugins</span>
-          <span>🧩</span>
-        </div>
-        <div class="kpi-value">
-          <span id="kpi-active-plugins">0</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">/ 13 total</span>
-        </div>
-        <div class="kpi-sub">Auto-starts on wire traffic · Reaps idle</div>
-      </div>
-
-      <div class="kpi-card bad">
-        <div class="kpi-title">
-          <span>Deaths (Reaped)</span>
-          <span>💀</span>
-        </div>
-        <div class="kpi-value">
-          <span id="kpi-deaths">0</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--warn);" id="kpi-dying">0 going quiet</span>
-        </div>
-        <div class="kpi-sub" id="kpi-ttl">Dead after silence · TTL —</div>
-      </div>
-
-      <div class="kpi-card purple">
-        <div class="kpi-title">
-          <span>Circling Loop</span>
-          <span>⏱️</span>
-        </div>
-        <div class="kpi-value">
-          <span id="kpi-circling-status">30s</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--accent);" id="kpi-countdown">next in 30s</span>
-        </div>
-        <div class="kpi-sub" id="kpi-sweep-time">Last sweep: Initializing...</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-title">
-          <span>Host Coverage</span>
-          <span>🌐</span>
-        </div>
-        <div class="kpi-value">
-          <span id="kpi-arp-hosts">0</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">ARP hosts</span>
-        </div>
-        <div class="kpi-sub" id="kpi-subnets">Subnet: detecting...</div>
-      </div>
-    </div>
-
-    <!-- Navigation Tabs -->
-    <div class="tab-bar">
+    <div class="workspace">
+    <nav class="tab-bar" aria-label="Discovery sections">
       <button class="tab-btn active" onclick="switchTab('tab-devices')">
         <span>🎯 Discovered Devices (Found)</span>
         <span class="tab-count" id="count-badge-devices">0</span>
+      </button>
+      <!-- VISA GETS ITS OWN TAB, not a filter pill on another one. The pill
+           ("VISA / SCPI") hid the instruments inside a list of chromecasts and
+           printers, and a bench's instruments are the thing the bench is FOR.
+           They are also the only devices here with an identity — a make, a
+           model, a serial and a firmware revision they told us themselves —
+           so they deserve columns the passive listeners cannot fill. -->
+      <button class="tab-btn" onclick="switchTab('tab-visa')">
+        <span>🔬 Discovered VISA</span>
+        <span class="tab-count" id="count-badge-visa">0</span>
+      </button>
+      <!-- THREE WAYS INTO THE SAME DEVICES. The tabs below this one are wires;
+           these three are the keys a device is found BY — an address, a MAC,
+           the company that made it — each row leading to the device's card. -->
+      <button class="tab-btn" onclick="switchTab('tab-ips')">
+        <span>🌐 IP Addresses</span>
+        <span class="tab-count" id="count-badge-ips">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-macs')">
+        <span>🔖 MAC Addresses</span>
+        <span class="tab-count" id="count-badge-macs">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-vendors')">
+        <span>🏭 Vendors</span>
+        <span class="tab-count" id="count-badge-vendors">0</span>
       </button>
       <button class="tab-btn" onclick="switchTab('tab-looking-for')">
         <span>🔍 What It Is Looking For</span>
@@ -686,9 +968,41 @@
         <span>🧩 Supervised Plugins</span>
         <span class="tab-count" id="count-badge-plugins">0/13</span>
       </button>
-      <button class="tab-btn" onclick="switchTab('tab-sniffers')">
-        <span>📻 Wire Listeners (mDNS / PTP / SAP)</span>
-        <span class="tab-count" id="count-badge-sniffers">0</span>
+      <!-- THREE LISTENERS, THREE TABS. They were one tab called "Wire
+           Listeners (mDNS / PTP / SAP)" holding three tables stacked down a
+           scroll, and the name having to list its own contents was the tell:
+           an mDNS announcement, a PTP Sync and an SAP session are three
+           different questions about three different multicast groups, and the
+           one thing they share is being passive. A stacked tab also made each
+           table's count unreadable — the badge was their SUM, so a number
+           going up said nothing about which wire it came from. -->
+      <button class="tab-btn" onclick="switchTab('tab-mdns')">
+        <span>📻 mDNS Services</span>
+        <span class="tab-count" id="count-badge-mdns">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-ptp')">
+        <span>⏱ PTP Clocks</span>
+        <span class="tab-count" id="count-badge-ptp">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-sap')">
+        <span>🎚 SAP Sessions</span>
+        <span class="tab-count" id="count-badge-sap">0</span>
+      </button>
+      <!-- PING IS THE ONE WIRE THAT ASKS. The tabs above hear what announces
+           itself; Plugin-PING says "hello, are you there?" to every address and
+           lists what answered — including the boxes that announce nothing. -->
+      <button class="tab-btn" onclick="switchTab('tab-ping')">
+        <span>🏓 Ping</span>
+        <span class="tab-count" id="count-badge-ping">0</span>
+      </button>
+      <!-- DANTE IS NOT A FOURTH LISTENER. The three tabs before it are wires
+           the engine hears itself; this one is what the Dante CONTROLLER
+           (Plugin-DANTE) found by talking to each box over ARC and published
+           on the bus — identity, channel counts, clock role, and the routing
+           matrix no amount of listening could have produced. -->
+      <button class="tab-btn" onclick="switchTab('tab-dante')">
+        <span>🎛 Dante</span>
+        <span class="tab-count" id="count-badge-dante">0</span>
       </button>
       <button class="tab-btn" onclick="switchTab('tab-graveyard')">
         <span>💀 Graveyard (Died)</span>
@@ -698,7 +1012,9 @@
         <span>📋 Live Activity Log</span>
         <span class="tab-count" id="count-badge-events">0</span>
       </button>
-    </div>
+    </nav>
+
+    <div class="tab-pane">
 
     <!-- Tab 1: Discovered Devices -->
     <div id="tab-devices" class="tab-content active">
@@ -706,7 +1022,7 @@
         <input type="text" id="device-search" class="search-input" placeholder="Search make, model, IP, serial, resource..." oninput="renderDevices()">
         <div class="filter-pills">
           <button class="filter-pill active" onclick="setProtocolFilter('all', this)">All Protocols</button>
-          <button class="filter-pill" onclick="setProtocolFilter('visa', this)">VISA / SCPI</button>
+          
           <button class="filter-pill" onclick="setProtocolFilter('online', this)">Online Only</button>
         </div>
       </div>
@@ -716,25 +1032,142 @@
           <thead>
             <tr>
               <th style="width: 50px;">Status</th>
-              <th>Make & Model</th>
-              <th>Family</th>
-              <th>IP & Port</th>
-              <th>VISA Resource String</th>
-              <th>Serial Number</th>
-              <th>Firmware</th>
-              <th>Raw *IDN? Response</th>
+              <th>Device</th>
+              <th>Address</th>
+              <th>MAC</th>
+              <th>Vendor</th>
+              <th>Services</th>
               <th>Last Seen</th>
             </tr>
           </thead>
           <tbody id="devices-table-body">
             <tr>
-              <td colspan="9">
+              <td colspan="7">
                 <div class="empty-state">
                   <div class="empty-state-icon">🔍</div>
                   <div>Scanning local subnet and ARP table for SCPI & LXI devices...</div>
                 </div>
               </td>
             </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: IP Addresses — every address any wire heard, and whose it is -->
+    <div id="tab-ips" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Every address any wire heard something from, and the device it belongs to. One device can hold
+        several (a Dante card and its host, a box that moved); an address is <em>current</em> only while
+        something verified it inside its TTL. Click any row's device for its card.
+      </p>
+      <div class="filter-bar">
+        <input type="text" id="ip-search" class="search-input" placeholder="Filter by address, device, MAC, vendor..." oninput="renderIps()">
+      </div>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Address</th>
+              <th>Device</th>
+              <th>MAC</th>
+              <th>Vendor</th>
+              <th>Hostname</th>
+              <th>Heard On</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="ips-table-body">
+            <tr><td colspan="8" class="empty-state">No addresses heard yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: MAC Addresses — the one identity that does not move -->
+    <div id="tab-macs" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Every MAC this engine established — from ARP, a PTP clock's EUI-64, the Dante controller or an
+        instrument stamped at verification. The MAC is the device's identity; the addresses beside it are
+        only where it is.
+      </p>
+      <div class="filter-bar">
+        <input type="text" id="mac-search" class="search-input" placeholder="Filter by MAC, device, address, vendor..." oninput="renderMacs()">
+      </div>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>MAC</th>
+              <th>Device</th>
+              <th>Vendor</th>
+              <th>Addresses</th>
+              <th>Services</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="macs-table-body">
+            <tr><td colspan="7" class="empty-state">No MAC established yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: Vendors — who made what is on this network -->
+    <div id="tab-vendors" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Devices grouped by maker: the MAC's OUI where Plugin-PING looked it up, otherwise what the Dante
+        controller or <code>*IDN?</code> said the manufacturer is. A randomised (locally administered) MAC
+        has no vendor and is listed as unknown.
+      </p>
+      <div class="filter-bar">
+        <input type="text" id="vendor-search" class="search-input" placeholder="Filter by vendor, device, address..." oninput="renderVendors()">
+      </div>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Vendor</th>
+              <th>Devices</th>
+              <th>Online</th>
+              <th>Which</th>
+            </tr>
+          </thead>
+          <tbody id="vendors-table-body">
+            <tr><td colspan="4" class="empty-state">No vendors known yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: Discovered VISA — the instruments, and only the instruments -->
+    <div id="tab-visa" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Everything that answered <code>*IDN?</code>. Found three ways, and the resource string says
+        which: <code>::SOCKET</code> is raw SCPI on 5025, a bare <code>::INSTR</code> is VXI-11 on the
+        instrument's own LAN port, and <code>::gpib7,N::INSTR</code> is an instrument on the GPIB bus
+        of a LAN/GPIB gateway — it has no address of its own and is reached through the gateway's.
+      </p>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Make &amp; Model</th>
+              <th>Family</th>
+              <th>Transport</th>
+              <th>VISA Resource String</th>
+              <th>Serial</th>
+              <th>Firmware</th>
+              <th>Raw *IDN?</th>
+              <th>Also Heard On</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="visa-table-body">
+            <tr><td colspan="10" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -842,6 +1275,22 @@
           <tbody id="mdns-targets-body"></tbody>
         </table>
       </div>
+
+      <!-- The fifth wire: what the engine reads back off the bus. -->
+      <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Read Back Off the Bus (Dante Controller)</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Topic</th>
+              <th>Retained</th>
+              <th>Published By</th>
+              <th>What It Carries</th>
+            </tr>
+          </thead>
+          <tbody id="bus-targets-body"></tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Tab 3: Supervised Plugins -->
@@ -864,8 +1313,12 @@
       </div>
     </div>
 
-    <!-- Tab 4: Wire Listeners -->
-    <div id="tab-sniffers" class="tab-content">
+    <!-- Tab 4: mDNS Services -->
+    <div id="tab-mdns" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Everything announcing itself on 224.0.0.251:5353. Each row carries the plugin token the
+        service type maps to — that token is what launches a plugin container.
+      </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">mDNS Discovered Services</h3>
       <div class="table-container">
         <table>
@@ -885,16 +1338,22 @@
         </table>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
-        <div>
-          <h3 style="color: var(--ok); margin: 0 0 12px 0;">PTP Clocks Detected (IEEE 1588)</h3>
+    </div>
+
+    <!-- Tab 5: PTP Clocks -->
+    <div id="tab-ptp" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        IEEE 1588 Sync, Follow_Up and Announce seen on 224.0.1.129:319/320. A clock identity is the
+        grandmaster's MAC widened to eight bytes; the domain separates one clock tree from another.
+      </p>
+      <h3 style="color: var(--ok); margin: 0 0 12px 0;">PTP Clocks Detected (IEEE 1588)</h3>
           <div class="table-container">
             <table>
               <thead>
                 <tr>
                   <th>Clock Identity</th>
-                  <th>Domain</th>
-                  <th>Message</th>
+                  <th>Role</th>
+                  <th>Messages Heard</th>
                   <th>Source IP</th>
                   <th>Last Seen</th>
                   <th>Liveness</th>
@@ -904,11 +1363,16 @@
                 <tr><td colspan="6" class="empty-state">No PTP packets captured yet.</td></tr>
               </tbody>
             </table>
-          </div>
-        </div>
+      </div>
+    </div>
 
-        <div>
-          <h3 style="color: var(--orange); margin: 0 0 12px 0;">SAP Sessions Detected (AES67 / Ravenna)</h3>
+    <!-- Tab 6: SAP Sessions -->
+    <div id="tab-sap" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Session announcements on 239.255.255.255:9875. The SDP body is what a receiver needs to join
+        the stream — the preview is its first line.
+      </p>
+      <h3 style="color: var(--orange); margin: 0 0 12px 0;">SAP Sessions Detected (AES67 / Ravenna)</h3>
           <div class="table-container">
             <table>
               <thead>
@@ -924,8 +1388,118 @@
                 <tr><td colspan="5" class="empty-state">No SAP multicast sessions captured yet.</td></tr>
               </tbody>
             </table>
-          </div>
-        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Ping (read back off the bus) -->
+    <div id="tab-ping" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Every address that answered one ICMP echo from Plugin-PING — nothing else is asked. Swept once a minute:
+        each subnet this host sits on, plus every ARP neighbour. The MAC is read from the ARP table the echo
+        filled; the name is reverse DNS. A host silent for two sweeps drops off.
+      </p>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Address</th>
+              <th>Hostname</th>
+              <th>MAC</th>
+              <th>Vendor</th>
+              <th>Round Trip</th>
+              <th>First Answered</th>
+              <th>Last Heard</th>
+            </tr>
+          </thead>
+          <tbody id="ping-table-body">
+            <tr><td colspan="8" class="empty-state">Nothing has answered a ping yet — is Plugin-PING running?</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: Dante (read back off the bus) -->
+    <div id="tab-dante" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        What the Dante controller (<code>apkaudio-dante</code>, container <code>Plugin-DANTE</code>)
+        has published on <code>APK.audio/System/Protocols/dante/…</code>. A device is live while the
+        controller holds it online and something — the controller, a <code>dante</code> mDNS
+        announcement or a PTP packet from its address — has vouched for it inside the Dante TTL.
+        <span id="dante-controller-line"></span>
+      </p>
+      <h3 style="color: var(--purple); margin: 0 0 12px 0;">Dante Devices</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Make / Model</th>
+              <th>Address</th>
+              <th>Channels (tx / rx)</th>
+              <th>Sample Rate</th>
+              <th>Clock</th>
+              <th>Subscriptions</th>
+              <th>Flows</th>
+              <th>Last Evidence</th>
+              <th>Liveness</th>
+            </tr>
+          </thead>
+          <tbody id="dante-table-body">
+            <tr><td colspan="10" class="empty-state">The Dante controller has not described any device yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="color: var(--accent); margin: 24px 0 12px 0;">Flows <small id="dante-flows-summary" style="color: var(--ink-dim); font-weight: 400;"></small></h3>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        A flow is one audio stream on the wire, carrying some of a device's channels. <span class="badge badge-ok">REPORTED</span>
+        rows are the flows the device listed itself. Modern devices list their receive flows without the channels in
+        them, so <span class="badge badge-orange">INFERRED</span> rows group a receiver's subscriptions by transmitter
+        instead — that is the routing, not a stream the device vouched for. Click a flow for its channels.
+        Also retained at <code>APK.audio/Discovery/dante/_flow/{device}/…</code>.
+      </p>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Dir</th>
+              <th>Flow</th>
+              <th>Cast</th>
+              <th>Address</th>
+              <th>Format</th>
+              <th>Peer</th>
+              <th>Channels</th>
+              <th>Origin</th>
+            </tr>
+          </thead>
+          <tbody id="dante-flows-body">
+            <tr><td colspan="9" class="empty-state">No Dante flows reported or inferred.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="color: var(--accent); margin: 24px 0 12px 0;">Routing Matrix <small id="dante-routing-source" style="color: var(--ink-dim); font-weight: 400;"></small></h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Receive Channel</th>
+              <th></th>
+              <th>Transmit Channel @ Device</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="dante-routing-body">
+            <tr><td colspan="4" class="empty-state">No Dante subscriptions reported.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Controller Events</h3>
+      <div class="table-container" id="dante-events-container">
+        <div class="empty-state">No controller events yet.</div>
       </div>
     </div>
 
@@ -936,6 +1510,19 @@
         MQTT topic it owned is erased from the broker, and — where it was the last source a plugin
         was serving — that plugin's container is SIGKILLed and force-removed.
       </p>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        🫀 <strong>Resurrect</strong> re-runs the liveness probe that condemned a row, right now.
+        It restores nothing on its own say-so: the row comes back only if the host answers, and a
+        row whose probe fails stays here with the reason beside it.
+      </p>
+      <!-- A switch reboot puts a dozen chromecasts in here at once, and asking
+           twelve identical questions one button at a time is the page making a
+           person do its work. Same rule, applied to every row: each is probed,
+           only the ones that answer come back. -->
+      <div class="graveyard-verbs">
+        <button class="btn-sweep" id="resurrect-all">🫀 Resurrect All</button>
+        <span class="resurrect-note" id="resurrect-all-note"></span>
+      </div>
       <div class="table-container">
         <table>
           <thead>
@@ -947,10 +1534,11 @@
               <th>Silent For</th>
               <th>Died</th>
               <th>Cause / Consequence</th>
+              <th>Resurrect</th>
             </tr>
           </thead>
           <tbody id="deaths-table-body">
-            <tr><td colspan="7" class="empty-state">Nothing has died yet.</td></tr>
+            <tr><td colspan="8" class="empty-state">Nothing has died yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -963,9 +1551,99 @@
       </div>
     </div>
 
+    </div><!-- /.tab-pane -->
+    </div><!-- /.workspace -->
   </main>
 
+  <!-- 📊 THE COUNTER DOCK. Fixed to the bottom of the viewport, outside <main>,
+       so it is on screen whatever is scrolled. These six numbers are the ones a
+       person keeps an eye on WHILE reading a table — how many devices, how many
+       listeners, when the next sweep lands — and as the first row of a scrolling
+       page they were the first thing to leave the screen. -->
+  <footer class="kpi-dock" aria-label="Live counters">
+    <div class="kpi-grid">
+      <div class="kpi-card accent">
+        <div class="kpi-title">
+          <span>Discovered Devices</span>
+          <span>🎯</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-total-devices">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ok);" id="kpi-online-devices">(0 online)</span>
+        </div>
+        <div class="kpi-sub" id="kpi-devices-sub">Identified via SCPI, LXI, and VISA</div>
+      </div>
+
+      <div class="kpi-card ok">
+        <div class="kpi-title">
+          <span>Passive Wire Listeners</span>
+          <span>📻</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-listeners">3</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">Active</span>
+        </div>
+        <div class="kpi-sub">mDNS (5353) · PTP (319/320) · SAP (9875)</div>
+      </div>
+
+      <div class="kpi-card orange">
+        <div class="kpi-title">
+          <span>Supervised Plugins</span>
+          <span>🧩</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-active-plugins">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">/ 13 total</span>
+        </div>
+        <div class="kpi-sub">Auto-starts on wire traffic · Reaps idle</div>
+      </div>
+
+      <div class="kpi-card bad">
+        <div class="kpi-title">
+          <span>Deaths (Reaped)</span>
+          <span>💀</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-deaths">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--warn);" id="kpi-dying">0 going quiet</span>
+        </div>
+        <div class="kpi-sub" id="kpi-ttl">Dead after silence · TTL —</div>
+      </div>
+
+      <div class="kpi-card purple">
+        <div class="kpi-title">
+          <span>Circling Loop</span>
+          <span>⏱️</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-circling-status">30s</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--accent);" id="kpi-countdown">next in 30s</span>
+        </div>
+        <div class="kpi-sub" id="kpi-sweep-time">Last sweep: Initializing...</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-title">
+          <span>Host Coverage</span>
+          <span>🌐</span>
+        </div>
+        <div class="kpi-value">
+          <span id="kpi-arp-hosts">0</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">ARP hosts</span>
+        </div>
+        <div class="kpi-sub" id="kpi-subnets">Subnet: detecting...</div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+  </footer>
+
   <div id="toast">Copied to clipboard!</div>
+
+  <!-- 🪪 THE DEVICE CARD. Filled by renderDeviceCard() from the roster row and
+       every raw observation that names its MAC or one of its addresses. -->
+  <div id="device-card-backdrop" onclick="closeDevice()"></div>
+  <aside id="device-card" aria-label="Device card" aria-hidden="true"></aside>
 
   <script>
     let currentData = null;
@@ -1013,14 +1691,165 @@
       });
     }
 
+    /* Found by the tab it names rather than `event.currentTarget`, so a link
+       in a table can switch tabs as well as a press on the tab bar can. */
     function switchTab(tabId) {
       document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
       document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
 
-      event.currentTarget.classList.add('active');
+      const btn = document.querySelector(`.tab-btn[onclick="switchTab('${tabId}')"]`);
+      if (btn) btn.classList.add('active');
       const target = document.getElementById(tabId);
       if (target) target.classList.add('active');
     }
+
+    /* ── THE INDEX: every key a device can be reached by, rebuilt on each poll
+       from the roster. The roster already folded the wires onto one row per
+       box (state.rs::roster); this is the reverse lookup, so an address, a MAC
+       or a vendor printed anywhere on the page can find the row it belongs to. */
+    const IDX = { byKey: new Map(), byIp: new Map(), byMac: new Map(), byVendor: new Map() };
+
+    function macKey(mac) {
+      return String(mac || '').trim().toLowerCase().replace(/-/g, ':');
+    }
+
+    function vendorOf(d) {
+      return (d && d.vendor && d.vendor.trim()) || 'Unknown';
+    }
+
+    function buildIndex(roster) {
+      IDX.byKey.clear(); IDX.byIp.clear(); IDX.byMac.clear(); IDX.byVendor.clear();
+      for (const d of roster) {
+        IDX.byKey.set(d.key, d);
+        for (const ip of (d.addresses && d.addresses.length ? d.addresses : [d.address])) {
+          if (!ip) continue;
+          if (!IDX.byIp.has(ip)) IDX.byIp.set(ip, []);
+          IDX.byIp.get(ip).push(d);
+        }
+        // A GPIB instrument (`res:` key) carries its GATEWAY's MAC; the MAC
+        // belongs to the gateway's own row, never to whichever instrument on
+        // its bus was listed last.
+        if (d.mac && (!d.key.startsWith('res:') || !IDX.byMac.has(macKey(d.mac)))) {
+          const held = IDX.byMac.get(macKey(d.mac));
+          if (!held || held.key.startsWith('res:')) IDX.byMac.set(macKey(d.mac), d);
+        }
+        const v = vendorOf(d);
+        if (!IDX.byVendor.has(v)) IDX.byVendor.set(v, []);
+        IDX.byVendor.get(v).push(d);
+      }
+      // An address two rows claim goes to the one that holds it NOW.
+      for (const [ip, list] of IDX.byIp) {
+        const holds = d => (d.address === ip && d.address_current) ? 1 : 0;
+        list.sort((a, b) => holds(b) - holds(a) || b.is_online - a.is_online || b.last_seen - a.last_seen);
+      }
+    }
+
+    function deviceForIp(ip) {
+      const list = IDX.byIp.get(String(ip || '').trim().replace(/:\d+$/, ''));
+      if (!list) return null;
+      return list.find(d => d.address === ip && d.address_current) || list[0];
+    }
+
+    /* The MAC a PTP clock identity embeds — the same ff:fe rule as
+       net_utils.rs::eui64_to_mac, so a clock links to the box it lives in. */
+    function eui64ToMac(id) {
+      const b = String(id || '').trim().toLowerCase().split(/[:-]/);
+      if (b.length !== 8 || b[3] !== 'ff' || b[4] !== 'fe') return null;
+      return [b[0], b[1], b[2], b[5], b[6], b[7]].join(':');
+    }
+
+    /* ── THE LINKS. Everything is text off a wire, so values go in through
+       escapeAttr and are read back with dataset — never pasted into a handler. */
+    function linkDevice(d, label) {
+      if (!d) return escapeHtmlSafe(label || '—');
+      return `<a class="xlink xl-dev" data-dev="${escapeAttr(d.key)}" title="Open this device's card">${escapeHtmlSafe(label || d.name)}</a>`;
+    }
+    function linkIp(ip, opts = {}) {
+      if (!ip) return '<small>—</small>';
+      const port = opts.port ? `:${opts.port}` : '';
+      return `<code class="xlink xl-ip" data-ip="${escapeAttr(ip)}" title="${deviceForIp(ip) ? 'Open the device at this address' : 'Show this address'}">${escapeHtmlSafe(ip)}${port}</code>`;
+    }
+    function linkMac(mac) {
+      if (!mac) return '<small>—</small>';
+      return `<code class="xlink xl-mac" data-mac="${escapeAttr(macKey(mac))}" title="Open the device with this MAC">${escapeHtmlSafe(String(mac).toUpperCase())}</code>`;
+    }
+    function linkVendor(vendor) {
+      if (!vendor || vendor === 'Unknown') return '<small>—</small>';
+      return `<a class="xlink xl-vendor" data-vendor="${escapeAttr(vendor)}" title="Every device from this vendor">${escapeHtmlSafe(vendor)}</a>`;
+    }
+    function linkWire(s) {
+      const tab = { visa: 'tab-visa', mdns: 'tab-mdns', ptp: 'tab-ptp', sap: 'tab-sap', ping: 'tab-ping', dante: 'tab-dante' }[s.wire];
+      const label = s.kind === s.name || !s.name ? s.kind : `${s.kind} · ${s.name}`;
+      return `<span class="svc-chip svc-wire-${escapeAttr(s.wire)} xlink" data-tab="${tab || ''}" title="heard on ${escapeAttr(s.wire)}${s.address ? ' from ' + escapeAttr(s.address) : ''}${s.plugin_token ? ' · plugin token ' + escapeAttr(s.plugin_token) : ''}${s.stale ? ' · STALE' : ''}">${escapeHtmlSafe(label)}</span>`;
+    }
+    function statusBadge(d) {
+      return d && d.is_online
+        ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`
+        : `<span class="badge badge-offline">Offline</span>`;
+    }
+
+    /* Put a value in a tab's filter box and go there — how a link on the card
+       reaches "every row with this address / MAC / vendor". */
+    function goFilter(tabId, inputId, value) {
+      switchTab(tabId);
+      const input = document.getElementById(inputId);
+      if (input) { input.value = value; input.dispatchEvent(new Event('input')); }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    document.addEventListener('click', (ev) => {
+      const a = ev.target.closest('.xlink');
+      if (!a) return;
+      ev.preventDefault();
+      const inCard = !!a.closest('#device-card');
+      if (a.dataset.dev) return openDevice(a.dataset.dev);
+      if (a.dataset.ip) {
+        const d = deviceForIp(a.dataset.ip);
+        if (d && !inCard) return openDevice(d.key);
+        closeDevice();
+        return goFilter('tab-ips', 'ip-search', a.dataset.ip);
+      }
+      if (a.dataset.mac) {
+        const d = IDX.byMac.get(a.dataset.mac);
+        if (d && !inCard) return openDevice(d.key);
+        closeDevice();
+        return goFilter('tab-macs', 'mac-search', a.dataset.mac);
+      }
+      if (a.dataset.vendor) {
+        closeDevice();
+        return goFilter('tab-vendors', 'vendor-search', a.dataset.vendor);
+      }
+      if (a.dataset.tab) {
+        closeDevice();
+        switchTab(a.dataset.tab);
+      }
+    });
+
+    /* ── THE CARD IS A URL: #device=<key>. Back closes it, a reload keeps it. */
+    function openDevice(key) {
+      location.hash = 'device=' + encodeURIComponent(key);
+    }
+    function closeDevice() {
+      if (location.hash.startsWith('#device=')) {
+        history.pushState('', document.title, location.pathname + location.search);
+      }
+      showCard(null);
+    }
+    function cardKey() {
+      const m = /^#device=(.+)$/.exec(location.hash);
+      return m ? decodeURIComponent(m[1]) : null;
+    }
+    function showCard(key) {
+      const card = document.getElementById('device-card');
+      const back = document.getElementById('device-card-backdrop');
+      const open = !!key;
+      card.classList.toggle('open', open);
+      back.classList.toggle('open', open);
+      card.setAttribute('aria-hidden', open ? 'false' : 'true');
+      if (open) renderDeviceCard();
+    }
+    window.addEventListener('hashchange', () => showCard(cardKey()));
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && cardKey()) closeDevice(); });
 
     function setProtocolFilter(proto, btn) {
       protocolFilter = proto;
@@ -1100,8 +1929,18 @@
       }
 
       // KPIs
-      document.getElementById('kpi-total-devices').textContent = stats.total_devices || 0;
-      document.getElementById('kpi-online-devices').textContent = `(${stats.online_devices || 0} online)`;
+      /* COUNTED OFF THE ROSTER, which is what the Devices tab now draws.
+         `stats.total_devices` is the probed-instrument count and stays that —
+         it is what the MQTT report and the sub-line below mean by "identified"
+         — but the headline number has to agree with the table under it, and
+         the table is every device on the bench now, not only the instruments. */
+      const roster = data.roster || [];
+      const rosterOnline = roster.filter(d => d.is_online).length;
+      const instruments = roster.filter(d => d.identity).length;
+      document.getElementById('kpi-total-devices').textContent = roster.length;
+      document.getElementById('kpi-online-devices').textContent = `(${rosterOnline} online)`;
+      document.getElementById('kpi-devices-sub').textContent =
+        `${instruments} identified via SCPI / LXI / VISA · the rest heard on mDNS, PTP or SAP`;
       document.getElementById('kpi-active-plugins').textContent = stats.active_plugins || 0;
       document.getElementById('kpi-arp-hosts').textContent = engine.arp_entries_count || 0;
       document.getElementById('kpi-deaths').textContent = stats.deaths_total || 0;
@@ -1121,10 +1960,17 @@
       }
 
       // Tab badges
-      document.getElementById('count-badge-devices').textContent = stats.total_devices || 0;
+      document.getElementById('count-badge-devices').textContent = (data.roster || []).filter(d => !d.identity).length;
+      document.getElementById('count-badge-visa').textContent =
+        (data.roster || []).filter(d => d.identity).length;
       document.getElementById('count-badge-plugins').textContent = `${stats.active_plugins || 0}/${stats.total_plugins || 13}`;
-      const totalSniffers = (stats.mdns_services || 0) + (stats.ptp_clocks || 0) + (stats.sap_sessions || 0);
-      document.getElementById('count-badge-sniffers').textContent = totalSniffers;
+      // ONE BADGE PER WIRE. It was their sum on a single tab, which is the one
+      // number none of the three questions has an answer for.
+      document.getElementById('count-badge-mdns').textContent = stats.mdns_services || 0;
+      document.getElementById('count-badge-ptp').textContent = stats.ptp_clocks || 0;
+      document.getElementById('count-badge-sap').textContent = stats.sap_sessions || 0;
+      document.getElementById('count-badge-ping').textContent = stats.ping_hosts || 0;
+      document.getElementById('count-badge-dante').textContent = stats.dante_devices || 0;
       document.getElementById('count-badge-events').textContent = (data.events || []).length;
       document.getElementById('count-badge-deaths').textContent = (data.deaths || []).length;
 
@@ -1137,25 +1983,61 @@
         document.getElementById('spec-subnets').textContent = data.what_looking_for.active_circler.monitored_subnets.join(', ');
       }
 
+      buildIndex(roster);
+      document.getElementById('count-badge-ips').textContent = IDX.byIp.size;
+      document.getElementById('count-badge-macs').textContent = IDX.byMac.size;
+      document.getElementById('count-badge-vendors').textContent =
+        [...IDX.byVendor.keys()].filter(v => v !== 'Unknown').length;
+
       renderDevices();
+      renderVisa();
+      renderIps();
+      renderMacs();
+      renderVendors();
       renderPlugins(data.plugins);
       renderMdnsTargets(data.what_looking_for ? data.what_looking_for.mdns_registered_services : []);
       renderSniffers(data.mdns_services, data.ptp_clocks, data.sap_sessions);
+      renderPing(data.ping_hosts);
+      renderDante(data.dante);
+      renderBusTargets(data.what_looking_for ? data.what_looking_for.bus_subscriptions : []);
       renderDeaths(data.deaths);
+      // The rows were just replaced, so the chosen sort has to be put back.
+      applyAllSorts();
       renderEvents(data.events);
+      // An open card follows the poll like every table does.
+      if (cardKey()) showCard(cardKey());
     }
 
+    /* ── THE DEVICES TAB RENDERS THE ROSTER, not the instrument map.
+       A SERVICE IS A SUBSET OF A DEVICE. This tab used to be `devices` — the
+       actively probed SCPI/VISA instruments and nothing else — while every
+       mDNS, PTP and SAP announcement lived in three other tabs with no relation
+       to it. One box announcing `_nmos-node._tcp` and `_ravenna._tcp` was two
+       rows in one tab; the same box, had it also answered `*IDN?`, would have
+       been a third row in this one, and nothing said they were the same thing.
+       The engine folds all four wires onto the address they share
+       (state.rs::roster) and this draws that: one row per DEVICE, its services
+       listed under it, its `*IDN?` identity filled in when it has one.
+       THE PER-WIRE TABS STAY. They are the raw listener views, and they answer
+       a different question — "what is on this wire" rather than "what is on
+       this bench". */
     function renderDevices() {
-      if (!currentData || !currentData.devices) return;
+      if (!currentData) return;
+      const roster = currentData.roster || [];
       const tbody = document.getElementById('devices-table-body');
       const searchTerm = (document.getElementById('device-search').value || '').toLowerCase();
 
-      let filtered = currentData.devices.filter(d => {
+      /* A DEVICE LIVES IN ONE LIST. Anything that answered *IDN? is an
+         instrument and is drawn on the VISA tab — with every service it was
+         also heard on — so it is not drawn here a second time. This tab is
+         what is left: the things on the network that are not instruments. */
+      const filtered = roster.filter(d => {
+        if (d.identity) return false;
         if (protocolFilter === 'online' && !d.is_online) return false;
-        if (protocolFilter === 'visa' && d.protocol !== 'visa') return false;
-
         if (searchTerm) {
-          const hay = `${d.make} ${d.model} ${d.serial} ${d.ip} ${d.resource} ${d.family}`.toLowerCase();
+          const hay = [d.name, d.address, d.mac, d.vendor, d.hostname, ...(d.addresses || []),
+                       ...(d.services || []).map(s => `${s.kind} ${s.name} ${s.plugin_token}`)]
+            .filter(Boolean).join(' ').toLowerCase();
           return hay.includes(searchTerm);
         }
         return true;
@@ -1164,7 +2046,7 @@
       if (filtered.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="9">
+            <td colspan="7">
               <div class="empty-state">
                 <div class="empty-state-icon">🔎</div>
                 <div>No devices match the current filter or none discovered yet.</div>
@@ -1175,38 +2057,314 @@
       }
 
       tbody.innerHTML = filtered.map(d => {
-        const statusBadge = d.is_online
-          ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`
-          : `<span class="badge badge-offline">Offline</span>`;
-
-        let familyBadgeClass = 'badge-accent';
-        if (d.family === 'Scope') familyBadgeClass = 'badge-purple';
-        else if (d.family === 'Generator') familyBadgeClass = 'badge-orange';
-        else if (d.family === 'PowerSupply') familyBadgeClass = 'badge-ok';
-        else if (d.family === 'Multimeter') familyBadgeClass = 'badge-accent';
-
-        const rawIdnTrunc = d.raw_idn.length > 35 ? d.raw_idn.substring(0, 35) + '...' : d.raw_idn;
+        /* One chip per service, coloured by the wire it was heard on, so the
+           mix is readable at a glance: a box that is only on mDNS looks
+           different from one that also answers *IDN?. Each chip opens its
+           wire's tab; the name opens the device's card. */
+        const services = (d.services || []).map(linkWire).join(' ');
 
         return `
           <tr>
-            <td>${statusBadge}</td>
-            <td><strong>${d.make}</strong> ${d.model}</td>
-            <td><span class="badge ${familyBadgeClass}">${d.family || 'Instrument'}</span></td>
-            <td><code>${d.ip}:${d.port}</code></td>
-            <td>
-              <code class="copyable" onclick="copyToClipboard('${d.resource}')" title="Click to copy VISA resource string">${d.resource}</code>
-            </td>
-            <td><code>${d.serial || '—'}</code></td>
-            <td>${d.firmware || '—'}</td>
-            <td title="${d.raw_idn}"><small>${rawIdnTrunc || '—'}</small></td>
+            <td>${statusBadge(d)}</td>
+            <td>${linkDevice(d)}${d.hostname && d.hostname !== d.name ? `<div class="device-sub">${escapeHtmlSafe(d.hostname)}</div>` : ''}</td>
+            <td>${linkIp(d.address)}${d.address_current === false ? ' <small title="not verified in the last 5 minutes — where it was, not where it is">(last known)</small>' : ''}</td>
+            <td>${linkMac(d.mac)}</td>
+            <td>${linkVendor(d.vendor)}</td>
+            <td>${services || '<small>—</small>'}</td>
             <td><small>${formatRelativeTime(d.last_seen)}</small></td>
           </tr>
         `;
       }).join('');
     }
 
-    // One cell that says whether an entry is still answering and how long it
-    // has before the reaper takes it. Entries come stamped by the engine.
+    /* ── THE INSTRUMENTS, ON THEIR OWN. Drawn from the roster's devices that
+       carry an `identity` — i.e. the ones that answered `*IDN?`.
+       THE TRANSPORT COLUMN IS READ OFF THE RESOURCE STRING, because that string
+       is the one place the three ways of reaching an instrument are already
+       distinguished, and re-deriving it from anything else would be a second
+       opinion that can disagree:
+         `TCPIP0::host::5025::SOCKET`       raw SCPI socket
+         `TCPIP0::host::INSTR`              VXI-11, the instrument's own LAN port
+         `TCPIP0::gw::gpib7,4::INSTR`       GPIB, on a gateway's bus
+       The last of those is the one this bench mostly has, and the one that was
+       invisible until the scanner learned to walk a gateway's bus. */
+    function renderVisa() {
+      if (!currentData) return;
+      const tbody = document.getElementById('visa-table-body');
+      if (!tbody) return;
+      const instruments = (currentData.roster || [])
+        .filter(d => d.identity)
+        .map(d => ({ device: d, id: d.identity }));
+
+      if (instruments.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = instruments.map(({ device, id }) => {
+        const res = id.resource || '';
+        let transport = 'VXI-11';
+        let tclass = 'badge-accent';
+        // `gpib7,30,1` is a SECONDARY address — one slot of a frame.
+        const gpib = /::((?:g|h)pib\d*,\d+(?:,\d+)?)::INSTR/i.exec(res);
+        if (gpib) { transport = `GPIB · ${gpib[1]}`; tclass = 'badge-purple'; }
+        else if (/::SOCKET$/i.test(res)) { transport = 'SCPI socket'; tclass = 'badge-orange'; }
+
+        const online = device.is_online;
+        const statusBadge = online
+          ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`
+          : `<span class="badge badge-offline">Offline</span>`;
+
+        const unknown = id.make === 'Unknown' && !id.raw_idn;
+        let familyClass = unknown ? 'badge-dying' : 'badge-accent';
+        if (id.family === 'Scope') familyClass = 'badge-purple';
+        else if (id.family === 'Generator') familyClass = 'badge-orange';
+        else if (id.family === 'PowerSupply') familyClass = 'badge-ok';
+
+        /* The instrument's row is its ONLY row — the Devices tab leaves it out —
+           so whatever else was heard at its address (a PTP clock, a Dante
+           card in the same frame) is drawn here or nowhere. The VISA service
+           itself is the resource column already. */
+        const heard = (device.services || []).filter(s => s.wire !== 'visa').map(linkWire).join(' ');
+
+        const raw = id.raw_idn || '';
+        const rawShort = raw.length > 40 ? raw.slice(0, 40) + '…' : raw;
+
+        return `
+          <tr>
+            <td>${statusBadge}</td>
+            <td>${unknown
+                  ? `${linkDevice(device, '❔ Unknown')}<div class="device-sub" title="The gateway lists something at this bus address; it has not answered *IDN?. Asked again every 10 minutes.">listed on the bus · no *IDN? answer</div>`
+                  : linkDevice(device, `${id.make} ${id.model}`)}<div class="device-sub">${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}</div></td>
+            <td><span class="badge ${familyClass}">${escapeHtmlSafe(id.family || 'Instrument')}</span></td>
+            <td><span class="badge ${tclass}">${escapeHtmlSafe(transport)}</span></td>
+            <td><code class="copyable" onclick="copyToClipboard('${res}')" title="Click to copy the VISA resource string">${escapeHtmlSafe(res)}</code></td>
+            <td><code>${escapeHtmlSafe(id.serial || '—')}</code></td>
+            <td>${escapeHtmlSafe(id.firmware || '—')}</td>
+            <td title="${escapeHtmlSafe(raw)}"><small>${escapeHtmlSafe(rawShort || '—')}</small></td>
+            <td>${heard || '<small>—</small>'}</td>
+            <td><small>${formatRelativeTime(device.last_seen)}</small></td>
+          </tr>`;
+      }).join('');
+    }
+
+    function matches(term, parts) {
+      return !term || parts.filter(Boolean).join(' ').toLowerCase().includes(term);
+    }
+
+    /* ── 🌐 ONE ROW PER (ADDRESS, DEVICE). Usually one device per address; two
+       when a box left and another took its lease, and the table says which of
+       them holds it now. */
+    function renderIps() {
+      const tbody = document.getElementById('ips-table-body');
+      if (!tbody || !currentData) return;
+      const term = (document.getElementById('ip-search').value || '').trim().toLowerCase();
+      const rows = [];
+      for (const [ip, list] of IDX.byIp) {
+        for (const d of list) {
+          if (!matches(term, [ip, d.name, d.mac, d.vendor, d.hostname])) continue;
+          const here = (d.services || []).filter(s => (s.address || d.address) === ip);
+          const current = d.address === ip && d.address_current;
+          rows.push(`
+            <tr>
+              <td>${statusBadge(d)}</td>
+              <td>${linkIp(ip)}${current ? '' : ' <small title="evidence was heard from here, but the device is not verified here now">(was)</small>'}</td>
+              <td>${linkDevice(d)}</td>
+              <td>${linkMac(d.mac)}</td>
+              <td>${linkVendor(d.vendor)}</td>
+              <td>${d.hostname ? escapeHtmlSafe(d.hostname) : '<small>—</small>'}</td>
+              <td>${here.map(linkWire).join(' ') || '<small>—</small>'}</td>
+              <td><small>${formatRelativeTime(Math.max(0, ...here.map(s => s.last_seen)) || d.last_seen)}</small></td>
+            </tr>`);
+        }
+      }
+      tbody.innerHTML = rows.join('') ||
+        `<tr><td colspan="8" class="empty-state">${term ? 'No address matches the filter.' : 'No addresses heard yet.'}</td></tr>`;
+    }
+
+    function renderMacs() {
+      const tbody = document.getElementById('macs-table-body');
+      if (!tbody || !currentData) return;
+      const term = (document.getElementById('mac-search').value || '').trim().toLowerCase();
+      const rows = [...IDX.byMac.values()]
+        .filter(d => matches(term, [d.mac, (d.mac || '').replace(/:/g, ''), d.name, d.vendor, d.hostname, ...(d.addresses || [])]))
+        .map(d => `
+          <tr>
+            <td>${statusBadge(d)}</td>
+            <td>${linkMac(d.mac)}</td>
+            <td>${linkDevice(d)}</td>
+            <td>${linkVendor(d.vendor)}</td>
+            <td>${(d.addresses || [d.address]).map(ip => linkIp(ip)).join(' ')}</td>
+            <td>${(d.services || []).map(linkWire).join(' ') || '<small>—</small>'}</td>
+            <td><small>${formatRelativeTime(d.last_seen)}</small></td>
+          </tr>`);
+      tbody.innerHTML = rows.join('') ||
+        `<tr><td colspan="7" class="empty-state">${term ? 'No MAC matches the filter.' : 'No MAC established yet.'}</td></tr>`;
+    }
+
+    function renderVendors() {
+      const tbody = document.getElementById('vendors-table-body');
+      if (!tbody || !currentData) return;
+      const term = (document.getElementById('vendor-search').value || '').trim().toLowerCase();
+      const groups = [...IDX.byVendor.entries()]
+        .filter(([v, list]) => matches(term, [v, ...list.flatMap(d => [d.name, d.address, d.mac])]))
+        .sort((a, b) => (a[0] === 'Unknown') - (b[0] === 'Unknown') || b[1].length - a[1].length || a[0].localeCompare(b[0]));
+      tbody.innerHTML = groups.map(([v, list]) => `
+          <tr>
+            <td>${v === 'Unknown' ? '<small>Unknown (no OUI match / randomised MAC)</small>' : linkVendor(v)}</td>
+            <td>${list.length}</td>
+            <td>${list.filter(d => d.is_online).length}</td>
+            <td><div class="card-peers">${list.map(d =>
+              `<span class="svc-chip xlink xl-dev" data-dev="${escapeAttr(d.key)}" title="${escapeAttr(d.address)}${d.mac ? ' · ' + escapeAttr(d.mac) : ''}">${d.is_online ? '●' : '○'} ${escapeHtmlSafe(d.name)}</span>`).join('')}</div></td>
+          </tr>`).join('') ||
+        `<tr><td colspan="4" class="empty-state">${term ? 'No vendor matches the filter.' : 'No vendors known yet.'}</td></tr>`;
+    }
+
+    /* ── 🪪 THE CARD. The roster row says WHICH box; this then pulls every raw
+       observation that names its MAC or one of its addresses out of the
+       per-wire lists, so the card holds the detail those tabs hold — the PTP
+       role, the Dante channel counts and routes, the SAP sessions, the round
+       trip, the graveyard — for this one device. */
+    function renderDeviceCard() {
+      const card = document.getElementById('device-card');
+      const key = cardKey();
+      if (!card || !key || !currentData) return;
+      const d = IDX.byKey.get(key);
+      if (!d) {
+        card.innerHTML = `
+          <div class="card-head"><h3 class="card-title">Device not on the roster</h3>
+            <button class="card-close" onclick="closeDevice()">✕ Close</button></div>
+          <p class="card-empty">Nothing live answers to <code>${escapeHtmlSafe(key)}</code> now. It may have died — see the
+            <a class="xlink" data-tab="tab-graveyard">Graveyard</a>.</p>`;
+        return;
+      }
+      const ips = new Set(d.addresses && d.addresses.length ? d.addresses : [d.address]);
+      const mac = macKey(d.mac);
+      const mine = (ip, m) => (mac && m && macKey(m) === mac) || (!(mac && m) && ips.has(ip));
+      const data = currentData;
+
+      const pings = (data.ping_hosts || []).filter(e => e.host && mine(e.host.ip, e.host.mac));
+      const mdns = (data.mdns_services || []).filter(m => ips.has(m.source_ip));
+      const ptp = (data.ptp_clocks || []).filter(c => mine(c.source_ip, eui64ToMac(c.clock_identity)));
+      const sap = (data.sap_sessions || []).filter(s => ips.has(s.source_ip));
+      const dante = ((data.dante || {}).devices || []).filter(x => mine(x.address, x.mac));
+      const danteNames = new Set(dante.map(x => x.name));
+      const routes = ((data.dante || {}).routing || [])
+        .filter(r => r.category !== 'none' && (danteNames.has(r.rx_device) || danteNames.has(r.tx_device)));
+      const deaths = (data.deaths || []).filter(x => ips.has(x.ip));
+      const events = (data.events || []).filter(e => [...ips].some(ip => (e.summary || '').includes(ip))).slice(0, 15);
+      const id = d.identity;
+
+      const section = (title, count, body) => `
+        <div class="card-section"><h4>${title}${count != null ? ` · ${count}` : ''}</h4>${body}</div>`;
+      const table = (heads, rows) => rows.length
+        ? `<table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+        : '';
+
+      const peers = (list) => list.filter(p => p.key !== d.key);
+      const sameVendor = d.vendor ? peers(IDX.byVendor.get(vendorOf(d)) || []) : [];
+      const sameIp = peers([...ips].flatMap(ip => IDX.byIp.get(ip) || []))
+        .filter((p, i, a) => a.findIndex(q => q.key === p.key) === i);
+
+      const parts = [];
+      parts.push(`
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">${escapeHtmlSafe(d.name)}</h3>
+            <div class="card-sub">${statusBadge(d)} &nbsp;${escapeHtmlSafe(d.key)}</div>
+          </div>
+          <button class="card-close" onclick="closeDevice()" title="Esc">✕ Close</button>
+        </div>
+        <dl class="card-grid">
+          <dt>Vendor</dt><dd>${linkVendor(d.vendor)}</dd>
+          <dt>MAC</dt><dd>${linkMac(d.mac)}</dd>
+          <dt>Address${ips.size > 1 ? 'es' : ''}</dt><dd>${[...ips].map(ip => linkIp(ip) +
+              (ip === d.address ? (d.address_current ? ' <small>(current)</small>' : ' <small>(last known)</small>') : ' <small>(was)</small>')).join('<br>')}</dd>
+          <dt>Hostname</dt><dd>${d.hostname ? escapeHtmlSafe(d.hostname) : '<small>—</small>'}</dd>
+          ${id ? `<dt>Make / Model</dt><dd><strong>${escapeHtmlSafe(id.make)}</strong> ${escapeHtmlSafe(id.model)}</dd>
+                  <dt>Serial</dt><dd><code>${escapeHtmlSafe(id.serial || '—')}</code></dd>
+                  <dt>Firmware</dt><dd>${escapeHtmlSafe(id.firmware || '—')}</dd>
+                  <dt>VISA resource</dt><dd><code class="copyable" data-copy="${escapeAttr(id.resource)}" onclick="copyToClipboard(this.dataset.copy)" title="Click to copy">${escapeHtmlSafe(id.resource)}</code></dd>` : ''}
+          ${dante[0] && dante[0].manufacturer ? `<dt>Dante says</dt><dd>${escapeHtmlSafe([dante[0].manufacturer, dante[0].model].filter(Boolean).join(' '))}</dd>` : ''}
+          <dt>First seen</dt><dd>${formatRelativeTime(d.first_seen)}</dd>
+          <dt>Last seen</dt><dd>${formatRelativeTime(d.last_seen)}</dd>
+          <dt>Heard on</dt><dd>${(d.services || []).map(linkWire).join(' ') || '<small>—</small>'}</dd>
+        </dl>`);
+
+      if (pings.length) parts.push(section('🏓 Ping', pings.length, table(
+        ['Address', 'MAC', 'Vendor', 'Round trip', 'Liveness', 'Last heard'],
+        pings.map(e => `<tr><td>${linkIp(e.host.ip)}</td><td>${linkMac(e.host.mac)}</td><td>${linkVendor(e.host.vendor)}</td>
+          <td>${typeof e.host.rtt_ms === 'number' ? e.host.rtt_ms.toFixed(1) + ' ms' : 'ARP only'}</td>
+          <td>${livenessCell(e)}</td><td><small>${formatRelativeTime(e.last_seen)}</small></td></tr>`))));
+
+      if (dante.length) parts.push(section('🎛 Dante', dante.length, table(
+        ['Name', 'TX / RX', 'Rate', 'Clock', 'Subscriptions', 'Flows'],
+        dante.map(x => {
+          const sub = x.subscriptions || {};
+          return `<tr><td><strong>${escapeHtmlSafe(x.name)}</strong></td><td>${x.tx_count} / ${x.rx_count}</td>
+            <td>${x.sample_rate ? (x.sample_rate / 1000).toFixed(1) + ' kHz' : '—'}${x.encoding ? ` · ${x.encoding}-bit` : ''}</td>
+            <td>${escapeHtmlSafe(x.clock_role || '—')}${x.clock_locked === true ? ' 🔒' : x.clock_locked === false ? ' ⚠️' : ''}</td>
+            <td>${sub.total ? `${sub.connected}/${sub.total} connected` : '—'}</td>
+            <td>${x.flow_count || 0}</td></tr>`;
+        })) + (routes.length ? table(['Receiver', '', 'Source', 'Status'],
+          routes.slice(0, 64).map(r => `<tr>
+            <td>${danteNames.has(r.rx_device) ? '' : danteLink(r.rx_device) + ' · '}<code>${r.rx_channel}</code> ${escapeHtmlSafe(r.rx_channel_name)}</td>
+            <td>←</td>
+            <td>${escapeHtmlSafe(r.tx_channel_name)}@${danteNames.has(r.tx_device) ? `<strong>${escapeHtmlSafe(r.tx_device)}</strong>` : danteLink(r.tx_device)}</td>
+            <td><small>${escapeHtmlSafe(r.status)}</small></td></tr>`)) : '')));
+
+      if (ptp.length) parts.push(section('⏱ PTP clocks', ptp.length, table(
+        ['Clock identity', 'Domain', 'Role', 'From', 'Liveness'],
+        ptp.map(c => `<tr><td><code>${escapeHtmlSafe(c.clock_identity)}</code></td><td>${c.domain}</td>
+          <td>${escapeHtmlSafe(c.role || '—')}</td><td>${linkIp(c.source_ip, { port: c.port })}</td><td>${livenessCell(c)}</td></tr>`))));
+
+      if (mdns.length) parts.push(section('📻 mDNS services', mdns.length, table(
+        ['Name', 'Service type', 'Plugin', 'From', 'Liveness'],
+        mdns.map(m => `<tr><td>${escapeHtmlSafe(m.device_name)}</td><td><code>${escapeHtmlSafe(m.service_type)}</code></td>
+          <td><span class="badge badge-accent">${escapeHtmlSafe(m.plugin_token)}</span></td><td>${linkIp(m.source_ip)}</td><td>${livenessCell(m)}</td></tr>`))));
+
+      if (sap.length) parts.push(section('🎚 SAP sessions', sap.length, table(
+        ['Session', 'From', 'SDP', 'Liveness'],
+        sap.map(s => `<tr><td>${escapeHtmlSafe(s.session_name)}</td><td>${linkIp(s.source_ip)}</td>
+          <td><small>${escapeHtmlSafe((s.payload_preview || '').substring(0, 50))}</small></td><td>${livenessCell(s)}</td></tr>`))));
+
+      if (sameIp.length) parts.push(section('🔀 Also seen at these addresses', sameIp.length,
+        `<div class="card-peers">${sameIp.map(p => `<span class="svc-chip">${linkDevice(p)} ${p.mac ? '· ' + escapeHtmlSafe(p.mac) : ''}</span>`).join('')}</div>`));
+
+      if (sameVendor.length) parts.push(section(`🏭 More from ${escapeHtmlSafe(d.vendor)}`, sameVendor.length,
+        `<div class="card-peers">${sameVendor.map(p => `<span class="svc-chip xlink xl-dev" data-dev="${escapeAttr(p.key)}">${p.is_online ? '●' : '○'} ${escapeHtmlSafe(p.name)} · ${escapeHtmlSafe(p.address)}</span>`).join('')}</div>`));
+
+      if (deaths.length) parts.push(section('💀 Deaths at its addresses', deaths.length, table(
+        ['What', 'Kind', 'Died', 'Why'],
+        deaths.map(x => `<tr><td>${escapeHtmlSafe(x.label || x.id)}</td><td>${escapeHtmlSafe(x.kind)}</td>
+          <td><small>${formatRelativeTime(x.died_at)}</small></td><td><small>${escapeHtmlSafe(x.reason)}</small></td></tr>`))));
+
+      if (events.length) parts.push(section('📋 Recent activity', events.length, events.map(e => `
+        <div class="log-item"><div class="log-time">${e.iso_time ? e.iso_time.split('T')[1].replace('Z', '') : ''}</div>
+          <div style="min-width: 70px;"><span class="badge badge-muted">${escapeHtmlSafe(e.protocol)}</span></div>
+          <div class="log-desc">${escapeHtmlSafe(e.summary)}</div></div>`).join('')));
+
+      // Keep the reader's place: the card is rebuilt on every poll.
+      const scroll = card.scrollTop;
+      card.innerHTML = parts.join('');
+      card.scrollTop = scroll;
+    }
+
+    /* A Dante device name (as the routing matrix spells it) → its roster row. */
+    function danteLink(name) {
+      const x = ((currentData && currentData.dante || {}).devices || []).find(v => v.name === name);
+      const d = x && ((x.mac && IDX.byMac.get(macKey(x.mac))) || deviceForIp(x.address));
+      return d ? linkDevice(d, name) : escapeHtmlSafe(name);
+    }
+
+    /* Everything in the roster came off a wire — an mDNS name is whatever the
+       device chose to call itself. It is text, not markup. */
+    function escapeHtmlSafe(value) {
+      return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
     function livenessCell(e) {
       if (e.alive === false) {
         return `<span class="badge badge-dead">DEAD</span>`;
@@ -1280,7 +2438,7 @@
     function renderDeaths(deaths) {
       const tbody = document.getElementById('deaths-table-body');
       if (!deaths || deaths.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Nothing has died yet.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">Nothing has died yet.</td></tr>`;
         return;
       }
       tbody.innerHTML = deaths.map(d => {
@@ -1289,19 +2447,254 @@
           : '';
         return `
           <tr>
-            <td><strong>${d.label || d.id}</strong></td>
-            <td><span class="badge badge-muted">${d.kind}</span></td>
-            <td><span class="badge badge-accent">${d.protocol}</span></td>
-            <td><code>${d.ip || '—'}</code></td>
+            <td><strong>${escapeHtmlSafe(d.label || d.id)}</strong></td>
+            <td><span class="badge badge-muted">${escapeHtmlSafe(d.kind)}</span></td>
+            <td><span class="badge badge-accent">${escapeHtmlSafe(d.protocol)}</span></td>
+            <td>${linkIp(d.ip)}</td>
             <td>${d.silent_secs}s</td>
             <td><small>${formatRelativeTime(d.died_at)}</small></td>
-            <td><small>${d.reason}</small>
+            <td><small>${escapeHtmlSafe(d.reason)}</small>
                 <br><small style="color: var(--ink-dim);">erased ${(d.topics || []).length} retained topic(s)</small>
                 ${orphan}</td>
+            <td>
+              <button class="resurrect-btn" data-id="${escapeAttr(d.id)}"
+                      title="Probe ${escapeAttr(d.ip || 'this entry')} again, right now">🫀 Resurrect</button>
+              <div class="resurrect-note" data-note-for="${escapeAttr(d.id)}"></div>
+            </td>
           </tr>
         `;
       }).join('');
     }
+
+    /* Probe every graveyard row at once. The server bounds the concurrency and
+     * applies each verdict; this only asks and prints what came back. */
+    document.addEventListener('click', async (ev) => {
+      const button = ev.target.closest('#resurrect-all');
+      if (!button) return;
+      const note = document.getElementById('resurrect-all-note');
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = '🫀 probing every row…';
+      if (note) { note.textContent = ''; note.className = 'resurrect-note'; }
+      try {
+        const response = await fetch('/api/resurrect-all', { method: 'POST' });
+        const result = await response.json();
+        if (note) {
+          note.textContent = result.note || '';
+          note.className = 'resurrect-note ' + (result.resurrected ? 'ok' : 'dead');
+        }
+        setTimeout(fetchStatus, 400);
+      } catch (err) {
+        if (note) {
+          note.textContent = `The engine did not answer: ${err.message || err}`;
+          note.className = 'resurrect-note dead';
+        }
+      } finally {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    });
+
+    /* AN ID FROM THE WIRE IS NOT MARKUP. Death ids are built from what a device
+     * announced — `nmos:192.168.32.233`, a printer's own name — so they carry
+     * quotes and angle brackets as readily as colons. They go into a data-
+     * attribute through this and are read back with dataset, never pasted into
+     * an onclick. */
+    function escapeAttr(value) {
+      return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    /* 💀 → 🫀 ONE PRESS, ONE PROBE. The button does not decide anything: it asks
+     * /api/resurrect, which re-runs the same liveness probe that condemned the
+     * row, and prints whatever comes back under the button — including "still
+     * does not answer", which is the answer it gives most often and the one
+     * worth showing rather than hiding behind a silent no-op.
+     * DELEGATED, because the table is rebuilt from scratch on every poll and a
+     * listener bound to a row would be thrown away with it. */
+    document.addEventListener('click', async (ev) => {
+      const button = ev.target.closest('.resurrect-btn');
+      if (!button) return;
+      const id = button.dataset.id;
+      const note = document.querySelector(`[data-note-for="${CSS.escape(id)}"]`);
+      button.disabled = true;
+      button.textContent = '🫀 probing…';
+      try {
+        const response = await fetch('/api/resurrect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        });
+        const result = await response.json();
+        if (note) {
+          note.textContent = result.note || (result.resurrected ? 'Back.' : 'Still dead.');
+          note.className = 'resurrect-note ' + (result.resurrected ? 'ok' : 'dead');
+        }
+        // A resurrected row is GONE from the graveyard, so the next poll draws
+        // the table without it. Pulled forward so the press feels answered.
+        if (result.resurrected) setTimeout(fetchStatus, 400);
+      } catch (err) {
+        if (note) {
+          note.textContent = `The engine did not answer: ${err.message || err}`;
+          note.className = 'resurrect-note dead';
+        }
+      } finally {
+        button.disabled = false;
+        button.textContent = '🫀 Resurrect';
+      }
+    });
+
+    /* ── CLICK A HEADER, SORT THE TABLE. Every table on this page, without any
+     * of them knowing about it: the tables are re-rendered wholesale on each
+     * poll, so a sort held in the rows themselves would be thrown away twice a
+     * second. This holds the CHOICE (which table, which column, which way) and
+     * re-applies it after every render, which is also why it is delegated from
+     * the document rather than bound to the headers a renderer just replaced.
+     * TYPE IS SNIFFED FROM THE CELLS, not declared per column: a number sorts
+     * numerically, a `12s ago` / `1m ago` age sorts by the seconds it means
+     * (so `2m` follows `59s` instead of preceding it, which is what a string
+     * sort does), and everything else sorts as text, case-insensitively.
+     * A `domain-head` row is a GROUP HEADER, not data — the PTP table has them
+     * — so tables containing one are left alone rather than shuffled into
+     * nonsense. */
+    /* THE CHOICE SURVIVES A RELOAD: it is kept in the browser, per table. A
+     * bench left open on this page is reloaded constantly, and a sort that
+     * forgot itself every time was a sort nobody could rely on. Storage can
+     * be missing (private window, blocked site data), so every touch of it is
+     * guarded and the page works without it. */
+    const SORT_STORE = 'apk-discovery-sort-v2';
+    const sortState = new Map((() => {
+      try { return Object.entries(JSON.parse(localStorage.getItem(SORT_STORE) || '{}')); }
+      catch (e) { return []; }
+    })());
+    function saveSorts() {
+      try { localStorage.setItem(SORT_STORE, JSON.stringify(Object.fromEntries(sortState))); }
+      catch (e) { /* no storage: the sort still holds for this visit */ }
+    }
+
+    function tableKey(table) {
+      const body = table.tBodies[0];
+      return (body && body.id) || table.id || '';
+    }
+
+    /* `3s ago` / `4m ago` / `2h ago` → seconds, so ages order by age. */
+    function ageToSeconds(text) {
+      const m = /^([\d.]+)\s*([smhd])\b/i.exec(text.trim());
+      if (!m) return null;
+      const n = parseFloat(m[1]);
+      const mult = { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()];
+      return n * mult;
+    }
+
+    /* A cell's sort key, as [rank, value]: numbers (ages, addresses, plain
+     * numbers) rank before text, so a column mixing `2.0 ms` and `ARP only`
+     * orders the measurements and puts the words after them rather than
+     * comparing a number with a string, which JavaScript answers arbitrarily.
+     * AN ADDRESS IS FOUR NUMBERS: read as one float, `44.44.44.1` and
+     * `44.44.44.222` were both 44.44 and the column never sorted at all. */
+    function cellValue(row, index) {
+      const cell = row.cells[index];
+      if (!cell) return [2, ''];
+      const text = (cell.textContent || '').trim();
+      if (text === '' || text === '—' || text === '-') return [3, ''];
+      const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::(\d+))?$/.exec(text);
+      if (ip) {
+        return [0, ((+ip[1] * 256 + +ip[2]) * 256 + +ip[3]) * 256 + +ip[4] + (ip[5] ? +ip[5] / 65536 : 0)];
+      }
+      const age = ageToSeconds(text);
+      if (age !== null) return [0, age];
+      const num = parseFloat(text.replace(/,/g, ''));
+      if (!isNaN(num) && /^[-+]?[\d,]*\.?\d+\s*\w{0,4}$/.test(text)) return [0, num];
+      return [1, text.toLowerCase()];
+    }
+
+    function compareKeys(a, b) {
+      if (a[0] !== b[0]) return a[0] - b[0];
+      return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
+    }
+
+    /* Rows remember the order the renderer drew them in, so "unsorted" can
+     * put them back exactly — and so equal keys keep a stable order instead of
+     * shuffling on every poll. */
+    function stampOrder(body) {
+      [...body.rows].forEach((row, i) => {
+        if (row.dataset.order === undefined) row.dataset.order = String(i);
+      });
+    }
+
+    let sorting = false;
+    function applySort(table) {
+      const body = table.tBodies[0];
+      if (!body || !table.tHead) return;
+      const rows = [...body.rows];
+      // Group headers and the empty-state row are structure, not data.
+      if (rows.some(r => r.classList.contains('domain-head'))) return;
+      if (rows.length < 2 || rows.some(r => r.querySelector('.empty-state'))) return;
+      stampOrder(body);
+      const state = sortState.get(tableKey(table));
+
+      const sorted = rows.slice().sort((a, b) => {
+        if (state) {
+          const ka = cellValue(a, state.index);
+          const kb = cellValue(b, state.index);
+          // An empty cell has nothing to order by: it sinks in both directions.
+          if ((ka[0] === 3) !== (kb[0] === 3)) return ka[0] === 3 ? 1 : -1;
+          const c = compareKeys(ka, kb);
+          if (c !== 0) return state.dir === 'asc' ? c : -c;
+        }
+        return +a.dataset.order - +b.dataset.order;
+      });
+      sorting = true;
+      if (sorted.some((row, i) => row !== rows[i])) {
+        for (const row of sorted) body.append(row);
+      }
+      [...table.tHead.rows[0].cells].forEach((th, i) => {
+        th.classList.toggle('sorted-asc', !!state && i === state.index && state.dir === 'asc');
+        th.classList.toggle('sorted-desc', !!state && i === state.index && state.dir === 'desc');
+      });
+      sorting = false;
+    }
+
+    function applyAllSorts() {
+      document.querySelectorAll('table').forEach(applySort);
+    }
+
+    /* ANY RENDER, NOT JUST THE POLL. The search box, a tab's own refresh and
+     * the poll all replace rows, and only the poll used to put the sort back.
+     * Watching the table bodies catches every one of them; `sorting` keeps the
+     * sorter's own moves from waking it again. */
+    new MutationObserver((mutations) => {
+      if (sorting) return;
+      const tables = new Set();
+      for (const m of mutations) {
+        const table = m.target.closest && m.target.closest('table');
+        if (table) tables.add(table);
+      }
+      tables.forEach(applySort);
+    }).observe(document.body, { childList: true, subtree: true });
+
+    /* One click cycles the column: ▼ descending, ▲ ascending, then back to
+     * the order the engine sent. A different column starts again at ▼. */
+    document.addEventListener('click', (ev) => {
+      const th = ev.target.closest('thead th');
+      if (!th) return;
+      const table = th.closest('table');
+      if (!table || !table.tHead) return;
+      const index = [...th.parentElement.cells].indexOf(th);
+      const key = tableKey(table);
+      if (!key) return;
+      const current = sortState.get(key);
+      if (!current || current.index !== index) {
+        sortState.set(key, { index, dir: 'desc' });
+      } else if (current.dir === 'desc') {
+        sortState.set(key, { index, dir: 'asc' });
+      } else {
+        sortState.delete(key);
+      }
+      saveSorts();
+      applySort(table);
+    });
 
     function renderMdnsTargets(targets) {
       if (!targets) return;
@@ -1316,6 +2709,222 @@
       `).join('');
     }
 
+    function renderBusTargets(targets) {
+      const tbody = document.getElementById('bus-targets-body');
+      if (!tbody) return;
+      tbody.innerHTML = (targets || []).map(t => `
+        <tr>
+          <td><code>${escapeHtmlSafe(t.topic)}</code></td>
+          <td>${t.retained ? '<span class="badge badge-ok">retained</span>' : '<span class="badge badge-muted">ephemeral</span>'}</td>
+          <td>${escapeHtmlSafe(t.source)}</td>
+          <td><small>${escapeHtmlSafe(t.description)}</small></td>
+        </tr>
+      `).join('');
+    }
+
+    /* ── DANTE: devices, the routing matrix, and the controller's events.
+       Everything here arrived on the bus from Plugin-DANTE; none of it was
+       heard on a wire by this engine. The matrix reads the way Dante
+       Controller does — a RECEIVE channel, and the transmit channel@device it
+       is subscribed to — grouped by receiving device. Liveness is the
+       engine's, not the controller's: see state.rs::dante_freshness. */
+    /* ── DANTE FLOWS: one row per flow, grouped by device (the header rows
+       also keep the table sorter's hands off it — a child row must stay
+       under its flow). A click opens the flow's channels; which flows are
+       open is remembered across the auto-refresh, which re-renders. An
+       INFERRED row is the engine grouping subscriptions, never a device's
+       own report — the badge says so on every row. */
+    const danteFlowOpen = new Set();
+    let danteFlowsLast = [];
+
+    function toggleDanteFlow(key) {
+      if (danteFlowOpen.has(key)) danteFlowOpen.delete(key); else danteFlowOpen.add(key);
+      renderDanteFlows(danteFlowsLast);
+    }
+
+    function renderDanteFlows(flows) {
+      danteFlowsLast = flows;
+      const fbody = document.getElementById('dante-flows-body');
+      if (!fbody) return;
+      const inferred = flows.filter(f => f.origin === 'inferred').length;
+      const slots = flows.reduce((n, f) => n + (f.channel_count || 0), 0);
+      document.getElementById('dante-flows-summary').textContent = flows.length
+        ? `${flows.length} flow${flows.length === 1 ? '' : 's'} · ${slots} channel slot${slots === 1 ? '' : 's'}` +
+          (inferred ? ` · ${inferred} inferred` : '')
+        : '';
+      if (flows.length === 0) {
+        fbody.innerHTML = `<tr><td colspan="9" class="empty-state">No Dante flows reported or inferred.</td></tr>`;
+        return;
+      }
+      const STATUS = { connected: 'badge-ok', in_progress: 'badge-orange', unresolved: 'badge-dying', failed: 'badge-dead' };
+      const link = l => `<strong>${escapeHtmlSafe(l.channel)}</strong>@${escapeHtmlSafe(l.device)} ` +
+        `<span class="badge ${STATUS[l.category] || 'badge-muted'}">${escapeHtmlSafe(l.status)}</span>`;
+      const byDevice = new Map();
+      for (const f of flows) {
+        if (!byDevice.has(f.device)) byDevice.set(f.device, []);
+        byDevice.get(f.device).push(f);
+      }
+      const rows = [];
+      for (const [device, list] of byDevice) {
+        const tx = list.filter(f => f.direction === 'tx').length;
+        rows.push(`<tr class="domain-head"><td colspan="9">🎛️ ${escapeHtmlSafe(device)}` +
+          `<span class="domain-summary">${tx} tx · ${list.length - tx} rx</span></td></tr>`);
+        for (const f of list) {
+          const open = danteFlowOpen.has(f.key);
+          const isTx = f.direction === 'tx';
+          const cast = f.multicast === true ? 'multicast' : f.multicast === false ? 'unicast' : '—';
+          const addr = f.address ? `${f.address}${f.port ? ':' + f.port : ''}` : (f.port ? `:${f.port}` : '—');
+          const fmt = [
+            f.sample_rate ? `${(f.sample_rate / 1000).toFixed(1)} kHz` : '',
+            f.encoding ? `${f.encoding}-bit` : '',
+            f.latency_us ? `${(f.latency_us / 1000).toFixed(2)} ms` : '',
+          ].filter(Boolean).join(' · ') || '—';
+          const origin = f.origin === 'inferred'
+            ? '<span class="badge badge-orange" title="Grouped by the engine from this device\'s subscriptions; the device did not report this flow">INFERRED</span>'
+            : '<span class="badge badge-ok" title="Listed by the device itself">REPORTED</span>';
+          const count = f.channel_count || 0;
+          const countText = count
+            ? `${count}`
+            : (f.origin === 'reported' && !isTx ? '<small style="color:var(--ink-dim)">not listed</small>' : '0');
+          rows.push(`
+            <tr style="cursor:pointer" data-flow-key="${escapeHtmlSafe(f.key)}" title="Click for channels">
+              <td>${open ? '▾' : '▸'} ${escapeHtmlSafe(f.device)}</td>
+              <td>${isTx ? '📤 TX' : '📥 RX'}</td>
+              <td><code>${f.id != null ? f.id : 'from ' + escapeHtmlSafe(f.peer || '?')}</code></td>
+              <td>${cast}</td>
+              <td><code>${escapeHtmlSafe(addr)}</code></td>
+              <td><small>${fmt}</small></td>
+              <td>${escapeHtmlSafe(f.peer || '—')}</td>
+              <td>${countText}</td>
+              <td>${origin}</td>
+            </tr>`);
+          if (!open) continue;
+          const chans = f.channels || [];
+          const inner = chans.length === 0
+            ? `<small style="color:var(--ink-dim)">${f.origin === 'reported' && !isTx
+                ? 'The device does not list the channels in its receive flows — see the INFERRED rows for what it subscribes to.'
+                : 'No channels in this flow.'}</small>`
+            : `<table style="width:100%">
+                <thead><tr><th>Slot</th><th>Ch</th><th>Name</th><th>${isTx ? 'Received by' : 'Source'}</th></tr></thead>
+                <tbody>${chans.map(c => {
+                  const ends = isTx
+                    ? ((c.destinations || []).map(link).join('<br>') || '<small style="color:var(--ink-muted)">no subscribers</small>')
+                    : (c.source ? link(c.source) : '<small style="color:var(--ink-muted)">no subscription</small>');
+                  return `<tr><td>${c.slot}</td><td><code>${c.number}</code></td><td>${escapeHtmlSafe(c.name)}</td>` +
+                    `<td>${isTx ? '→ ' : '← '}${ends}</td></tr>`;
+                }).join('')}</tbody>
+              </table>`;
+          rows.push(`<tr><td></td><td colspan="8" style="background:var(--panel-alt)">${inner}</td></tr>`);
+        }
+      }
+      fbody.innerHTML = rows.join('');
+      fbody.querySelectorAll('tr[data-flow-key]').forEach(tr => {
+        tr.addEventListener('click', () => toggleDanteFlow(tr.getAttribute('data-flow-key')));
+      });
+    }
+
+    function renderDante(dante) {
+      const body = document.getElementById('dante-table-body');
+      const rbody = document.getElementById('dante-routing-body');
+      const ebox = document.getElementById('dante-events-container');
+      if (!body || !rbody || !ebox) return;
+      dante = dante || {};
+      const devices = dante.devices || [];
+      const ctl = dante.controller || {};
+      document.getElementById('dante-controller-line').innerHTML =
+        ` Controller: ${ctl.active ? '<span class="badge badge-ok">RUNNING</span>' : '<span class="badge badge-muted">not running</span>'}` +
+        ` · dead after ${dante.ttl_secs || '?'}s with no evidence.`;
+
+      const ROLE = {
+        leader:   { text: '👑 LEADER',   cls: 'role-leader' },
+        follower: { text: '🎧 FOLLOWER', cls: 'role-follower' },
+        passive:  { text: '· PASSIVE',   cls: 'role-unknown' },
+        unknown:  { text: '· UNKNOWN',   cls: 'role-unknown' },
+      };
+      if (devices.length === 0) {
+        body.innerHTML = `<tr><td colspan="10" class="empty-state">The Dante controller has not described any device yet.</td></tr>`;
+      } else {
+        body.innerHTML = devices.map(d => {
+          const role = ROLE[d.clock_role] || ROLE.unknown;
+          const lock = d.clock_locked === true ? ' 🔒' : (d.clock_locked === false ? ' ⚠️ unlocked' : '');
+          const sub = d.subscriptions || {};
+          const subText = sub.total
+            ? `${sub.connected}/${sub.total} connected` +
+              (sub.failed ? ` · <span style="color:var(--bad)">${sub.failed} failed</span>` : '') +
+              (sub.unresolved ? ` · <span style="color:var(--warn)">${sub.unresolved} unresolved</span>` : '')
+            : '<small style="color:var(--ink-muted)">none</small>';
+          const rate = d.sample_rate ? `${(d.sample_rate / 1000).toFixed(1)} kHz` : '—';
+          const enc = d.encoding ? ` · ${d.encoding}-bit` : '';
+          const make = [d.manufacturer, d.model].filter(Boolean).join(' ') || '—';
+          const offline = d.online === false
+            ? '<span class="badge badge-dead">LEFT</span>'
+            : livenessCell(d);
+          return `
+            <tr>
+              <td>${linkDevice((d.mac && IDX.byMac.get(macKey(d.mac))) || deviceForIp(d.address), d.name)}${d.last_error ? `<br><small style="color:var(--bad)">${escapeHtmlSafe(d.last_error)}</small>` : ''}</td>
+              <td>${d.manufacturer ? linkVendor(d.manufacturer) + ' ' + escapeHtmlSafe(d.model || '') : escapeHtmlSafe(make)}${d.mac ? `<br><small>${linkMac(d.mac)}</small>` : ''}</td>
+              <td>${d.address ? linkIp(d.address) : '—'}${d.address && d.address_current === false ? ' <small title="not heard there recently — the controller\'s memory, not a verified location">(last known)</small>' : ''}</td>
+              <td>${d.tx_count} / ${d.rx_count}</td>
+              <td>${rate}${enc}</td>
+              <td><span class="role-badge ${role.cls}">${role.text}</span>${lock}</td>
+              <td>${subText}</td>
+              <td>${d.flow_count || 0}${d.inferred_flow_count ? `<br><small style="color:var(--ink-dim)">${d.inferred_flow_count} inferred</small>` : ''}</td>
+              <td><small>${formatRelativeTime(d.effective_last_seen || d.last_seen)}</small></td>
+              <td>${offline}</td>
+            </tr>`;
+        }).join('');
+      }
+
+      renderDanteFlows(dante.flows || []);
+
+      const routes = (dante.routing || []).filter(r => r.category !== 'none');
+      const src = { routing_topic: 'from the controller\'s Routing topic', device_snapshots: 'from device snapshots', none: '' };
+      document.getElementById('dante-routing-source').textContent = src[dante.routing_source] || '';
+      if (routes.length === 0) {
+        rbody.innerHTML = `<tr><td colspan="4" class="empty-state">No Dante subscriptions reported.</td></tr>`;
+      } else {
+        const STATUS = {
+          connected:   'badge-ok',
+          in_progress: 'badge-orange',
+          unresolved:  'badge-dying',
+          failed:      'badge-dead',
+        };
+        const byRx = new Map();
+        for (const r of routes) {
+          if (!byRx.has(r.rx_device)) byRx.set(r.rx_device, []);
+          byRx.get(r.rx_device).push(r);
+        }
+        const rows = [];
+        for (const rx of [...byRx.keys()].sort()) {
+          const list = byRx.get(rx).sort((a, b) => a.rx_channel - b.rx_channel);
+          const ok = list.filter(r => r.category === 'connected').length;
+          rows.push(`<tr class="domain-head"><td colspan="4">📥 ${danteLink(rx)} — ${ok}/${list.length} connected</td></tr>`);
+          for (const r of list) {
+            rows.push(`
+              <tr>
+                <td><code>${r.rx_channel}</code> ${escapeHtmlSafe(r.rx_channel_name)}</td>
+                <td style="color:var(--ink-dim)">←</td>
+                <td><strong>${escapeHtmlSafe(r.tx_channel_name)}</strong>@${danteLink(r.tx_device)}</td>
+                <td><span class="badge ${STATUS[r.category] || 'badge-muted'}">${escapeHtmlSafe(r.status)}</span></td>
+              </tr>`);
+          }
+        }
+        rbody.innerHTML = rows.join('');
+      }
+
+      const events = dante.events || [];
+      if (events.length === 0) {
+        ebox.innerHTML = `<div class="empty-state">No controller events yet.</div>`;
+      } else {
+        ebox.innerHTML = events.slice(0, 30).map(e => `
+          <div class="log-item">
+            <div class="log-time">${e.received_at ? formatRelativeTime(e.received_at) : ''}</div>
+            <div style="min-width: 150px;"><span class="badge badge-purple">${escapeHtmlSafe(e.kind || 'event')}</span></div>
+            <div class="log-desc">${escapeHtmlSafe(e.device || '')} ${e.detail ? '— ' + escapeHtmlSafe(e.detail) : ''}</div>
+          </div>`).join('');
+      }
+    }
+
     function renderSniffers(mdns, ptp, sap) {
       // mDNS
       const mdnsBody = document.getElementById('mdns-table-body');
@@ -1324,10 +2933,10 @@
       } else {
         mdnsBody.innerHTML = mdns.map(m => `
           <tr>
-            <td><strong>${m.device_name}</strong></td>
-            <td><code>${m.service_type}</code></td>
-            <td><span class="badge badge-accent">${m.plugin_token}</span></td>
-            <td><code>${m.source_ip}</code></td>
+            <td>${linkDevice(deviceForIp(m.source_ip), m.device_name)}</td>
+            <td><code>${escapeHtmlSafe(m.service_type)}</code></td>
+            <td><span class="badge badge-accent">${escapeHtmlSafe(m.plugin_token)}</span></td>
+            <td>${linkIp(m.source_ip)}</td>
             <td><small>${formatRelativeTime(m.last_seen)}</small></td>
             <td>${livenessCell(m)}</td>
           </tr>
@@ -1339,16 +2948,75 @@
       if (!ptp || ptp.length === 0) {
         ptpBody.innerHTML = `<tr><td colspan="6" class="empty-state">No PTP clock packets captured yet.</td></tr>`;
       } else {
-        ptpBody.innerHTML = ptp.map(p => `
-          <tr>
-            <td><code>${p.clock_identity}</code></td>
-            <td><span class="badge badge-purple">Domain ${p.domain}</span></td>
-            <td>${p.message_type}</td>
-            <td><code>${p.source_ip}:${p.port}</code></td>
-            <td><small>${formatRelativeTime(p.last_seen)}</small></td>
-            <td>${livenessCell(p)}</td>
-          </tr>
-        `).join('');
+        /* GROUPED BY DOMAIN, AND ROLES SEPARATED WITHIN IT.
+           The flat list drew four rows headed "PTP Clocks Detected" and put the
+           LAST MESSAGE TYPE beside each as though it were a property of the
+           clock. Two things were wrong with that. A domain is a clock tree —
+           domain 44 and domain 95 are unrelated timebases and listing them
+           interleaved invites reading one as the other. And a clock that only
+           ever sends Delay_Req is a FOLLOWER asking for path delay, not a
+           grandmaster; it sat in the same list as the clocks that are actually
+           distributing time. The engine now tallies every message type it has
+           heard from each clock and derives `role` from the set — see
+           state.rs::ptp_role. */
+        const byDomain = new Map();
+        for (const clock of ptp) {
+          if (!byDomain.has(clock.domain)) byDomain.set(clock.domain, []);
+          byDomain.get(clock.domain).push(clock);
+        }
+        const ROLE_RANK = { leader: 0, announcer: 1, responder: 2, follower: 3, unknown: 4 };
+        const ROLE_LABEL = {
+          leader:    { text: '👑 LEADER',    cls: 'role-leader',    why: 'sending Sync — distributing time on this domain' },
+          announcer: { text: '📣 ANNOUNCER', cls: 'role-announcer', why: 'sending Announce — standing in the BMCA, not seen syncing' },
+          responder: { text: '↩️ RESPONDER', cls: 'role-responder', why: 'answering delay requests; no Sync seen from it' },
+          follower:  { text: '🎧 FOLLOWER',  cls: 'role-follower',  why: 'sending Delay_Req — measuring path delay, i.e. a slave' },
+          unknown:   { text: '· UNKNOWN',    cls: 'role-unknown',   why: 'nothing conclusive heard yet' },
+        };
+
+        const rows = [];
+        for (const domain of [...byDomain.keys()].sort((a, b) => a - b)) {
+          const clocks = byDomain.get(domain)
+            .sort((a, b) => (ROLE_RANK[a.role] ?? 9) - (ROLE_RANK[b.role] ?? 9)
+                            || b.last_seen - a.last_seen);
+          const leaders = clocks.filter(c => c.role === 'leader');
+          // The header states what the domain HAS, because "domain 44, one
+          // follower and nothing else" is a finding: somebody is listening to a
+          // grandmaster this engine cannot hear.
+          const summary = leaders.length === 1
+            ? `1 leader · ${clocks.length - 1} other${clocks.length - 1 === 1 ? '' : 's'}`
+            : leaders.length === 0
+              ? `⚠️ no leader heard · ${clocks.length} clock${clocks.length === 1 ? '' : 's'}`
+              : `⚠️ ${leaders.length} leaders on one domain · ${clocks.length} clocks`;
+          rows.push(`
+            <tr class="domain-head">
+              <td colspan="6">
+                <span class="badge badge-purple">Domain ${domain}</span>
+                <span class="domain-summary">${summary}</span>
+              </td>
+            </tr>`);
+          for (const c of clocks) {
+            const role = ROLE_LABEL[c.role] || ROLE_LABEL.unknown;
+            // Every type heard from this clock, with counts — the evidence the
+            // role was read from, so the classification can be checked rather
+            // than trusted.
+            const heard = Object.entries(c.messages || {})
+              .sort((a, b) => b[1] - a[1])
+              .map(([kind, n]) => `<span class="msg-chip">${kind} ×${n}</span>`)
+              .join(' ');
+            rows.push(`
+              <tr>
+                <td>${(() => { const d = IDX.byMac.get(eui64ToMac(c.clock_identity)) || deviceForIp(c.source_ip);
+                              return d ? `<code class="xlink xl-dev" data-dev="${escapeAttr(d.key)}" title="Clock of ${escapeAttr(d.name)} — open its card">${escapeHtmlSafe(c.clock_identity)}</code><div class="device-sub">${escapeHtmlSafe(d.name)}</div>`
+                                       : `<code>${escapeHtmlSafe(c.clock_identity)}</code>`; })()}${c.two_step ? '<br><small class="two-step">two-step (Follow_Up carries the timestamp)</small>' : ''}</td>
+                <td><span class="role-badge ${role.cls}" title="${role.why}">${role.text}</span></td>
+                <td>${heard || '<small>—</small>'}</td>
+                <td>${linkIp(c.source_ip, { port: c.port })}</td>
+                <td><small>${formatRelativeTime(c.last_seen)}</small></td>
+                <td>${livenessCell(c)}</td>
+              </tr>`);
+          }
+        }
+        ptpBody.innerHTML = rows.join('');
       }
 
       // SAP
@@ -1358,14 +3026,40 @@
       } else {
         sapBody.innerHTML = sap.map(s => `
           <tr>
-            <td><strong>${s.session_name}</strong></td>
-            <td><code>${s.source_ip}</code></td>
-            <td><small>${s.payload_preview.substring(0, 40)}...</small></td>
+            <td>${linkDevice(deviceForIp(s.source_ip), s.session_name)}</td>
+            <td>${linkIp(s.source_ip)}</td>
+            <td><small>${escapeHtmlSafe((s.payload_preview || '').substring(0, 40))}...</small></td>
             <td><small>${formatRelativeTime(s.last_seen)}</small></td>
             <td>${livenessCell(s)}</td>
           </tr>
         `).join('');
       }
+    }
+
+    /* One row per address that answered. Everything here came off the wire or
+       out of a resolver, so it is escaped like the roster is. */
+    function renderPing(hosts) {
+      const body = document.getElementById('ping-table-body');
+      if (!body) return;
+      if (!hosts || hosts.length === 0) {
+        body.innerHTML = `<tr><td colspan="8" class="empty-state">Nothing has answered a ping yet — is Plugin-PING running?</td></tr>`;
+        return;
+      }
+      body.innerHTML = hosts.map(e => {
+        const h = e.host || {};
+        const rtt = typeof h.rtt_ms === 'number' ? `${h.rtt_ms.toFixed(1)} ms` : 'ARP only';
+        return `
+          <tr>
+            <td>${livenessCell(e)}</td>
+            <td>${linkIp(h.ip)}</td>
+            <td>${h.hostname ? linkDevice(IDX.byMac.get(macKey(h.mac)) || deviceForIp(h.ip), h.hostname) : '<small>—</small>'}</td>
+            <td>${linkMac(h.mac)}</td>
+            <td>${linkVendor(h.vendor)}</td>
+            <td><small>${rtt}</small></td>
+            <td><small>${formatRelativeTime(e.first_seen)}</small></td>
+            <td><small>${formatRelativeTime(e.last_seen)}</small></td>
+          </tr>`;
+      }).join('');
     }
 
     function renderEvents(events) {
@@ -1382,6 +3076,7 @@
         else if (e.category === 'launcher') badgeClass = 'badge-orange';
         else if (e.category === 'mdns') badgeClass = 'badge-accent';
         else if (e.category === 'ptp') badgeClass = 'badge-purple';
+        else if (e.category === 'dante') badgeClass = 'badge-purple';
 
         return `
           <div class="log-item">

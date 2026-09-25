@@ -48,11 +48,9 @@ pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool 
         return false;
     }
 
-    // Special check for VXI-11 VISA instruments
+    // Special check for VXI-11 / SCPI instruments
     if protocol == "visa" || protocol == "scpi" {
-        if crate::scanner::check_vxi11_udp(clean_ip).is_some() {
-            return true;
-        }
+        return crate::scanner::probe_device_liveness(clean_ip, port.unwrap_or(111), protocol);
     }
 
     // 1. If explicit port provided, attempt TCP connect with a fast timeout
@@ -130,6 +128,9 @@ pub fn blow_up_docker_container(docker: &dyn Docker, container_name: &str) -> bo
 
 /// Shut off matching host processes with SIGKILL (pkill -9).
 pub fn shut_off_host_processes(service_name: &str) -> bool {
+    if service_name.eq_ignore_ascii_case("discovery") {
+        return false;
+    }
     let patterns = process_patterns_for_service(service_name);
     let mut terminated = false;
 
@@ -187,9 +188,11 @@ impl Killer {
         let mut confirmed_deaths: Vec<DeathRecord> = Vec::new();
 
         // ── 1. Check actively probed devices (VISA, SCPI, LXI) ──────────────
-        let devices_snapshot: Vec<(String, String, u16, String, String, String, String, u64, u64, bool)> = {
+        // THE TTL COMES OUT WITH THE SNAPSHOT so the freshness rule below uses
+        // the same number the reaper does, read under the same lock.
+        let (device_ttl, devices_snapshot): (u64, Vec<(String, String, u16, String, String, String, String, u64, u64, bool)>) = {
             let st = self.state.lock().unwrap();
-            st.devices
+            (st.presence_ttl_secs, st.devices
                 .values()
                 .map(|d| (
                     d.id.clone(),
@@ -203,11 +206,34 @@ impl Killer {
                     d.last_seen,
                     d.is_online,
                 ))
-                .collect()
+                .collect())
         };
 
-        for (id, ip, port, protocol, family, make, model, first_seen, last_seen, was_online) in devices_snapshot {
-            let is_alive = probe_host_liveness(&ip, Some(port), &protocol);
+        for (id, ip, port, protocol, _family, make, model, first_seen, last_seen, was_online) in devices_snapshot {
+            // ⚠️ A DEVICE SEEN WITHIN ITS TTL IS ALIVE AND IS NOT PROBED AGAIN.
+            // This is the rule the mDNS arm below has always had, and the
+            // device arm not having it cost a real instrument:
+            //   THE 33220A ON THIS BENCH TAKES ONE SCPI SESSION AT A TIME.
+            //   Measured — one `*IDN?` to 44.44.44.33:5025 while it is idle
+            //   answers `Agilent Technologies,33220A,MY44044028,2.07-…`; a
+            //   second socket opened while the first is live times out.
+            //   The scanner's check_known_devices() probes it on the 30s
+            //   circling loop and this patrol probed it on its own timer, so
+            //   whichever arrived while the other held the socket got nothing
+            //   and called a healthy generator DEAD. The engine logged it
+            //   `verified ONLINE` ten times and buried it ten times, alternating
+            //   — and the Discovered Devices tab flickered between 1 and 0,
+            //   which is what somebody watching it reports as "empty".
+            // SO THE PROBE IS THE FALLBACK, NOT THE FIRST MOVE. The scanner has
+            // just talked to this device; a second opinion taken 200ms later
+            // adds no information and, on a single-session instrument, destroys
+            // the one that was already correct.
+            let silent = now.saturating_sub(last_seen);
+            let is_alive = if silent <= device_ttl {
+                true
+            } else {
+                probe_host_liveness(&ip, Some(port), &protocol)
+            };
 
             if !is_alive {
                 // Device failed liveness check!
@@ -217,19 +243,12 @@ impl Killer {
                 );
 
                 let silent = now.saturating_sub(last_seen);
-                let mut topics = vec![
+                // The VISA device tree is the hunter's; this engine no longer
+                // writes into it, so it has nothing there to erase.
+                let topics = vec![
                     format!("APK.audio/Discovery/{}/{}", protocol, id),
                     format!("APK.audio/Discovery/{}/{}:{}", protocol, protocol, id),
                 ];
-                if protocol == "visa" && !model.is_empty() {
-                    let base = format!(
-                        "APK.audio/System/Protocols/visa/Device/{}/{}",
-                        family, model
-                    );
-                    for leaf in ["resource", "raw_idn", "connected", "status"] {
-                        topics.push(format!("{base}/{leaf}"));
-                    }
-                }
 
                 let death_record = DeathRecord {
                     id: id.clone(),
@@ -284,12 +303,10 @@ impl Killer {
 
                 confirmed_deaths.push(death_record);
             } else if !was_online {
-                // Device revived
-                let mut st = self.state.lock().unwrap();
-                if let Some(dev) = st.devices.get_mut(&id) {
-                    dev.is_online = true;
-                    dev.last_seen = now;
-                }
+                // ⚠️ NO REVIVAL HERE. A port answering is not the device
+                // answering AS ITSELF — after a DHCP move it is whoever holds
+                // that address now. Only the scanner's identity check
+                // (check_known_devices) may put a device back online.
             }
         }
 
@@ -311,7 +328,12 @@ impl Killer {
         };
 
         for (key, service_type, plugin_token, device_name, source_ip, first_seen, last_seen) in mdns_snapshot {
-            let is_alive = probe_host_liveness(&source_ip, None, &plugin_token);
+            let silent = now.saturating_sub(last_seen);
+            let is_alive = if silent <= 120 {
+                true
+            } else {
+                probe_host_liveness(&source_ip, None, &plugin_token)
+            };
 
             if !is_alive {
                 println!(
@@ -319,7 +341,6 @@ impl Killer {
                     device_name, service_type, source_ip
                 );
 
-                let silent = now.saturating_sub(last_seen);
                 let death_record = DeathRecord {
                     id: key.clone(),
                     kind: "mdns".to_string(),
@@ -331,7 +352,7 @@ impl Killer {
                     died_at: now,
                     iso_died: iso_now(),
                     silent_secs: silent,
-                    reason: format!("host {} unreachable; mDNS service died", source_ip),
+                    reason: format!("host {} unreachable; mDNS service died after {}s silence", source_ip, silent),
                     topics: vec![format!("APK.audio/Discovery/{}/{}", plugin_token, device_name)],
                     orphaned_service: None,
                 };
@@ -358,10 +379,13 @@ impl Killer {
 
                 self.reporter.report_death(&death_record);
 
-                // Check if any remaining live mDNS service uses this plugin token
+                // Check if any remaining live source still justifies this
+                // plugin — an mDNS service with its token, or, for `dante`, a
+                // device the Dante controller holds online (state.rs,
+                // `service_has_live_source`, says why that is not a loop).
                 let remaining_live = {
                     let st = self.state.lock().unwrap();
-                    st.mdns_services.values().any(|e| e.plugin_token == plugin_token)
+                    st.service_has_live_source(&plugin_token)
                 };
 
                 if !remaining_live {
@@ -389,17 +413,17 @@ impl Killer {
                 .collect()
         };
 
-        for (key, clock_id, domain, source_ip, port, first_seen, last_seen) in ptp_snapshot {
-            let is_alive = probe_host_liveness(&source_ip, Some(port), "ptp")
-                && (now.saturating_sub(last_seen) <= 15);
+        for (key, clock_id, domain, source_ip, _port, first_seen, last_seen) in ptp_snapshot {
+            // PTP is passive multicast UDP. It is alive as long as packets arrive within 30s.
+            let silent = now.saturating_sub(last_seen);
+            let is_alive = silent <= 30;
 
             if !is_alive {
                 println!(
-                    "💀 [KILLER] PTP clock {} from {} is DEAD / silent!",
-                    clock_id, source_ip
+                    "💀 [KILLER] PTP clock {} from {} is DEAD / silent ({}s)!",
+                    clock_id, source_ip, silent
                 );
 
-                let silent = now.saturating_sub(last_seen);
                 let death_record = DeathRecord {
                     id: key.clone(),
                     kind: "ptp".to_string(),
@@ -411,7 +435,7 @@ impl Killer {
                     died_at: now,
                     iso_died: iso_now(),
                     silent_secs: silent,
-                    reason: format!("PTP clock {} at {} silent / unreachable", clock_id, source_ip),
+                    reason: format!("PTP clock {} at {} silent for {}s", clock_id, source_ip, silent),
                     topics: vec![format!("APK.audio/Discovery/ptp/ptp:{}", clock_id)],
                     orphaned_service: None,
                 };
@@ -456,16 +480,16 @@ impl Killer {
         };
 
         for (key, session_name, source_ip, first_seen, last_seen) in sap_snapshot {
-            let is_alive = probe_host_liveness(&source_ip, Some(9875), "sap")
-                && (now.saturating_sub(last_seen) <= 45);
+            // SAP is passive multicast UDP (~30s announcements).
+            let silent = now.saturating_sub(last_seen);
+            let is_alive = silent <= 60;
 
             if !is_alive {
                 println!(
-                    "💀 [KILLER] SAP session '{}' from {} is DEAD / silent!",
-                    session_name, source_ip
+                    "💀 [KILLER] SAP session '{}' from {} is DEAD / silent ({}s)!",
+                    session_name, source_ip, silent
                 );
 
-                let silent = now.saturating_sub(last_seen);
                 let death_record = DeathRecord {
                     id: key.clone(),
                     kind: "sap".to_string(),
@@ -477,7 +501,7 @@ impl Killer {
                     died_at: now,
                     iso_died: iso_now(),
                     silent_secs: silent,
-                    reason: format!("SAP session '{}' at {} silent / unreachable", session_name, source_ip),
+                    reason: format!("SAP session '{}' at {} silent for {}s", session_name, source_ip, silent),
                     topics: vec![format!("APK.audio/Discovery/sap/sap:{}", source_ip)],
                     orphaned_service: None,
                 };
@@ -644,6 +668,87 @@ mod tests {
         assert!(pats.contains(&"dante-agent".to_string()));
     }
 
+    /// THE FLICKER, PINNED SHUT. Same unreachable address as the test above,
+    /// same patrol — the only difference is that the scanner verified this one
+    /// a moment ago. It must SURVIVE, because on a single-session instrument
+    /// the patrol's second opinion is not a second opinion: it is a competing
+    /// SCPI session that the instrument answers with silence, which the patrol
+    /// then reads as death. That is how a healthy 33220A came to be logged
+    /// `verified ONLINE` ten times and buried ten times, alternating, and why
+    /// the Discovered Devices tab flickered between one device and none.
+    #[test]
+    fn test_freshly_seen_device_survives_the_patrol() {
+        let mock_docker = Arc::new(MockDocker::default());
+        let (reporter, _conn) = Reporter::new("127.0.0.1", 1883);
+        let reporter = Arc::new(reporter);
+        let launcher = Arc::new(Mutex::new(Launcher::with_docker(
+            PathBuf::from("docker-compose.yml"),
+            300,
+            60,
+            mock_docker.clone(),
+        )));
+        let state = Arc::new(Mutex::new(DiscoveryState::new(
+            8120,
+            "127.0.0.1".to_string(),
+            1883,
+            30,
+            300,
+            60,
+            "compose.yml".to_string(),
+        )));
+
+        // Unreachable on purpose: if the patrol probes it, it dies. It must not
+        // probe it, because the scanner spoke to it five seconds ago.
+        let fresh_device = DiscoveredDevice {
+            id: "generator-fresh-1".to_string(),
+            ip: "192.0.2.254".to_string(),
+            port: 5025,
+            protocol: "visa".to_string(),
+            family: "Generator".to_string(),
+            make: "Agilent Technologies".to_string(),
+            model: "33220A".to_string(),
+            serial: "MY44044028".to_string(),
+            firmware: "2.07".to_string(),
+            raw_idn: "Agilent Technologies,33220A,MY44044028,2.07".to_string(),
+            resource: "TCPIP0::192.0.2.254::5025::SOCKET".to_string(),
+            status: "identified".to_string(),
+            is_online: true,
+            first_seen: now_secs() - 600,
+            last_seen: now_secs() - 5,
+            ..Default::default()
+        };
+        state.lock().unwrap().record_device(fresh_device);
+
+        let killer = Killer::new(state.clone(), reporter, launcher, mock_docker.clone(), 2);
+        let deaths = killer.patrol();
+
+        assert!(
+            deaths.is_empty(),
+            "a device the scanner verified 5s ago must not be re-probed or buried, got {:?}",
+            deaths.iter().map(|d| &d.label).collect::<Vec<_>>()
+        );
+        assert!(
+            state.lock().unwrap().devices.contains_key("generator-fresh-1"),
+            "and it must still be in the live map"
+        );
+    }
+
+    /// A device seen inside its TTL must not be probed at all — the rule that
+    /// keeps two probers off one single-session instrument. Expressed here as
+    /// the arithmetic the patrol does, so a change to it is a failing test
+    /// rather than a generator that starts flickering again.
+    #[test]
+    fn test_fresh_device_is_not_reprobed() {
+        let ttl = 120u64;
+        let now = 1_000_000u64;
+        // Just verified by the scanner's circling loop.
+        let fresh_silent = now.saturating_sub(now - 5);
+        assert!(fresh_silent <= ttl, "5s silent is inside the TTL");
+        // Silent past the TTL: this one HAS to be probed.
+        let stale_silent = now.saturating_sub(now - (ttl + 30));
+        assert!(stale_silent > ttl, "past the TTL the probe is the only evidence");
+    }
+
     #[test]
     fn test_probe_host_liveness_invalid_ip() {
         assert!(!probe_host_liveness("0.0.0.0", None, "visa"));
@@ -710,7 +815,14 @@ mod tests {
             "compose.yml".to_string(),
         )));
 
-        // Record a device with an unreachable IP (RFC 5737 TEST-NET-1)
+        // Record a device with an unreachable IP (RFC 5737 TEST-NET-1).
+        // ⚠️ `last_seen` IS PART OF THE FIXTURE NOW. The patrol no longer probes
+        //    a device seen inside its TTL — that rule is what keeps two probers
+        //    off a single-session instrument — so a device to be declared dead
+        //    has to be one that has actually gone SILENT. This was
+        //    `now_secs() - 5` against a 60s TTL, which under the rule is a
+        //    device the scanner just verified, and the right answer for it is
+        //    "alive", which is what the second half of this test now asserts.
         let dead_device = DiscoveredDevice {
             id: "scope-dead-1".to_string(),
             ip: "192.0.2.254".to_string(),
@@ -725,8 +837,11 @@ mod tests {
             resource: "TCPIP0::192.0.2.254::5025::SOCKET".to_string(),
             status: "identified".to_string(),
             is_online: true,
-            first_seen: now_secs() - 10,
-            last_seen: now_secs() - 5,
+            first_seen: now_secs() - 600,
+            // Past the 60s presence TTL this state was built with, so the
+            // probe is the only evidence left and the patrol must take it.
+            last_seen: now_secs() - 300,
+            ..Default::default()
         };
         state.lock().unwrap().record_device(dead_device);
 

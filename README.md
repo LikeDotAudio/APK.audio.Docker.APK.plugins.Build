@@ -67,9 +67,12 @@ curl -s -X POST http://127.0.0.1:8120/api/scan
 | Endpoint | Method | Format | Description |
 |---|---|---|---|
 | `/` or `/status` | `GET` | HTML / JSON | Visual status dashboard (returns JSON when requested with `Accept: application/json` or `?format=json`) |
-| `/api/status` | `GET` | JSON | Complete snapshot: engine health, search vectors, discovered devices, wire listeners, plugins & events |
+| `/api/status` | `GET` | JSON | Complete snapshot: engine health, search vectors, discovered devices, wire listeners, Dante (`dante`), plugins & events |
 | `/api/devices` | `GET` | JSON | Discovered equipment inventory (SCPI, LXI, VISA instruments with make, model, IP, port, resource string) |
-| `/api/looking-for` | `GET` | JSON | Exact search profile: active circling ports (5025, 111, 80), subnets, multicast groups, mDNS service types |
+| `/api/looking-for` | `GET` | JSON | Exact search profile: active circling ports (5025, 111, 80), subnets, multicast groups, mDNS service types, and the bus topics read back from the Dante controller (`bus_subscriptions`) |
+| `/api/dante` | `GET` | JSON | What the Dante controller (`apkaudio-dante`, `Plugin-DANTE`) has published: every device (make/model, MAC, address, tx/rx counts, sample rate, clock role, subscription summary, liveness), the routing matrix (rx channel ← tx channel@device, status) and where it came from, the tx side, every flow (`flows`, and per device `flows` / `flow_count` / `inferred_flow_count`), and recent controller events. Also the `dante` key of `/api/status` |
+| `/api/dante/flows` | `GET` | JSON | Every Dante flow, channels nested: device, `tx`/`rx`, id, multicast, address:port, rate/encoding/latency, peer, `origin` (`reported` by the device, or `inferred` from its subscriptions), and per channel its slot, number, resolved name and — RX — the `source` it subscribes to, or — TX — the `destinations` subscribed to it, each with status |
+| `/api/roster` | `GET` | JSON | The bench as devices: every address with the services heard from it — mDNS, PTP, SAP, VISA, ping and `dante` — folded into one row, with its stable `key` (`mac:…` / `res:…` / `addr:…`), `vendor` (MAC OUI, else Dante/`*IDN?` manufacturer), `hostname`, every `addresses` it was heard at, and each service's own `address` |
 | `/api/events` | `GET` | JSON | Rolling buffer of recent discovery events |
 | `/api/deaths` | `GET` | JSON | The graveyard — the last 50 things that stopped answering, why, and what was executed for it |
 | `/api/scan` | `POST` | JSON | Triggers an immediate active network sweep across local subnets and ARP cache |
@@ -92,7 +95,9 @@ curl -s -X POST http://127.0.0.1:8120/api/scan
   - Discovered mDNS network services and endpoints.
   - Discovered PTP master clocks (identities, domains, message types).
   - Discovered SAP/AES67 audio streams and session names.
+  - The **Dante** tab: every device the Dante controller has interrogated (channel counts, sample rate, clock role and lock, subscription health) and the routing matrix grouped by receiving device — read back off the bus, not heard on a wire. Its **Flows** section lists every flow per device (TX/RX, id, unicast/multicast, address:port, format, peer, channel count, a `REPORTED` / `INFERRED` badge); click one for its channels and their sources or receivers.
   - Live activity log with real-time stream of discovery events.
+- **How it ties together:** every IP, MAC, vendor and device name on every tab is a link. A device name, IP or MAC opens that device's **card** (`#device=<key>`, so it survives a reload) — its vendor, MAC, every address, identity, and the raw rows from every wire that name it (ping, Dante channels and routes, PTP clocks, mDNS, SAP, deaths, recent activity), plus other devices from the same vendor. The **IP Addresses**, **MAC Addresses** and **Vendors** tabs index the same roster by those keys.
 - **What has died:** the Graveyard tab — every entry that stopped answering, how long it was silent, the cause, how many retained topics were erased and which plugin container was executed for it. Live entries carry a `LIVE · Ns left` / `DYING · Ns left` countdown to their own TTL.
 
 ## Liveness — nothing is presumed alive
@@ -102,12 +107,13 @@ status page and in the retained MQTT tree for ever, and the supervisor believed
 a plugin was running because it had once started it. Switching a box off changed
 nothing on screen. It does now.
 
-**Three clocks, checked on every 10-second tick:**
+**Four clocks, checked on every 10-second tick:**
 
 | Clock | Applies to | Default | Env |
 |---|---|---|---|
 | Presence TTL | mDNS services, PTP clocks, SAP sessions | 120s of silence | `APK_PRESENCE_TTL_SECS` |
 | Device TTL | actively probed VISA/LXI/SCPI devices — `max(TTL, 4 × sweep interval)` | 120s unreachable | *(derived)* |
+| Dante TTL | Dante devices read off the bus — `3 × TTL` with no evidence from the controller, a `dante` mDNS announcement, or PTP from the device's address | 360s | *(derived)* |
 | Grave period | how long an executed container stays down | 60s | `APK_PLUGIN_GRAVE_SECS` |
 
 **A death is merciless.** When an entry outlives its TTL:
@@ -125,6 +131,35 @@ nothing on screen. It does now.
    not stopped, not kept. It has nothing left to talk to. Idle is different: a
    plugin that has merely gone quiet past `APK_INACTIVITY_SECS` is still stopped
    politely and kept on disk.
+
+**Dante is read back off the bus, and dies two ways.** The engine subscribes to
+the Dante controller's branch (topics below). A device dies when the controller
+publishes its snapshot with `"online": false` (a departure), or when nothing has
+vouched for it inside the Dante TTL. Its death erases the retained `snapshot`,
+the fourteen device leaves and every tx channel's leaves under
+`System/Protocols/dante/Device/{name}/`, and the engine's own flow topics under
+`Discovery/dante/_flow/{name}/`; the presence document at
+`Discovery/dante/{id}` is the plugin's own status record and is left for it to
+mark `lastOffline`. A zero-length snapshot is a *retirement* (a rename, or the
+echo of that erasure), never a death.
+
+Because the controller's reports are the output of a plugin this engine
+supervises, three rules keep that from becoming a loop:
+
+- **A replay is not evidence.** Retained snapshots replayed on subscribe may
+  create an entry but never refresh one; anything no wire confirms within the
+  Dante TTL is erased — that is how a dead controller's ghosts leave the tree.
+- **Independent wires count.** PTP from the device's address (every Dante box is
+  a PTP clock) and `dante` mDNS keep a device alive whether or not the controller
+  is up, so the plugin's liveness and its devices' liveness are not one fact
+  seen twice.
+- **Only a live departure can orphan `Plugin-DANTE`.** A live Dante device vetoes
+  orphaning the plugin when its mDNS sources die. A Dante device's death orphans
+  the plugin only when a *running* controller reported it gone; death by silence
+  never does, or a relaunched controller would be executed for its predecessor's
+  stale entries, round and round. A crashed controller is the watchdog's business,
+  a quiet one the idle reaper's. The controller's live reports *touch* the
+  plugin's idle timer; they can never launch it.
 
 **The watchdog reads Docker back.** Every tick, the real state of every container
 the supervisor believes is up is inspected over the Docker socket. Dead means:
@@ -145,12 +180,28 @@ engine's keepalive lapses.
 | Topic | Retention | Description |
 |---|---|---|
 | `APK.audio/Discovery/_engine/status` | Retained | Engine operational status, timestamp, and monitored protocols. Carries a last will, so the broker sets it to `dead` if the engine stops answering |
-| `APK.audio/Discovery/_engine/_Counter` | Retained | JSON document with discovery counter summary (`total_devices`, `online_devices`, `mdns_services`, `ptp_clocks`, `sap_sessions`, `visa_instruments`, `active_plugins`, `total_plugins`, `sweep_count`, `arp_hosts`, `events_count`) |
-| `APK.audio/Discovery/_engine/_Counter/<field>` | Retained | Scalar leaf values for each metric (e.g. `.../_Counter/online_devices` -> `"2"`) |
+| `APK.audio/Discovery/_engine/_Counter` | Ephemeral — sent when a value changes, and every 30 s regardless; stale retained copies are cleared at engine start | JSON document with discovery counter summary (`total_devices`, `online_devices`, `mdns_services`, `ptp_clocks`, `sap_sessions`, `visa_instruments`, `active_plugins`, `total_plugins`, `sweep_count`, `arp_hosts`, `events_count`, `dante_devices`, `dante_subscriptions`, `dante_flows`, `dante_flow_channels`) |
+| `APK.audio/Discovery/_engine/_Counter/<field>` | Ephemeral (as above) | Scalar leaf values for each metric (e.g. `.../_Counter/online_devices` -> `"2"`) |
 | `APK.audio/Discovery/{proto}/{device_id}` | Retained | Discovered device presence document (PLAN-3318.01 standard) |
 | `APK.audio/Discovery/{proto}/_event` | Ephemeral | Live discovery event stream |
 | `APK.audio/Discovery/_lifecycle` | Ephemeral | Dynamic plugin container lifecycle: `launched`, `adopted`, `stopped` (idle), `died` (watchdog), `relaunched`, `executed` (source died) |
-| `APK.audio/Discovery/_death` | Ephemeral | A discovered thing stopped answering: what it was, how long it was silent, which retained topics were erased, which plugin it orphaned |
+| `APK.audio/Discovery/_death` | Ephemeral | A discovered thing stopped answering: what it was, how long it was silent, which retained topics were erased, which plugin it orphaned. `kind` is `mdns` \| `ptp` \| `sap` \| `device` \| `dante` |
+| `APK.audio/Discovery/dante/_flow/{device}/{tx\|rx}-{id}` | Retained | One Dante flow the device reported, as JSON (`/api/dante/flows` shape): channels nested with names resolved and the routing joined. Published only when it changes; zero-length when the flow disappears; erased with its device on death |
+| `APK.audio/Discovery/dante/_flow/{device}/rx-from-{peer}` | Retained | One receive flow the engine **inferred** (`"origin": "inferred"`) by grouping the device's subscriptions to `{peer}` — for devices that list RX flows without their channels, or no flows at all. The routing, not a stream the device vouched for |
+| `APK.audio/Discovery/dante/_flows` | Retained | JSON array, one summary row per flow (`key`, `topic`, device, direction, id, origin, cast, address, port, format, peer, `channel_count`) — channels are counted, not nested. Published on change |
+| `APK.audio/Discovery/dante/_event` | Ephemeral | The engine's own Dante transitions: `dante_device_found`, `dante_device_left`, `dante_device_back`, `dante_device_cleared` |
+
+#### Topics the engine subscribes to (read back from the Dante controller)
+
+Resubscribed on every connect (the session is clean). The engine does not link
+`apkaudio-dante`; the bus is the only coupling, and the JSON is read tolerantly —
+an unknown field is ignored, a missing one blanks one column.
+
+| Topic | Retention | What the engine does with it |
+|---|---|---|
+| `APK.audio/System/Protocols/dante/Device/+/snapshot` | Retained | JSON `model::Device`. Upserts `dante_devices` (keyed by the topic segment) and folds it into the roster as `wire: "dante"` services under its primary address. Its `flows` (plus RX flows inferred from its `subscriptions`) become the `Discovery/dante/_flow/…` tree. `"online": false` → death on the next tick. Zero-length → retired |
+| `APK.audio/System/Protocols/dante/Routing` | Retained | JSON array of `model::Subscription` — the whole matrix. Preferred over the snapshots' own `subscriptions`; drives `dante_subscriptions` and the Dante tab's matrix. Zero-length → cleared |
+| `APK.audio/System/Protocols/dante/Event` | Ephemeral | One controller event `{kind, device, ts, …}`. Refreshes the named device, kept in a 50-entry ring for `/api/dante`; everything but metering and `device_updated` goes to the activity log |
 
 ---
 
