@@ -5,7 +5,8 @@
 //! Circling architecture:
 //! Every 30 seconds (or configured interval):
 //! 1. Verify previously discovered / known devices first (quick targeted probe).
-//! 2. Perform a full scan / sweep on unknown devices (ARP cache + local subnet probe).
+//! 2. Every [`unknown_every`]-th pass only (and on "Sweep Network Now"): a full
+//!    scan / sweep on unknown devices (ARP cache + raw ARP + subnet port probe).
 //! 3. Broadcast discovery presence & protocol topics onto MQTT.
 
 use serde::{Deserialize, Serialize};
@@ -2112,6 +2113,34 @@ fn sweep_subnet_ports(prefix: &str, ports: &[u16]) -> Vec<String> {
     res
 }
 
+/// How many circling passes between two UNKNOWN-device sweeps.
+///
+/// THE UNKNOWN SWEEP IS THE WHOLE IDLE COST OF THIS ENGINE (PLAN-3319.01). Phase
+/// 1 asks the handful of known devices; phase 2 raw-ARPs and then TCP-connects
+/// six ports on every address of every candidate prefix — eleven-plus /24s,
+/// ~17 000 connects, on 50 threads per prefix — and on a bench where nothing is
+/// new it finds nothing, every 30 s. Known devices keep their 30 s
+/// verification (their presence TTL is counted from it); a NEW device waits at
+/// most `interval × every` to be found (2 min at the defaults), inside the
+/// bench's five-minute trust window, and "Sweep Network Now" still sweeps at
+/// once. Plug-in latency for the loud protocols is unchanged: mDNS, PTP, SAP,
+/// Dante and plugin:PING are heard, not swept. `APK_DISCOVERY_UNKNOWN_EVERY=1`
+/// restores a full sweep on every pass.
+pub fn unknown_every() -> u64 {
+    std::env::var("APK_DISCOVERY_UNKNOWN_EVERY")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(4)
+        .max(1)
+}
+
+/// Whether pass `pass` (0 = the first after boot) sweeps for unknown devices.
+/// The first pass always does — a fresh engine knows nothing — and so does a
+/// pass the operator forced.
+pub fn unknown_sweep_due(pass: u64, every: u64, forced: bool) -> bool {
+    forced || pass % every.max(1) == 0
+}
+
 /// Spawns the continuous circling discovery loop.
 pub fn start_circling_loop(
     tx: Sender<DiscoveryMsg>,
@@ -2135,6 +2164,10 @@ pub fn start_circling_loop(
                 st.devices = scanner.live_devices();
             }
 
+            let every = unknown_every();
+            println!("🔄 [DISCOVERY-CIRCLER] unknown-device sweep every {} pass(es)", every);
+            let mut pass: u64 = 0;
+            let mut forced = false;
             loop {
                 let start = Instant::now();
 
@@ -2162,11 +2195,16 @@ pub fn start_circling_loop(
                     let _ = tx.send(DiscoveryMsg::Scanner(ev));
                 }
 
-                // Phase 2: Sweep & scan unknown devices
-                let scan_events = scanner.scan_unknown();
-                for ev in scan_events {
-                    let _ = tx.send(DiscoveryMsg::Scanner(ev));
+                // Phase 2: Sweep & scan unknown devices — not every pass; see
+                // unknown_every(). A revoke is a forced sweep too: it just
+                // emptied the table, and only a sweep can refill it.
+                if unknown_sweep_due(pass, every, forced || revoke) {
+                    let scan_events = scanner.scan_unknown();
+                    for ev in scan_events {
+                        let _ = tx.send(DiscoveryMsg::Scanner(ev));
+                    }
                 }
+                pass = pass.wrapping_add(1);
 
                 let now = now_secs();
                 {
@@ -2196,8 +2234,9 @@ pub fn start_circling_loop(
                     Duration::from_secs(1)
                 };
 
-                // Wait for interval OR immediate trigger from HTTP POST /api/scan
-                let _ = trigger_rx.recv_timeout(sleep_duration);
+                // Wait for interval OR immediate trigger from HTTP POST /api/scan,
+                // and a trigger is a full sweep whatever pass it lands on.
+                forced = trigger_rx.recv_timeout(sleep_duration).is_ok();
             }
         })
         .expect("spawn discovery-circler");
@@ -2206,6 +2245,17 @@ pub fn start_circling_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The unknown sweep runs on the first pass, every `every`-th after it,
+    /// and whenever the operator forces one — never skipped when asked for.
+    #[test]
+    fn the_unknown_sweep_runs_first_every_nth_and_when_forced() {
+        let due: Vec<bool> = (0..9).map(|p| unknown_sweep_due(p, 4, false)).collect();
+        assert_eq!(due, vec![true, false, false, false, true, false, false, false, true]);
+        assert!(unknown_sweep_due(3, 4, true), "a forced pass sweeps");
+        assert!((0..5).all(|p| unknown_sweep_due(p, 1, false)), "every=1 is the old behaviour");
+        assert!(unknown_sweep_due(7, 0, false), "every=0 is clamped to 1, never a divide by zero");
+    }
 
     /// The engine's family is the knowledge base's, as the hunter's is.
     #[test]

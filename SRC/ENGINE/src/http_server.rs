@@ -9,13 +9,30 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use crate::launcher::{KickOutcome, Launcher};
 use crate::state::{iso_now, DiscoveryState};
 
 const STATUS_HTML: &str = include_str!("status.html");
 
 /// Start the HTTP server in a background thread.
+/// The bus, for the one thing this server says on it: the VISA agent's
+/// one-instrument refresh (see `/api/visa/refresh`). Set once by `main`; a server without it
+/// answers that request 503 rather than pretending it was passed on.
+static BUS: std::sync::OnceLock<rumqttc::Client> = std::sync::OnceLock::new();
+
+pub fn set_bus(client: rumqttc::Client) {
+    let _ = BUS.set(client);
+}
+
+/// The VISA agent's one-instrument refresh; the payload is the resource.
+/// NOT `…/Device/Rescan`: that is a clean-slate pass, and every instrument
+/// the agent had published read Offline until it ended — over a minute of
+/// four meters showing Offline per click.
+const VISA_REFRESH_TOPIC: &str = "APK.audio/System/Protocols/visa/Device/Refresh";
+
 pub fn start_http_server(
     state: Arc<Mutex<DiscoveryState>>,
+    launcher: Arc<Mutex<Launcher>>,
     trigger_tx: Sender<()>,
     port: u16,
 ) {
@@ -38,9 +55,10 @@ pub fn start_http_server(
                 match stream {
                     Ok(client) => {
                         let state = Arc::clone(&state);
+                        let launcher = Arc::clone(&launcher);
                         let trigger_tx = trigger_tx.clone();
                         thread::spawn(move || {
-                            handle_client(client, state, trigger_tx);
+                            handle_client(client, state, launcher, trigger_tx);
                         });
                     }
                     Err(e) => {
@@ -52,7 +70,12 @@ pub fn start_http_server(
         .expect("spawn discovery-http");
 }
 
-fn handle_client(mut stream: TcpStream, state: Arc<Mutex<DiscoveryState>>, trigger_tx: Sender<()>) {
+fn handle_client(
+    mut stream: TcpStream,
+    state: Arc<Mutex<DiscoveryState>>,
+    launcher: Arc<Mutex<Launcher>>,
+    trigger_tx: Sender<()>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
@@ -306,6 +329,145 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<DiscoveryState>>, trigg
         // found so far is unverified at once (DiscoveryState::revoke_trust),
         // the circling loop resets the scanner's records and asks the VISA
         // hunter to rescan, and only what answers as itself comes back.
+        // KICK a supervised plugin alive by hand. The supervisor only launches
+        // a plugin when the wire asks for it; this is the dashboard's override —
+        // a person saying "bring it up now" — so it bypasses the traffic
+        // requirement and the grave. The reply says what happened per row.
+        ("POST", "/api/kick") => {
+            let service = request_body(&req_str)
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                .and_then(|v| v.get("service").and_then(|i| i.as_str()).map(str::to_string))
+                .or_else(|| query_value(query, "service"))
+                .unwrap_or_default();
+            if service.is_empty() {
+                let resp = serde_json::json!({ "kicked": false, "note": "No service was named." });
+                send_response(&mut stream, 400, "Bad Request",
+                              "application/json; charset=utf-8", &resp.to_string());
+                return;
+            }
+
+            let outcome = launcher.lock().unwrap().kick(&service);
+            // Refresh the dashboard's plugin view so the row updates immediately.
+            let snapshot = launcher.lock().unwrap().status_snapshot();
+            state.lock().unwrap().plugins = snapshot;
+
+            let (ok, status, note) = match outcome {
+                KickOutcome::Launched(ev) => {
+                    state.lock().unwrap().add_event(
+                        "launcher",
+                        &ev.service_name,
+                        &format!("Kicked {} alive by hand", ev.container_name),
+                        serde_json::json!({"service": ev.service_name, "action": "kicked"}),
+                    );
+                    (true, "started", format!("Started {}", ev.container_name))
+                }
+                KickOutcome::AlreadyRunning => {
+                    (true, "already-running", format!("{service} was already running"))
+                }
+                KickOutcome::Failed(container) => {
+                    (false, "failed", format!("Could not start {container}"))
+                }
+                KickOutcome::Unknown => {
+                    (false, "unknown", format!("No supervised service named '{service}'"))
+                }
+            };
+            let (code, reason) = match (ok, status) {
+                (true, _) => (200, "OK"),
+                (false, "unknown") => (404, "Not Found"),
+                _ => (502, "Bad Gateway"),
+            };
+            let resp = serde_json::json!({
+                "kicked": ok, "service": service, "status": status, "note": note,
+            });
+            send_response(&mut stream, code, reason,
+                          "application/json; charset=utf-8", &resp.to_string());
+            return;
+        }
+
+        // ── REFRESH ONE INSTRUMENT, NOW. The Discovered VISA tab's per-row button.
+        //
+        // An instrument this engine probes itself (LAN, GPIB behind a gateway)
+        // is asked `*IDN?` here and now — the same call, under the same per-host
+        // lock, a pass would make — and only an answer that passes
+        // `identity_matches` refreshes the row. A different instrument or no
+        // answer is REPORTED, not acted on: the pass owns reconciling a record,
+        // and one missed answer on a busy GPIB bus is not an absence.
+        //
+        // A serial instrument is the VISA agent's: this engine never opens its
+        // port (see visa_bus.rs), so the request goes to the agent on the bus
+        // and the row updates when the agent restates it — that one row, not a
+        // rescan: a rescan demotes every instrument until the pass ends.
+        ("POST", "/api/visa/refresh") => {
+            let id = request_body(&req_str)
+                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                .or_else(|| query_value(query, "id"))
+                .unwrap_or_default();
+            let (probed, serial) = {
+                let st = state.lock().unwrap();
+                (
+                    st.devices.get(&id).cloned(),
+                    st.serial_instruments.values().find(|d| d.id == id).cloned(),
+                )
+            };
+            let (code, reason, resp) = match (probed, serial) {
+                (Some(dev), _) => {
+                    let info = crate::scanner::probe_resource_identity(&dev.ip, dev.port, &dev.resource);
+                    let arp = crate::net_utils::read_arp_macs();
+                    let mac_now = arp.get(&dev.ip).map(String::as_str);
+                    match info {
+                        Some(info) if crate::scanner::identity_matches(&dev, &info, mac_now) => {
+                            let now = crate::state::now_secs();
+                            let mut st = state.lock().unwrap();
+                            if let Some(d) = st.devices.get_mut(&id) {
+                                d.is_online = true;
+                                d.status = "identified".to_string();
+                                d.last_seen = now;
+                                d.identified_at = now;
+                                if let Some(mac) = mac_now {
+                                    d.mac = mac.to_string();
+                                }
+                            }
+                            (200, "OK", serde_json::json!({
+                                "refreshed": true, "result": "itself", "raw_idn": info.raw_idn,
+                                "note": format!("{} {} answered as itself", info.make, info.model),
+                            }))
+                        }
+                        Some(info) => (200, "OK", serde_json::json!({
+                            "refreshed": false, "result": "other", "raw_idn": info.raw_idn,
+                            "note": format!("{} {} answered at {} instead — the next pass reconciles it",
+                                            info.make, info.model, dev.resource),
+                        })),
+                        None => (200, "OK", serde_json::json!({
+                            "refreshed": false, "result": "silent",
+                            "note": format!("no *IDN? answer from {} — left as it was; the next pass decides",
+                                            dev.resource),
+                        })),
+                    }
+                }
+                (None, Some(dev)) => match BUS.get() {
+                    Some(bus) => match bus.try_publish(VISA_REFRESH_TOPIC, rumqttc::QoS::AtLeastOnce, false, dev.resource.clone()) {
+                        Ok(()) => (202, "Accepted", serde_json::json!({
+                            "refreshed": false, "result": "requested",
+                            "note": format!("asked the VISA agent to ask {} again — the row updates when it answers",
+                                            dev.resource),
+                        })),
+                        Err(e) => (503, "Service Unavailable", serde_json::json!({
+                            "refreshed": false, "result": "bus", "note": format!("could not publish the rescan: {e}"),
+                        })),
+                    },
+                    None => (503, "Service Unavailable", serde_json::json!({
+                        "refreshed": false, "result": "bus", "note": "this engine has no bus connection to ask the VISA agent on",
+                    })),
+                },
+                (None, None) => (404, "Not Found", serde_json::json!({
+                    "refreshed": false, "result": "unknown", "note": format!("no instrument with id '{id}'"),
+                })),
+            };
+            send_response(&mut stream, code, reason, "application/json; charset=utf-8", &resp.to_string());
+            return;
+        }
+
         ("POST", "/api/scan") | ("POST", "/api/sweep") => {
             let revoked = state.lock().unwrap().revoke_trust(crate::state::now_secs());
             let _ = trigger_tx.send(());
@@ -619,13 +781,21 @@ mod tests {
 
         let s_clone = Arc::clone(&state);
         let t_clone = trigger_tx.clone();
+        // A launcher the GET tests never reach into — the kick route is not
+        // exercised here, so a bare supervisor with a dummy compose is enough.
+        let launcher = Arc::new(Mutex::new(Launcher::with_grave(
+            std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
+            300,
+            30,
+        )));
         thread::spawn(move || {
             for stream in listener.incoming() {
                 if let Ok(client) = stream {
                     let st = Arc::clone(&s_clone);
+                    let lc = Arc::clone(&launcher);
                     let tt = t_clone.clone();
                     thread::spawn(move || {
-                        handle_client(client, st, tt);
+                        handle_client(client, st, lc, tt);
                     });
                 }
             }
@@ -725,6 +895,37 @@ mod tests {
         let mut resp = String::new();
         stream.read_to_string(&mut resp).unwrap();
         assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "got: {resp}");
+
+        // 7. POST /api/visa/refresh — an id no instrument has is a 404 with a
+        //    sentence, and a serial instrument is never probed from here: it
+        //    is handed to the VISA agent, which this test server has no bus to
+        //    reach, so it says 503 rather than claiming it was passed on.
+        let post = |body: &str| {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect POST /api/visa/refresh");
+            stream
+                .write_all(format!(
+                    "POST /api/visa/refresh HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes())
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            resp
+        };
+        let resp = post(r#"{"id": "nothing"}"#);
+        assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "got: {resp}");
+        assert!(resp.contains("no instrument with id"));
+        {
+            let doc = br#"{"resource":"ASRL/dev/ttyUSB0::INSTR","port":"/dev/ttyUSB0","model":"34401A",
+                "manufacturer":"HEWLETT-PACKARD","raw_idn":"HEWLETT-PACKARD,34401A,0,11-5-3",
+                "connected":1,"verified_at":2000,"usb_serial":"EGCQb2A8J14"}"#;
+            let msg = crate::visa_bus::classify("APK.audio/System/Protocols/visa/Device/DMM/34401A/Dev0", doc)
+                .expect("a serial instrument document");
+            state.lock().unwrap().record_visa_bus(msg);
+        }
+        let resp = post(r#"{"id": "usb:EGCQb2A8J14"}"#);
+        assert!(resp.starts_with("HTTP/1.1 503 Service Unavailable"), "got: {resp}");
+        assert!(resp.contains("no bus connection"));
     }
 
     /// The two parsers the resurrect route added. An id arrives from the wire

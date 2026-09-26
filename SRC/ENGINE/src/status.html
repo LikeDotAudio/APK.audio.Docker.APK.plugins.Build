@@ -370,6 +370,38 @@
       cursor: progress;
     }
 
+    /* The Kick Alive button reuses the resurrect look in the accent colour —
+     * a launch is an action, not a recovery, so it reads as go rather than as
+     * a last resort. */
+    .kick-btn {
+      background: var(--panel-alt);
+      border: 1px solid var(--edge-bright);
+      color: var(--accent);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .kick-btn:hover:not(:disabled) {
+      background: var(--panel-hover);
+      border-color: var(--accent);
+    }
+    .kick-btn:disabled {
+      color: var(--ink-muted);
+      border-color: var(--edge);
+      cursor: progress;
+    }
+    .kick-note {
+      margin-top: 4px;
+      font-size: 11px;
+      line-height: 1.3;
+    }
+    .kick-note.ok { color: var(--ok); }
+    .kick-note.dead { color: var(--bad, #ff6b6b); }
+
     /* The probe's answer, under the button that asked for it. It stays until
        the row goes or the next press replaces it — a result that vanishes on a
        timer is one the reader has to have been watching for. */
@@ -995,6 +1027,13 @@
         <span>🏓 Ping</span>
         <span class="tab-count" id="count-badge-ping">0</span>
       </button>
+      <!-- SERIAL IS THE ONE WIRE THAT IS NOT THE NETWORK. This machine's own
+           USB bus and serial ports, read out of sysfs every few seconds —
+           plugged, unplugged, and which adapter is behind which ttyUSB. -->
+      <button class="tab-btn" onclick="switchTab('tab-serial')">
+        <span>🔌 Serial</span>
+        <span class="tab-count" id="count-badge-serial">0</span>
+      </button>
       <!-- DANTE IS NOT A FOURTH LISTENER. The three tabs before it are wires
            the engine hears itself; this one is what the Dante CONTROLLER
            (Plugin-DANTE) found by talking to each box over ARC and published
@@ -1145,10 +1184,12 @@
     <!-- Tab: Discovered VISA — the instruments, and only the instruments -->
     <div id="tab-visa" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        Everything that answered <code>*IDN?</code>. Found three ways, and the resource string says
+        Everything that answered <code>*IDN?</code>. Found four ways, and the resource string says
         which: <code>::SOCKET</code> is raw SCPI on 5025, a bare <code>::INSTR</code> is VXI-11 on the
         instrument's own LAN port, and <code>::gpib7,N::INSTR</code> is an instrument on the GPIB bus
         of a LAN/GPIB gateway — it has no address of its own and is reached through the gateway's.
+        <code>ASRL/dev/…::INSTR</code> is a serial port on this machine, asked by the VISA agent at
+        its declared line settings and read here off the bus.
       </p>
       <div class="table-container">
         <table>
@@ -1164,10 +1205,11 @@
               <th>Raw *IDN?</th>
               <th>Also Heard On</th>
               <th>Last Seen</th>
+              <th title="Ask this instrument *IDN? again, now">Refresh</th>
             </tr>
           </thead>
           <tbody id="visa-table-body">
-            <tr><td colspan="10" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
+            <tr><td colspan="11" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -1306,6 +1348,7 @@
               <th>Last Traffic Seen</th>
               <th>Uptime / Inactivity</th>
               <th>Deaths</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody id="plugins-table-body"></tbody>
@@ -1414,6 +1457,59 @@
           </thead>
           <tbody id="ping-table-body">
             <tr><td colspan="8" class="empty-state">Nothing has answered a ping yet — is Plugin-PING running?</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: Serial (this machine's sysfs) -->
+    <div id="tab-serial" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine's own serial ports and USB bus, read from <code>/sys</code> every few seconds — no port is
+        ever opened (opening one raises DTR, which resets half the boards on a bench). A port present raises
+        <code>Plugin-SERIAL_COM</code>; unplugging the last one executes it. Unplugged things go to the Graveyard.
+        <span id="serial-scan-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Serial Ports</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Port</th>
+              <th>Kind</th>
+              <th>Driver</th>
+              <th>Device</th>
+              <th>VID:PID</th>
+              <th>Serial No.</th>
+              <th>USB Socket</th>
+              <th>Stable Name (by-id)</th>
+              <th>Plugged</th>
+            </tr>
+          </thead>
+          <tbody id="serial-ports-body">
+            <tr><td colspan="9" class="empty-state">No serial ports on this machine.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">USB Devices <small id="serial-usb-hub-toggle-wrap" style="font-weight: normal; font-size: 12px; color: var(--ink-dim);">
+        <label><input type="checkbox" id="serial-show-hubs" onchange="renderSerial(currentData && currentData.serial)"> show hubs &amp; root hubs</label></small></h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Socket</th>
+              <th>Device</th>
+              <th>Class</th>
+              <th>VID:PID</th>
+              <th>Serial No.</th>
+              <th>Speed</th>
+              <th>Drivers</th>
+              <th>Serial Ports</th>
+              <th>Plugged</th>
+            </tr>
+          </thead>
+          <tbody id="serial-usb-body">
+            <tr><td colspan="9" class="empty-state">No USB devices read yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -1676,6 +1772,35 @@
       return `${s}s`;
     }
 
+    /* ── 🔄 REFRESH ONE INSTRUMENT. Ids in flight are held HERE, not in the
+     * button: the table is rebuilt every poll, and a GPIB answer can take
+     * longer than one — the rebuilt row must still read ⏳. What the engine
+     * found is said in the toast; a refreshed row shows on the next poll,
+     * which is pulled forward. */
+    const VISA_REFRESHING = new Set();
+    document.addEventListener('click', async (ev) => {
+      const button = ev.target.closest('.visa-refresh-btn');
+      if (!button || VISA_REFRESHING.has(button.dataset.id)) return;
+      const id = button.dataset.id;
+      VISA_REFRESHING.add(id);
+      button.disabled = true;
+      button.textContent = '⏳';
+      try {
+        const response = await fetch('/api/visa/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        });
+        const result = await response.json();
+        showToast(result.note || (result.refreshed ? 'Refreshed.' : 'Not refreshed.'));
+      } catch (err) {
+        showToast(`The engine did not answer: ${err.message || err}`);
+      } finally {
+        VISA_REFRESHING.delete(id);
+        setTimeout(fetchStatus, 300);
+      }
+    });
+
     function showToast(msg) {
       const toast = document.getElementById('toast');
       toast.textContent = msg;
@@ -1722,7 +1847,8 @@
       for (const d of roster) {
         IDX.byKey.set(d.key, d);
         for (const ip of (d.addresses && d.addresses.length ? d.addresses : [d.address])) {
-          if (!ip) continue;
+          // A serial instrument's address is its port — not an IP address.
+          if (!ip || ip.startsWith('/dev/')) continue;
           if (!IDX.byIp.has(ip)) IDX.byIp.set(ip, []);
           IDX.byIp.get(ip).push(d);
         }
@@ -1970,6 +2096,8 @@
       document.getElementById('count-badge-ptp').textContent = stats.ptp_clocks || 0;
       document.getElementById('count-badge-sap').textContent = stats.sap_sessions || 0;
       document.getElementById('count-badge-ping').textContent = stats.ping_hosts || 0;
+      document.getElementById('count-badge-serial').textContent =
+        `${stats.serial_ports || 0}/${stats.usb_devices || 0}`;
       document.getElementById('count-badge-dante').textContent = stats.dante_devices || 0;
       document.getElementById('count-badge-events').textContent = (data.events || []).length;
       document.getElementById('count-badge-deaths').textContent = (data.deaths || []).length;
@@ -1998,6 +2126,7 @@
       renderMdnsTargets(data.what_looking_for ? data.what_looking_for.mdns_registered_services : []);
       renderSniffers(data.mdns_services, data.ptp_clocks, data.sap_sessions);
       renderPing(data.ping_hosts);
+      renderSerial(data.serial);
       renderDante(data.dante);
       renderBusTargets(data.what_looking_for ? data.what_looking_for.bus_subscriptions : []);
       renderDeaths(data.deaths);
@@ -2097,7 +2226,7 @@
         .map(d => ({ device: d, id: d.identity }));
 
       if (instruments.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="10" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
         return;
       }
 
@@ -2109,6 +2238,12 @@
         const gpib = /::((?:g|h)pib\d*,\d+(?:,\d+)?)::INSTR/i.exec(res);
         if (gpib) { transport = `GPIB · ${gpib[1]}`; tclass = 'badge-purple'; }
         else if (/::SOCKET$/i.test(res)) { transport = 'SCPI socket'; tclass = 'badge-orange'; }
+        else if (/^ASRL/i.test(res)) { transport = 'Serial'; tclass = 'badge-ok'; }
+        /* A serial instrument's address is the port on THIS machine; it is not
+           an IP and has no row on the IP tab to link to. */
+        const where = /^ASRL/i.test(res)
+          ? `<code>${escapeHtmlSafe(device.address)}</code>`
+          : `${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}`;
 
         const online = device.is_online;
         const statusBadge = online
@@ -2135,7 +2270,7 @@
             <td>${statusBadge}</td>
             <td>${unknown
                   ? `${linkDevice(device, '❔ Unknown')}<div class="device-sub" title="The gateway lists something at this bus address; it has not answered *IDN?. Asked again every 10 minutes.">listed on the bus · no *IDN? answer</div>`
-                  : linkDevice(device, `${id.make} ${id.model}`)}<div class="device-sub">${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}</div></td>
+                  : linkDevice(device, `${id.make} ${id.model}`)}<div class="device-sub">${where}</div></td>
             <td><span class="badge ${familyClass}">${escapeHtmlSafe(id.family || 'Instrument')}</span></td>
             <td><span class="badge ${tclass}">${escapeHtmlSafe(transport)}</span></td>
             <td><code class="copyable" onclick="copyToClipboard('${res}')" title="Click to copy the VISA resource string">${escapeHtmlSafe(res)}</code></td>
@@ -2144,6 +2279,9 @@
             <td title="${escapeHtmlSafe(raw)}"><small>${escapeHtmlSafe(rawShort || '—')}</small></td>
             <td>${heard || '<small>—</small>'}</td>
             <td><small>${formatRelativeTime(device.last_seen)}</small></td>
+            <td><button class="btn visa-refresh-btn" data-id="${escapeAttr(id.id)}"
+                  ${VISA_REFRESHING.has(id.id) ? 'disabled' : ''}
+                  title="${/^ASRL/i.test(res) ? 'Ask the VISA agent to ask this serial instrument *IDN? now' : 'Ask this instrument *IDN? now'}">${VISA_REFRESHING.has(id.id) ? '⏳' : '🔄'}</button></td>
           </tr>`;
       }).join('');
     }
@@ -2421,6 +2559,15 @@
           ? `<span class="badge badge-dead">💀 ${p.deaths}</span><br><small style="color: var(--ink-dim);">${p.last_death_reason || ''}</small>`
           : `<small style="color: var(--ink-dim);">none</small>`;
 
+        // The dashboard's override of the supervisor: a plugin only launches
+        // when the wire asks for it, so a person who WANTS it up needs a button.
+        // Shown whenever it is not already running — including while buried,
+        // because a kick lifts the grave. A running plugin needs no kick.
+        const action = p.is_active
+          ? `<small style="color: var(--ink-dim);">—</small>`
+          : `<button class="kick-btn" data-service="${escapeAttr(p.service_name)}">👢 Kick Alive</button>`;
+        const kickNote = `<div class="kick-note" data-kicknote-for="${escapeAttr(p.service_name)}"></div>`;
+
         return `
           <tr>
             <td><strong>${p.service_name.toUpperCase()}</strong></td>
@@ -2430,6 +2577,7 @@
             <td>${lastSeen}</td>
             <td>${uptime}</td>
             <td>${deaths}</td>
+            <td>${action}${kickNote}</td>
           </tr>
         `;
       }).join('');
@@ -2542,6 +2690,42 @@
       } finally {
         button.disabled = false;
         button.textContent = '🫀 Resurrect';
+      }
+    });
+
+    /* 👢 KICK ALIVE. The supervisor launches a plugin only when the wire asks
+     * for it; this button is the person overriding that — start it now, past
+     * the traffic requirement and past the grave. It POSTs the service name,
+     * prints what the engine did under the button, and pulls the next poll
+     * forward so the row flips to RUNNING without waiting the refresh interval.
+     * Delegated, like Resurrect, because the table is rebuilt every poll. */
+    document.addEventListener('click', async (ev) => {
+      const button = ev.target.closest('.kick-btn');
+      if (!button) return;
+      const service = button.dataset.service;
+      const note = document.querySelector(`[data-kicknote-for="${CSS.escape(service)}"]`);
+      button.disabled = true;
+      button.textContent = '👢 kicking…';
+      try {
+        const response = await fetch('/api/kick', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ service }),
+        });
+        const result = await response.json();
+        if (note) {
+          note.textContent = result.note || (result.kicked ? 'Started.' : 'Could not start.');
+          note.className = 'kick-note ' + (result.kicked ? 'ok' : 'dead');
+        }
+        if (result.kicked) setTimeout(fetchStatus, 500);
+      } catch (err) {
+        if (note) {
+          note.textContent = `The engine did not answer: ${err.message || err}`;
+          note.className = 'kick-note dead';
+        }
+      } finally {
+        button.disabled = false;
+        button.textContent = '👢 Kick Alive';
       }
     });
 
@@ -3062,6 +3246,80 @@
       }).join('');
     }
 
+    /* This machine's USB bus and serial ports. Every string came from a USB
+       descriptor — whatever the device's firmware chose to say — so it is
+       escaped like anything off the wire. */
+    function renderSerial(serial) {
+      const portsBody = document.getElementById('serial-ports-body');
+      const usbBody = document.getElementById('serial-usb-body');
+      if (!portsBody || !usbBody) return;
+      const esc = escapeHtmlSafe;
+      const dash = '<small>—</small>';
+      const or = (v) => (v === null || v === undefined || v === '') ? dash : `<small>${esc(v)}</small>`;
+      const line = document.getElementById('serial-scan-line');
+      if (!serial || !serial.scans) {
+        if (line) line.textContent = ' Not scanned yet.';
+        portsBody.innerHTML = `<tr><td colspan="9" class="empty-state">The serial watcher has not reported yet.</td></tr>`;
+        usbBody.innerHTML = `<tr><td colspan="9" class="empty-state">No USB devices read yet.</td></tr>`;
+        return;
+      }
+      if (line) line.textContent = ` ${serial.scans} scans; last ${formatRelativeTime(serial.last_scan)}.`;
+
+      const kindBadge = {
+        'usb-serial': 'badge-ok', 'usb-cdc-acm': 'badge-ok',
+        'onboard-uart': 'badge-muted', 'pci-uart': 'badge-purple', 'platform-uart': 'badge-purple',
+      };
+      const ports = serial.ports || [];
+      portsBody.innerHTML = ports.length === 0
+        ? `<tr><td colspan="9" class="empty-state">No serial ports on this machine — plug in a USB-serial adapter.</td></tr>`
+        : ports.map(p => {
+            const what = [p.manufacturer, p.product].filter(Boolean).join(' ');
+            const vidpid = p.vendor_id ? `${p.vendor_id}:${p.product_id || ''}` : null;
+            const socket = p.usb_sysfs_id ? `${p.usb_sysfs_id}${p.usb_interface ? ' · ' + p.usb_interface.split(':')[1] : ''}` : null;
+            const stable = p.by_id ? p.by_id.split('/').pop() : null;
+            const uart = p.uart_type !== null && p.uart_type !== undefined ? ` (type ${p.uart_type})` : '';
+            return `
+            <tr>
+              <td><strong>${esc(p.dev_path)}</strong></td>
+              <td><span class="badge ${kindBadge[p.kind] || 'badge-muted'}">${esc(p.kind)}</span><small>${esc(uart)}</small></td>
+              <td>${or(p.driver)}</td>
+              <td>${what ? esc(what) : dash}</td>
+              <td>${vidpid ? `<code>${esc(vidpid)}</code>` : dash}</td>
+              <td>${or(p.serial)}</td>
+              <td>${or(socket)}</td>
+              <td>${stable ? `<code title="${esc(p.by_id)}">${esc(stable)}</code>` : dash}</td>
+              <td><small>${formatRelativeTime(p.first_seen)}</small></td>
+            </tr>`;
+          }).join('');
+
+      const showHubs = document.getElementById('serial-show-hubs');
+      const usb = (serial.usb || []).filter(d => (showHubs && showHubs.checked) || !d.is_hub);
+      const speed = (m) => typeof m !== 'number' ? dash
+        : `<small>${m >= 1000 ? (m / 1000) + ' Gb/s' : m + ' Mb/s'}</small>`;
+      usbBody.innerHTML = usb.length === 0
+        ? `<tr><td colspan="9" class="empty-state">No USB devices besides hubs.</td></tr>`
+        : usb.map(d => {
+            const name = [d.manufacturer, d.product].filter(Boolean);
+            const title = name.length ? (name[1] && name[0] && name[1].startsWith(name[0]) ? name[1] : name.join(' ')) : d.class_name;
+            const depth = d.is_root_hub ? 0 : (d.port_path || '').split('.').length;
+            const socket = d.is_root_hub ? `bus ${d.bus}` : `${'&nbsp;&nbsp;'.repeat(depth - 1)}${esc(d.sysfs_id)}`;
+            const drivers = [...new Set((d.interfaces || []).map(i => i.driver).filter(Boolean))];
+            const ttys = (d.tty_ports || []).map(t => `<span class="badge badge-ok">${esc(t)}</span>`).join(' ');
+            return `
+            <tr>
+              <td><code>${socket}</code></td>
+              <td>${d.is_hub ? '🔀 ' : ''}${esc(title)}</td>
+              <td><small>${esc(d.class_name)}</small></td>
+              <td><code>${esc(d.vendor_id)}:${esc(d.product_id)}</code></td>
+              <td>${or(d.is_root_hub ? null : d.serial)}</td>
+              <td>${speed(d.speed_mbps)}</td>
+              <td>${drivers.length ? `<small>${drivers.map(esc).join(', ')}</small>` : dash}</td>
+              <td>${ttys || dash}</td>
+              <td><small>${formatRelativeTime(d.first_seen)}</small></td>
+            </tr>`;
+          }).join('');
+    }
+
     function renderEvents(events) {
       const container = document.getElementById('events-log-container');
       if (!events || events.length === 0) {
@@ -3077,6 +3335,7 @@
         else if (e.category === 'mdns') badgeClass = 'badge-accent';
         else if (e.category === 'ptp') badgeClass = 'badge-purple';
         else if (e.category === 'dante') badgeClass = 'badge-purple';
+        else if (e.category === 'serial') badgeClass = 'badge-accent';
 
         return `
           <div class="log-item">

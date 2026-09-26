@@ -68,6 +68,19 @@ pub struct LifecycleEvent {
     pub reason: String,
 }
 
+/// What a hand-kick did — richer than a launch's `Option` so the dashboard can
+/// say whether it started the plugin, found it already up, or could not.
+pub enum KickOutcome {
+    /// Started it just now; carries the lifecycle event to announce.
+    Launched(LifecycleEvent),
+    /// It was already running (adopted, not restarted).
+    AlreadyRunning,
+    /// `docker compose up` failed; carries the container name for the message.
+    Failed(String),
+    /// No such supervised service.
+    Unknown,
+}
+
 /// What Docker actually says about a container, as opposed to what we hoped.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ContainerFacts {
@@ -201,6 +214,9 @@ impl Launcher {
         launcher.register("osc", "Plugin-OSC");
         launcher.register("playstation", "Plugin-PLAYSTATION");
         launcher.register("milan", "Plugin-MILAN");
+        // Raised by the engine's own sysfs watch (serial.rs), not the LAN: a
+        // real serial port present on this machine is its traffic.
+        launcher.register("serial_com", "Plugin-SERIAL_COM");
         // NOT PING either: it is an always-on sweep that no wire "touches", and
         // this launcher stops a registered plugin that goes untouched.
         // NOT VISA. It has no container of its own yet — it runs inside the
@@ -322,6 +338,55 @@ impl Launcher {
         eprintln!("🛑 [LAUNCHER] Failed to start plugin '{}'", target.service_name);
         target.grave_until = Some(Instant::now() + self.grave_period);
         None
+    }
+
+    /// KICK a plugin alive by hand — the dashboard's override of the supervisor.
+    ///
+    /// `on_traffic_seen` only launches when the wire proves a plugin is wanted,
+    /// and even then not while it is in its grave. A kick is a person saying "I
+    /// want it up NOW": it ignores the traffic requirement AND clears the grave,
+    /// because the human is the trigger. It still ADOPTS a container someone
+    /// else already started rather than fighting for it, and it still cannot
+    /// invent a service it was never told about. The idle timer is reset so a
+    /// kicked plugin is not reaped on the next sweep for having seen no traffic.
+    pub fn kick(&mut self, service_name: &str) -> KickOutcome {
+        let docker = Arc::clone(&self.docker);
+        let compose_path = self.compose_path.clone();
+        let Some(target) = self.plugins.get_mut(service_name) else {
+            return KickOutcome::Unknown;
+        };
+
+        // A human is the trigger: the idle clock restarts and the grave is lifted.
+        target.last_seen = Some(Instant::now());
+        target.grave_until = None;
+
+        let facts = docker.inspect(&target.container_name);
+        target.facts = facts.clone();
+        if facts.running {
+            target.is_active = true;
+            target.launched_at = Some(Instant::now());
+            return KickOutcome::AlreadyRunning;
+        }
+
+        println!(
+            "👢 [LAUNCHER] Kick — starting plugin '{}' (container: {}) by hand",
+            target.service_name, target.container_name
+        );
+        if docker.start(&compose_path, &target.service_name, &target.container_name) {
+            target.is_active = true;
+            target.launched_at = Some(Instant::now());
+            target.facts = docker.inspect(&target.container_name);
+            return KickOutcome::Launched(LifecycleEvent {
+                service_name: target.service_name.clone(),
+                container_name: target.container_name.clone(),
+                action: "kicked",
+                reason: "kicked alive from the dashboard".to_string(),
+            });
+        }
+        // A failed hand-start does NOT re-bury it: the person may fix the image
+        // and kick again, and a grave here would refuse that second kick.
+        eprintln!("🛑 [LAUNCHER] Kick failed to start plugin '{}'", target.service_name);
+        KickOutcome::Failed(target.container_name.clone())
     }
 
     /// Refresh a RUNNING plugin's idle timer without any power to start it.

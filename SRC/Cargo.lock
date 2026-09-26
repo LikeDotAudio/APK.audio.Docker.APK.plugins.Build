@@ -213,6 +213,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-bench"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-chromecast"
 version = "0.1.0"
 dependencies = [
@@ -330,6 +337,7 @@ dependencies = [
 name = "apkaudio-netbox"
 version = "0.1.0"
 dependencies = [
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "apkaudio-maclookup",
  "clap",
@@ -342,6 +350,7 @@ dependencies = [
 name = "apkaudio-netgear"
 version = "0.2.0"
 dependencies = [
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "apkaudio-maclookup",
  "clap",
@@ -543,6 +552,7 @@ dependencies = [
 name = "apkaudio-trendnet"
 version = "0.1.0"
 dependencies = [
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "clap",
  "rumqttc",
@@ -553,6 +563,8 @@ dependencies = [
 name = "apkaudio-visa"
 version = "0.1.0"
 dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-bench",
  "apkaudio-contracts",
  "futures",
  "mdns-sd",

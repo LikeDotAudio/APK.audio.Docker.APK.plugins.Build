@@ -30,7 +30,7 @@ A terminal node declares its role, not its plugins:
 | `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`) |
 | `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX |
 | `control` | OSC, MIDI (`/dev/snd`), AES70 |
-| `instruments` | empty until VISA leaves the orchestrator and RS232 has a headless entry point |
+| `instruments` | SERIAL_COM (raised by the engine when a serial port is present) — VISA once it leaves the orchestrator |
 | `puck` | SPACENAVIGATOR (`/dev/input`) — opt-in, only where one is plugged in |
 | *(none)* | DESKTOP_MONITOR — every node |
 

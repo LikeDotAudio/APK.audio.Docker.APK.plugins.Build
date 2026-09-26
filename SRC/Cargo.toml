@@ -170,4 +170,7 @@ members = [
     "../../LIBRARY/lib:SNMP/SRC",
     "../../plugin/plugin:SQL/SRC",
     "../../plugin/plugin:VISA/SRC",
+    # The bench vocabulary the VISA plugin writes and the orchestrator's panel
+    # builder reads (PLAN-3316.01 step 6.6).
+    "../../LIBRARY/lib:BENCH/SRC",
 ]

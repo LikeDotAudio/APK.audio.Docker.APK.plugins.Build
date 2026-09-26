@@ -1,6 +1,6 @@
 # APK.audio — the plugin images: every plugin binary, built once.
-#   docker compose -f 'APK:PODS/POD:APK_THICK/APK:discovery/Docker/docker-compose.yml' build
-#   docker build -f 'APK:PODS/POD:APK_THICK/APK:discovery/Docker/Dockerfile' --target plugins -t apk-plugins:local .
+#   docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' --profile build build
+#   docker build -f 'PODS/POD:THICK/discovery/Docker/Dockerfile' --target plugins -t apk-plugins:local .
 # ⚠️ The build context is the REPO ROOT (`context: ../../../..` from the compose
 #    files), because the plugins reach contracts at <repo>/contracts. Every COPY
 #    below is repo-root-relative, and what trims that context is
@@ -59,6 +59,7 @@ COPY ["PODS/POD:THICK/LIBRARY/lib:MQTT/SRC",          "./PODS/POD:THICK/LIBRARY/
 COPY ["PODS/POD:THICK/LIBRARY/lib:NCP/SRC",           "./PODS/POD:THICK/LIBRARY/lib:NCP/SRC"]
 COPY ["PODS/POD:THICK/LIBRARY/lib:SMPTE2138/SRC",     "./PODS/POD:THICK/LIBRARY/lib:SMPTE2138/SRC"]
 COPY ["PODS/POD:THICK/LIBRARY/lib:SNMP/SRC",          "./PODS/POD:THICK/LIBRARY/lib:SNMP/SRC"]
+COPY ["PODS/POD:THICK/LIBRARY/lib:BENCH/SRC",         "./PODS/POD:THICK/LIBRARY/lib:BENCH/SRC"]
 COPY ["PODS/POD:THICK/INSTRUMENTS",                     "./PODS/POD:THICK/INSTRUMENTS"]
 COPY ["PODS/POD:THICK/DATA/data:ESP32/SRC",        "./PODS/POD:THICK/DATA/data:ESP32/SRC"]
 COPY ["PODS/POD:THICK/DATA/data:NETWORK/SRC",      "./PODS/POD:THICK/DATA/data:NETWORK/SRC"]
@@ -99,6 +100,13 @@ RUN cargo build --release --locked --bins \
  && find /src/target/release -maxdepth 1 -type f -perm -u+x -exec cp {} /out/ \; \
  && ls -1 /out
 
+# ---------- bench: the instrument sheets apk-visa reads, and nothing else ----------
+FROM build AS bench
+RUN mkdir -p /bench \
+ && cd "/src/PODS/POD:THICK/INSTRUMENTS" \
+ && find . -type f \( -name '*.gui' -o -name '*.komand' \) -exec cp --parents {} /bench/ \; \
+ && find /bench -type f | wc -l
+
 # ---------- plugins: the Rust runtime ----------
 FROM debian:bookworm-slim AS plugins
 
@@ -109,21 +117,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=build /out/ /usr/local/bin/
 
-# FILE CAPABILITIES ON EXACTLY TWO BINARIES. This is the line the whole plan is
-# for: the orchestrator used to carry NET_RAW, NET_ADMIN and NET_BIND_SERVICE
-# for every hunter in it, and a web-reachable process held raw sockets.
-#   apk-milan  AVDECC over AF_PACKET                     -> net_raw, net_admin
+# FILE CAPABILITIES ON FIVE BINARIES, EACH NAMED FOR ITS REASON. This is the
+# line PLAN-3316.01 is for: the orchestrator used to carry NET_RAW, NET_ADMIN
+# and NET_BIND_SERVICE for every hunter in it, and a web-reachable process held
+# raw sockets. NET_ADMIN is on nothing now.
+#   apk-milan  AVDECC over AF_PACKET (multicast membership, never
+#              promiscuous — no net_admin)               -> net_raw
 #   apk-ptp    gPTP over raw Ethernet, PTPv1/v2 on UDP
 #              319/320 (below 1024)                      -> net_raw, net_bind_service
+#   apk-discovery-engine  AF_PACKET ARP sweep, and the PTP
+#              sniffer on UDP 319/320                    -> net_raw, net_bind_service
 #   apk-aes67  its PTPv2 slave on UDP 319/320            -> net_bind_service
 #   apk-ping   ICMP echo on a raw socket (ping_group_range
-#              forbids the unprivileged kind on this host) -> net_raw
+#              forbids the unprivileged kind on this host)
+#              and the ARP who-has (AF_PACKET)           -> net_raw
 # The container runs as uid 1000, and a non-root process gets a capability only
 # from the FILE — `+eip` — AND only if compose's cap_add leaves it in the
 # bounding set. Either half alone fails silently ("raw packet capture denied").
 # ⚠️ So the compose files must NOT set no-new-privileges: file capabilities are
 #    gained at exec, which is exactly what that flag forbids.
-RUN setcap cap_net_raw,cap_net_admin+eip /usr/local/bin/apk-milan \
+RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
  && setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/apk-ptp \
  && setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/apk-discovery-engine \
  && setcap cap_net_bind_service+eip /usr/local/bin/apk-aes67 \
@@ -144,8 +157,9 @@ WORKDIR /var/lib/apkaudio
 
 # ---------- plugins-python: the Rust runtime plus the Python probes ----------
 # desktop-monitor and spacenavigator run from here (APK:plugin:DESKTOP_MONITOR,
-# APK:plugin:SPACENAVIGATOR); visa and rs232 will, once they have a headless
-# entry point (PLAN-3316.01 steps 6.5/6.6 — not yet).
+# APK:plugin:SPACENAVIGATOR) and serial_com (APK:plugin:SERIAL_COM, was RS232);
+# and `apk-visa` (plugin:VISA, PLAN-3316.01 step 6.6), a Rust binary whose
+# probe and write are `python3 -c` programs over pyvisa — so it runs HERE.
 FROM plugins AS plugins-python
 USER root
 # DEBIAN'S PACKAGES, NOT `pip install -r APK:PODS/requirements.txt`. That file
@@ -170,8 +184,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # three things the probes open — not the node's whole manager tree.
 # The in-image folder names are the old PROBES layout on purpose: the compose
 # files' working_dir and the probes' own NODE_ROOT arithmetic both use them.
+# THE BENCH'S SHEETS AND VOCABULARY, NOT THE WHOLE LIBRARY: `apk-visa` reads
+# each model's `<Model>.gui` (the `declared` block) and `<Model>.komand` (the
+# SCPI an `on_connect` names) — 2 MB of the library's 57 MB, which is mostly
+# captures and datasheets. Picked in the build stage, which already holds it.
+COPY --from=bench /bench/ /opt/apk/Instruments/
+ENV APK_INSTRUMENTS_DIR=/opt/apk/Instruments
 COPY ["PODS/POD:THICK/plugin/plugin:DESKTOP_MONITOR/SRC", "/opt/apk/BareMetal/Monitor Probes/Linux Desktop Monitor"]
 COPY ["PODS/POD:THICK/plugin/plugin:SPACENAVIGATOR/SRC", "/opt/apk/BareMetal/Monitor Probes/SpaceNavigator"]
+# SERIAL_COM: the headless watcher and the config.ini SERIAL.py writes its
+# aliases into. SERIAL.py itself comes along (it is in SRC/) but is not run.
+COPY ["PODS/POD:THICK/plugin/plugin:SERIAL_COM/SRC", "/opt/apk/BareMetal/Monitor Probes/SERIAL_COM"]
 COPY ["PODS/POD:THICK/BareMetal/SRC/Baremetal:Manager/mqtt_broker_discovery.py", "/opt/apk/BareMetal/Baremetal:Manager/mqtt_broker_discovery.py"]
 # `incoming/api` for the probes — the Python half of apk-plugin-runner's api.rs.
 # BESIDE mqtt_broker_discovery.py DELIBERATELY: that is the directory every probe

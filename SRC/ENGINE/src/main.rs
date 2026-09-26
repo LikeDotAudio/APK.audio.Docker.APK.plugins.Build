@@ -13,6 +13,8 @@ mod ping;
 mod ptp;
 mod reporter;
 mod sap;
+mod serial;
+mod visa_bus;
 pub mod scanner;
 pub mod state;
 
@@ -40,6 +42,10 @@ pub enum DiscoveryMsg {
     Dante(dante::DanteMsg),
     /// Read back off the bus: a host that answered Plugin-PING's echo.
     Ping(ping::PingSeen),
+    /// Read back off the bus: a serial instrument the VISA agent identified.
+    VisaBus(visa_bus::VisaBusMsg),
+    /// One sysfs reading of this machine's USB bus and serial ports.
+    Serial(serial::SerialScan),
     /// "Sweep Network Now" revoked all trust; the scanner has reset this many
     /// records. The VISA hunter is asked to do the same.
     TrustRevoked(usize),
@@ -182,7 +188,7 @@ fn main() {
                         // drains the queue.
                         let client = subscriber.clone();
                         std::thread::spawn(move || {
-                            for topic in dante::SUBSCRIPTIONS.iter().copied().chain([ping::SUBSCRIPTION]) {
+                            for topic in dante::SUBSCRIPTIONS.iter().copied().chain([ping::SUBSCRIPTION, visa_bus::SUBSCRIPTION]) {
                                 if let Err(e) = client.subscribe(topic, rumqttc::QoS::AtLeastOnce) {
                                     eprintln!("⚠️ [MQTT] could not subscribe to {topic}: {e}");
                                 }
@@ -193,6 +199,10 @@ fn main() {
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
                         if let Some(host) = ping::classify(&p.topic, &p.payload) {
                             let _ = bus_tx.send(DiscoveryMsg::Ping(host));
+                            continue;
+                        }
+                        if let Some(msg) = visa_bus::classify(&p.topic, &p.payload) {
+                            let _ = bus_tx.send(DiscoveryMsg::VisaBus(msg));
                             continue;
                         }
                         match dante::classify(&p.topic, &p.payload, p.retain) {
@@ -240,7 +250,13 @@ fn main() {
     let (trigger_tx, trigger_rx): (Sender<()>, Receiver<()>) = channel();
 
     // 1. Start HTTP status page server
-    http_server::start_http_server(Arc::clone(&state), trigger_tx, http_port);
+    http_server::set_bus(reporter.client_handle());
+    http_server::start_http_server(
+        Arc::clone(&state),
+        Arc::clone(&launcher),
+        trigger_tx,
+        http_port,
+    );
 
     // 2. Start PTP sniffer
     let ptp_tx = tx.clone();
@@ -280,6 +296,14 @@ fn main() {
             }
         })
         .expect("spawn mdns bridge");
+
+    // 4b. Watch this machine's own serial ports and USB bus (sysfs, no /dev).
+    let serial_interval = std::env::var("APK_SERIAL_SCAN_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(2)
+        .max(1);
+    serial::start_watching(tx.clone(), DiscoveryMsg::Serial, Duration::from_secs(serial_interval));
 
     // 5. Start continuous 30-second circling loop for known and unknown devices
     scanner::start_circling_loop(tx.clone(), circling_interval, Arc::clone(&state), trigger_rx);
@@ -497,8 +521,61 @@ fn main() {
                 reporter.publish_counters(&counters);
             }
 
+            DiscoveryMsg::Serial(scan) => {
+                let port_names: Vec<String> = scan.ports.iter().map(|p| p.name.clone()).collect();
+                let changes = state.lock().unwrap().record_serial(scan);
+
+                for p in &changes.plugged_ports {
+                    println!("🔌 [SERIAL] port present: {}", state::serial_label(p));
+                    reporter.report_presence(serial::SERVICE, &state::topic_segment(&state::serial_port_key(p)), None);
+                }
+                for d in &changes.plugged_usb {
+                    reporter.report_presence("usb", &state::topic_segment(&d.key), None);
+                }
+                for rec in &changes.deaths {
+                    println!("🔌 [SERIAL] unplugged: {}", rec.label);
+                    reporter.report_death(rec);
+                    if let Some(service) = &rec.orphaned_service {
+                        if let Some(ev) = launcher.lock().unwrap().on_source_death(service, &format!("last serial port unplugged: {}", rec.label)) {
+                            reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                            state.lock().unwrap().add_event(
+                                "launcher",
+                                &ev.service_name,
+                                &format!("Executed container {} ({})", ev.container_name, ev.reason),
+                                json!({"service": ev.service_name, "action": ev.action}),
+                            );
+                        }
+                    }
+                }
+
+                // A PORT PRESENT IS THE TRAFFIC. Every scan that finds one keeps
+                // Plugin-SERIAL_COM up (and raises it if it is not); a machine
+                // with no ports never starts it.
+                if !port_names.is_empty() {
+                    let ev_opt = launcher
+                        .lock()
+                        .unwrap()
+                        .on_traffic_seen(serial::SERVICE, &format!("serial port(s) present: {}", port_names.join(", ")));
+                    if let Some(ev) = ev_opt {
+                        reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                        let plugins = launcher.lock().unwrap().status_snapshot();
+                        let mut st = state.lock().unwrap();
+                        st.plugins = plugins;
+                        st.add_event("launcher", serial::SERVICE, &format!("Auto-launched container {} triggered by {}", ev.container_name, ev.reason), json!({"service": ev.service_name, "action": ev.action}));
+                    }
+                }
+
+                if !changes.is_empty() {
+                    let counters = state.lock().unwrap().get_counters();
+                    reporter.publish_counters(&counters);
+                }
+            }
+
             DiscoveryMsg::Ping(host) => {
                 state.lock().unwrap().record_ping(host);
+            }
+            DiscoveryMsg::VisaBus(msg) => {
+                state.lock().unwrap().record_visa_bus(msg);
             }
 
             DiscoveryMsg::Dante(msg) => {
