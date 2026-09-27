@@ -3,3 +3,7 @@
 //! The device roster: every wire folded by MAC into one row per box.
 
 pub(in crate::state) mod model;
+pub(in crate::state) mod place;
+pub(in crate::state) mod build;
+#[cfg(test)]
+mod tests;
