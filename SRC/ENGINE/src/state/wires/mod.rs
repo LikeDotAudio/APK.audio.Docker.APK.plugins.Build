@@ -7,3 +7,4 @@ pub(in crate::state) mod serial;
 pub(in crate::state) mod midi;
 pub(in crate::state) mod ravenna;
 pub(in crate::state) mod ptp;
+pub(in crate::state) mod dante;
