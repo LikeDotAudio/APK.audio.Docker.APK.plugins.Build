@@ -2,7 +2,6 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! Lightweight embedded HTTP status server and JSON API for APK Discovery Engine.
 
-use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -10,6 +9,12 @@ use std::thread;
 use std::time::Duration;
 
 use crate::launcher::{KickOutcome, Launcher};
+
+mod request;
+mod response;
+
+use request::Request;
+use response::send_response;
 use crate::state::{iso_now, DiscoveryState};
 
 const STATUS_HTML: &str = include_str!("status.html");
@@ -79,33 +84,10 @@ fn handle_client(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let mut buf = [0u8; 4096];
-    let n = match stream.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
-    };
-
-    let req_str = String::from_utf8_lossy(&buf[..n]);
-    let first_line = match req_str.lines().next() {
-        Some(l) => l,
-        None => return,
-    };
-
-    let parts: Vec<&str> = first_line.split_whitespace().collect();
-    if parts.len() < 2 {
-        return;
-    }
-
-    let method = parts[0];
-    let full_path = parts[1];
-    let path = full_path.split('?').next().unwrap_or("/");
-    let query = full_path.split('?').nth(1).unwrap_or("");
-
-    // Check Accept header
-    let wants_json = req_str.lines().any(|l| {
-        let l_lower = l.to_lowercase();
-        l_lower.starts_with("accept:") && l_lower.contains("application/json")
-    }) || query.contains("format=json");
+    let Some(req) = Request::read(&mut stream) else { return };
+    let method = req.method.as_str();
+    let path = req.path.as_str();
+    let wants_json = req.wants_json;
 
     if method == "OPTIONS" {
         send_response(&mut stream, 204, "No Content", "text/plain", "");
@@ -128,7 +110,16 @@ fn handle_client(
         ("GET", "/api/status") => {
             let json_data = {
                 let st = state.lock().unwrap();
-                st.status_snapshot_json().to_string()
+                let mut snapshot = st.status_snapshot_json();
+                // Where the OS API answers, for the VISA tab's Spec · Status ·
+                // GUI links: declared by the stack (APK_OS_URL), never assumed
+                // here. Unset, the links are simply not drawn.
+                if let (Some(map), Ok(url)) = (snapshot.as_object_mut(), std::env::var("APK_OS_URL")) {
+                    if !url.trim().is_empty() {
+                        map.insert("os_url".to_string(), serde_json::Value::String(url.trim().trim_end_matches('/').to_string()));
+                    }
+                }
+                snapshot.to_string()
             };
             send_response(&mut stream, 200, "OK", "application/json; charset=utf-8", &json_data);
         }
@@ -221,11 +212,7 @@ fn handle_client(
         // the button cannot write fiction into the live maps. The answer says
         // which happened, and the page prints it beside the row.
         ("POST", "/api/resurrect") => {
-            let id = request_body(&req_str)
-                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
-                .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string))
-                .or_else(|| query_value(query, "id"))
-                .unwrap_or_default();
+            let id = req.param("id");
 
             if id.is_empty() {
                 let resp = serde_json::json!({
@@ -334,11 +321,7 @@ fn handle_client(
         // a person saying "bring it up now" — so it bypasses the traffic
         // requirement and the grave. The reply says what happened per row.
         ("POST", "/api/kick") => {
-            let service = request_body(&req_str)
-                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
-                .and_then(|v| v.get("service").and_then(|i| i.as_str()).map(str::to_string))
-                .or_else(|| query_value(query, "service"))
-                .unwrap_or_default();
+            let service = req.param("service");
             if service.is_empty() {
                 let resp = serde_json::json!({ "kicked": false, "note": "No service was named." });
                 send_response(&mut stream, 400, "Bad Request",
@@ -398,11 +381,7 @@ fn handle_client(
         // and the row updates when the agent restates it — that one row, not a
         // rescan: a rescan demotes every instrument until the pass ends.
         ("POST", "/api/visa/refresh") => {
-            let id = request_body(&req_str)
-                .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
-                .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string))
-                .or_else(|| query_value(query, "id"))
-                .unwrap_or_default();
+            let id = req.param("id");
             let (probed, serial) = {
                 let st = state.lock().unwrap();
                 (
@@ -468,6 +447,72 @@ fn handle_client(
             return;
         }
 
+        // ── CAPTURE POINTS, DISCOVERED FROM THE BUS (capture.rs). Every
+        // category, device and point is whatever the plugins' topic trees say
+        // right now; `?category=protocol/type` narrows it.
+        ("GET", "/api/capture-points") => {
+            let json_data = {
+                let st = state.lock().unwrap();
+                let mut v = st.capture_view();
+                if let Some(cat) = req.query_value("category").filter(|c| !c.is_empty()) {
+                    let key = |p: &str, t: &str| if t.is_empty() { p.to_string() } else { format!("{p}/{t}") };
+                    v.points.retain(|p| key(&p.protocol, &p.r#type) == cat);
+                    v.devices.retain(|d| key(&d.protocol, &d.r#type) == cat);
+                }
+                serde_json::json!({
+                    "by": "apk-discovery-engine",
+                    "generated_at": crate::state::now_secs(),
+                    "topics": v.topics,
+                    "categories": v.categories,
+                    "devices": v.devices,
+                    "points": v.points,
+                })
+                .to_string()
+            };
+            send_response(&mut stream, 200, "OK", "application/json; charset=utf-8", &json_data);
+        }
+
+        // THE ENGINE'S SWEEP, for the capture-point panel (SweepStatus.jsx).
+        ("GET", "/api/discovery/sweep") => {
+            let json_data = state.lock().unwrap().sweep_status_json().to_string();
+            send_response(&mut stream, 200, "OK", "application/json; charset=utf-8", &json_data);
+        }
+
+        // SWEEP NOW from the panel: the engine's own circling pass, now.
+        // Trust is NOT revoked — that is "Sweep Network Now" on the dashboard.
+        ("POST", "/api/discovery/sweep") => {
+            let _ = trigger_tx.send(());
+            let json_data = {
+                let st = state.lock().unwrap();
+                let mut v = st.sweep_status_json();
+                v["trigger"] = serde_json::json!("request");
+                v.to_string()
+            };
+            send_response(&mut stream, 200, "OK", "application/json; charset=utf-8", &json_data);
+        }
+
+        // CHECK ONE POINT NOW: probe its address from the engine and keep the
+        // answer until the bus says something newer. Body or query: `id`.
+        ("POST", "/api/capture-points/verify") => {
+            let id = req.param("id");
+            let point = state.lock().unwrap().capture_view().points.into_iter().find(|p| p.id == id);
+            let (code, text, resp) = match point {
+                None => (404, "Not Found", serde_json::json!({"error": "no such capture point", "id": id})),
+                Some(p) => match p.address.clone() {
+                    None => (409, "Conflict", serde_json::json!({"error": "this point has no address to check", "id": id, "point": p})),
+                    Some(ip) => {
+                        let alive = crate::killer::probe_host_liveness(&ip, None, &p.protocol);
+                        let now = crate::state::now_secs();
+                        let how = format!("{ip} {} a check from the engine", if alive { "answered" } else { "did not answer" });
+                        state.lock().unwrap().capture_checks.insert(id.clone(), (alive, now, how));
+                        let point = state.lock().unwrap().capture_view().points.into_iter().find(|q| q.id == id);
+                        (200, "OK", serde_json::json!({"id": id, "alive": alive, "point": point}))
+                    }
+                },
+            };
+            send_response(&mut stream, code, text, "application/json; charset=utf-8", &resp.to_string());
+        }
+
         ("POST", "/api/scan") | ("POST", "/api/sweep") => {
             let revoked = state.lock().unwrap().revoke_trust(crate::state::now_secs());
             let _ = trigger_tx.send(());
@@ -484,59 +529,6 @@ fn handle_client(
             send_response(&mut stream, 404, "Not Found", "application/json; charset=utf-8", body);
         }
     }
-}
-
-/// The body of a request this server already has whole in `buf` — everything
-/// after the blank line that ends the headers. None when there is no such line
-/// or nothing follows it.
-/// ONE READ IS ALL THIS SERVER DOES (see handle_client), so a body larger than
-/// that read is truncated; the only bodies posted here are one short id.
-fn request_body(req_str: &str) -> Option<String> {
-    req_str
-        .find("\r\n\r\n")
-        .map(|i| i + 4)
-        .or_else(|| req_str.find("\n\n").map(|i| i + 2))
-        .map(|start| req_str[start..].trim_end_matches('\0').trim().to_string())
-        .filter(|b| !b.is_empty())
-}
-
-/// `id=foo&x=1` → the value of one key, percent-decoded enough for the ids this
-/// engine mints (they carry `:` and `.`, which a browser encodes).
-fn query_value(query: &str, key: &str) -> Option<String> {
-    query.split('&').find_map(|pair| {
-        let (k, v) = pair.split_once('=')?;
-        if k != key {
-            return None;
-        }
-        let mut out = String::with_capacity(v.len());
-        let bytes = v.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'%' if i + 2 < bytes.len() => {
-                    match u8::from_str_radix(&v[i + 1..i + 3], 16) {
-                        Ok(byte) => {
-                            out.push(byte as char);
-                            i += 3;
-                        }
-                        Err(_) => {
-                            out.push('%');
-                            i += 1;
-                        }
-                    }
-                }
-                b'+' => {
-                    out.push(' ');
-                    i += 1;
-                }
-                other => {
-                    out.push(other as char);
-                    i += 1;
-                }
-            }
-        }
-        Some(out)
-    })
 }
 
 /// One liveness probe, named so the routes read as intent rather than as a
@@ -585,32 +577,10 @@ fn probe_many(targets: &[(String, String, String)], width: usize) -> Vec<(String
     verdicts
 }
 
-fn send_response(
-    stream: &mut TcpStream,
-    status_code: u16,
-    status_text: &str,
-    content_type: &str,
-    body: &str,
-) {
-    let content_len = body.len();
-    let resp = format!(
-        "HTTP/1.1 {status_code} {status_text}\r\n\
-         Content-Type: {content_type}\r\n\
-         Content-Length: {content_len}\r\n\
-         Connection: close\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-         Access-Control-Allow-Headers: Content-Type, Accept\r\n\
-         \r\n\
-         {body}"
-    );
-    let _ = stream.write_all(resp.as_bytes());
-    let _ = stream.flush();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
     use std::sync::mpsc::channel;
 
     #[test]
@@ -926,24 +896,5 @@ mod tests {
         let resp = post(r#"{"id": "usb:EGCQb2A8J14"}"#);
         assert!(resp.starts_with("HTTP/1.1 503 Service Unavailable"), "got: {resp}");
         assert!(resp.contains("no bus connection"));
-    }
-
-    /// The two parsers the resurrect route added. An id arrives from the wire
-    /// and carries `:` and `.`, which a browser percent-encodes.
-    #[test]
-    fn test_request_body_and_query_value() {
-        let req = "POST /api/resurrect HTTP/1.1\r\nHost: x\r\n\r\n{\"id\": \"nmos:10.0.0.1\"}";
-        assert_eq!(
-            request_body(req).as_deref(),
-            Some("{\"id\": \"nmos:10.0.0.1\"}")
-        );
-        assert_eq!(request_body("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), None);
-
-        assert_eq!(
-            query_value("id=nmos%3A10.0.0.1&x=1", "id").as_deref(),
-            Some("nmos:10.0.0.1")
-        );
-        assert_eq!(query_value("id=a+b", "id").as_deref(), Some("a b"));
-        assert_eq!(query_value("other=1", "id"), None);
     }
 }
