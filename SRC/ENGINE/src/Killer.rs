@@ -11,8 +11,6 @@
 //! 5. Erases all retained presence topics from the MQTT broker.
 //! 6. Emits lifecycle notifications and updates discovery status telemetry.
 
-use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -22,100 +20,13 @@ use crate::launcher::{Docker, Launcher};
 use crate::reporter::Reporter;
 use crate::state::{iso_now, now_secs, DeathRecord, DiscoveryState};
 
-/// Maps protocol / plugin tokens to their associated Docker container names
-/// and host process binary patterns.
-pub fn container_name_for_service(service: &str) -> String {
-    format!("Plugin-{}", service.to_uppercase().replace('-', "_"))
-}
+#[path = "killer/naming.rs"]
+mod naming;
+#[path = "killer/probe.rs"]
+mod probe;
 
-/// Known process binary names associated with plugins.
-pub fn process_patterns_for_service(service: &str) -> Vec<String> {
-    let s = service.to_lowercase();
-    vec![
-        format!("apk-{}", s),
-        format!("{}-agent", s),
-        format!("apkaudio-{}", s),
-        format!("Plugin-{}", s.to_uppercase()),
-    ]
-}
-
-/// Active liveness probe for a host IP, port, and protocol.
-///
-/// Returns `true` if the target is still alive and answering, `false` if dead.
-pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool {
-    let clean_ip = ip.trim();
-    if clean_ip.is_empty() || clean_ip == "0.0.0.0" || crate::net_utils::is_ignored_ip(clean_ip) {
-        return false;
-    }
-
-    // Special check for VXI-11 / SCPI instruments
-    if protocol == "visa" || protocol == "scpi" {
-        return crate::scanner::probe_device_liveness(clean_ip, port.unwrap_or(111), protocol);
-    }
-
-    // 1. If explicit port provided, attempt TCP connect with a fast timeout
-    if let Some(p) = port {
-        if p > 0 {
-            let addr_str = format!("{}:{}", clean_ip, p);
-            if let Ok(mut addrs) = addr_str.to_socket_addrs() {
-                if let Some(sa) = addrs.next() {
-                    if let Ok(mut stream) = TcpStream::connect_timeout(&sa, Duration::from_millis(350)) {
-                        if p == 5025 {
-                            let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
-                            let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
-                            if stream.write_all(b"*IDN?\n").is_ok() {
-                                let mut buf = [0u8; 64];
-                                if let Ok(n) = stream.read(&mut buf) {
-                                    return n > 0;
-                                }
-                            }
-                        }
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Protocol-specific common probe ports
-    let candidate_ports: &[u16] = match protocol {
-        "visa" | "scpi" => &[5025, 1024, 80],
-        "appletv" => &[7000, 5000, 80],
-        "chromecast" => &[8008, 8009],
-        "dante" => &[4321, 8700, 80],
-        "ravenna" => &[80, 8080],
-        "nmos" => &[80, 3211, 3212],
-        "aes70" => &[65000, 50014, 80],
-        "printers" => &[631, 9100, 80],
-        "midi" => &[5004, 5005],
-        "netgear" | "trendnet" => &[80, 443, 22],
-        _ => &[80, 443, 22],
-    };
-
-    for &p in candidate_ports {
-        let addr_str = format!("{}:{}", clean_ip, p);
-        if let Ok(mut addrs) = addr_str.to_socket_addrs() {
-            if let Some(sa) = addrs.next() {
-                if TcpStream::connect_timeout(&sa, Duration::from_millis(200)).is_ok() {
-                    return true;
-                }
-            }
-        }
-    }
-
-    // 3. Fallback ICMP ping probe (1 packet, 1 second deadline)
-    if let Ok(output) = Command::new("ping")
-        .args(["-c", "1", "-W", "1", clean_ip])
-        .output()
-    {
-        if output.status.success() {
-            return true;
-        }
-    }
-
-    // All probes failed: target is confirmed DEAD
-    false
-}
+pub use naming::{container_name_for_service, process_patterns_for_service};
+pub use probe::probe_host_liveness;
 
 /// Blow up a Docker container mercilessly (SIGKILL + force-remove).
 pub fn blow_up_docker_container(docker: &dyn Docker, container_name: &str) -> bool {
@@ -653,21 +564,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_container_name_for_service() {
-        assert_eq!(container_name_for_service("ptp"), "Plugin-PTP");
-        assert_eq!(container_name_for_service("dante"), "Plugin-DANTE");
-        assert_eq!(container_name_for_service("appletv"), "Plugin-APPLETV");
-        assert_eq!(container_name_for_service("visa"), "Plugin-VISA");
-    }
-
-    #[test]
-    fn test_process_patterns_for_service() {
-        let pats = process_patterns_for_service("dante");
-        assert!(pats.contains(&"apk-dante".to_string()));
-        assert!(pats.contains(&"dante-agent".to_string()));
-    }
-
     /// THE FLICKER, PINNED SHUT. Same unreachable address as the test above,
     /// same patrol — the only difference is that the scanner verified this one
     /// a moment ago. It must SURVIVE, because on a single-session instrument
@@ -747,13 +643,6 @@ mod tests {
         // Silent past the TTL: this one HAS to be probed.
         let stale_silent = now.saturating_sub(now - (ttl + 30));
         assert!(stale_silent > ttl, "past the TTL the probe is the only evidence");
-    }
-
-    #[test]
-    fn test_probe_host_liveness_invalid_ip() {
-        assert!(!probe_host_liveness("0.0.0.0", None, "visa"));
-        assert!(!probe_host_liveness("", None, "visa"));
-        assert!(!probe_host_liveness("127.0.0.1", None, "visa"));
     }
 
     #[test]
