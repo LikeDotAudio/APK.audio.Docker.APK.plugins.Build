@@ -11,14 +11,7 @@
 //! 5. Erases all retained presence topics from the MQTT broker.
 //! 6. Emits lifecycle notifications and updates discovery status telemetry.
 
-use std::process::Command;
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
-
-use crate::launcher::{Docker, Launcher};
-use crate::reporter::Reporter;
-use crate::state::{iso_now, now_secs, DeathRecord, DiscoveryState};
+use crate::state::{iso_now, now_secs, DeathRecord};
 
 #[path = "killer/naming.rs"]
 mod naming;
@@ -28,63 +21,18 @@ mod probe;
 pub use naming::{container_name_for_service, process_patterns_for_service};
 pub use probe::probe_host_liveness;
 
-/// Blow up a Docker container mercilessly (SIGKILL + force-remove).
-pub fn blow_up_docker_container(docker: &dyn Docker, container_name: &str) -> bool {
-    println!(
-        "💥 [KILLER] Mercilessly blowing up Docker container '{}' (SIGKILL + force-remove)...",
-        container_name
-    );
-    docker.execute(container_name)
-}
+#[path = "killer/execute/mod.rs"]
+mod execute;
+#[path = "killer/sentinel.rs"]
+mod sentinel;
+#[cfg(test)]
+#[path = "killer/test_support.rs"]
+mod test_support;
 
-/// Shut off matching host processes with SIGKILL (pkill -9).
-pub fn shut_off_host_processes(service_name: &str) -> bool {
-    if service_name.eq_ignore_ascii_case("discovery") {
-        return false;
-    }
-    let patterns = process_patterns_for_service(service_name);
-    let mut terminated = false;
-
-    for pat in &patterns {
-        let res = Command::new("pkill")
-            .args(["-9", "-f", pat])
-            .output();
-        if let Ok(out) = res {
-            if out.status.success() {
-                println!("🛑 [KILLER] Shut off host process matching '{}'", pat);
-                terminated = true;
-            }
-        }
-    }
-    terminated
-}
-
-/// The Killer sentinel.
-pub struct Killer {
-    pub state: Arc<Mutex<DiscoveryState>>,
-    pub reporter: Arc<Reporter>,
-    pub launcher: Arc<Mutex<Launcher>>,
-    pub docker: Arc<dyn Docker>,
-    pub check_interval: Duration,
-}
+pub use execute::{blow_up_docker_container, shut_off_host_processes};
+pub use sentinel::Killer;
 
 impl Killer {
-    pub fn new(
-        state: Arc<Mutex<DiscoveryState>>,
-        reporter: Arc<Reporter>,
-        launcher: Arc<Mutex<Launcher>>,
-        docker: Arc<dyn Docker>,
-        check_interval_secs: u64,
-    ) -> Self {
-        Self {
-            state,
-            reporter,
-            launcher,
-            docker,
-            check_interval: Duration::from_secs(check_interval_secs.max(1)),
-        }
-    }
-
     /// Single patrol pass: actively monitors all known devices, mDNS services,
     /// PTP clocks, and SAP streams for failure or death.
     ///
@@ -455,254 +403,18 @@ impl Killer {
         crate::update_health_stamp();
         confirmed_deaths
     }
-
-    /// Unspins and blows up Docker containers and shuts off host processes for a service.
-    pub fn execute_death_for_service(&self, service_name: &str, reason: &str) {
-        let container_name = container_name_for_service(service_name);
-        println!(
-            "💣 [KILLER] Unspinning and blowing up '{}' (container: {}) — reason: {}",
-            service_name, container_name, reason
-        );
-
-        // 1. Unspin and execute Docker container via Launcher supervisor
-        let ev_opt = {
-            let mut l = self.launcher.lock().unwrap();
-            l.on_source_death(service_name, reason)
-        };
-
-        if let Some(ev) = ev_opt {
-            self.reporter.publish_lifecycle(
-                &ev.service_name,
-                &ev.container_name,
-                ev.action,
-                &ev.reason,
-            );
-        } else {
-            // Direct execution fallback if not registered in Launcher
-            blow_up_docker_container(&*self.docker, &container_name);
-            self.reporter.publish_lifecycle(
-                service_name,
-                &container_name,
-                "executed",
-                &format!("{reason}; container SIGKILLed and removed"),
-            );
-        }
-
-        // 2. Shut off any associated host processes mercilessly
-        shut_off_host_processes(service_name);
-
-        // 3. Record death event in state
-        let plugins = self.launcher.lock().unwrap().status_snapshot();
-        {
-            let mut st = self.state.lock().unwrap();
-            st.plugins = plugins;
-            st.add_event(
-                "death",
-                service_name,
-                &format!("💥 BLOWN UP: Container {} unspun and killed ({})", container_name, reason),
-                serde_json::json!({
-                    "action": "killed",
-                    "service": service_name,
-                    "container": container_name,
-                    "reason": reason,
-                }),
-            );
-        }
-    }
-
-    /// Start the active killer sentinel thread.
-    pub fn start_sentinel(self: Arc<Self>) {
-        let interval = self.check_interval;
-        println!(
-            "💀 [KILLER] Active death & failure sentinel started! Probing every {}s",
-            interval.as_secs()
-        );
-
-        thread::Builder::new()
-            .name("discovery-killer".to_string())
-            .spawn(move || {
-                loop {
-                    thread::sleep(interval);
-                    self.patrol();
-                }
-            })
-            .expect("spawn discovery-killer");
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::launcher::ContainerFacts;
+    use super::test_support::rig;
     use crate::scanner::DiscoveredDevice;
-    use std::path::PathBuf;
-
-    #[derive(Default)]
-    struct MockDocker {
-        executed: Mutex<Vec<String>>,
-    }
-
-    impl Docker for MockDocker {
-        fn inspect(&self, _name: &str) -> ContainerFacts {
-            ContainerFacts {
-                exists: true,
-                running: true,
-                status: "running".to_string(),
-                health: "healthy".to_string(),
-                ..Default::default()
-            }
-        }
-        fn start(&self, _compose_file: &std::path::Path, _service_name: &str, _container_name: &str) -> bool {
-            true
-        }
-        fn stop(&self, _container_name: &str) -> bool {
-            true
-        }
-        fn execute(&self, container_name: &str) -> bool {
-            self.executed.lock().unwrap().push(container_name.to_string());
-            true
-        }
-    }
-
-    /// THE FLICKER, PINNED SHUT. Same unreachable address as the test above,
-    /// same patrol — the only difference is that the scanner verified this one
-    /// a moment ago. It must SURVIVE, because on a single-session instrument
-    /// the patrol's second opinion is not a second opinion: it is a competing
-    /// SCPI session that the instrument answers with silence, which the patrol
-    /// then reads as death. That is how a healthy 33220A came to be logged
-    /// `verified ONLINE` ten times and buried ten times, alternating, and why
-    /// the Discovered Devices tab flickered between one device and none.
-    #[test]
-    fn test_freshly_seen_device_survives_the_patrol() {
-        let mock_docker = Arc::new(MockDocker::default());
-        let (reporter, _conn) = Reporter::new("127.0.0.1", 1883);
-        let reporter = Arc::new(reporter);
-        let launcher = Arc::new(Mutex::new(Launcher::with_docker(
-            PathBuf::from("docker-compose.yml"),
-            300,
-            60,
-            mock_docker.clone(),
-        )));
-        let state = Arc::new(Mutex::new(DiscoveryState::new(
-            8120,
-            "127.0.0.1".to_string(),
-            1883,
-            30,
-            300,
-            60,
-            "compose.yml".to_string(),
-        )));
-
-        // Unreachable on purpose: if the patrol probes it, it dies. It must not
-        // probe it, because the scanner spoke to it five seconds ago.
-        let fresh_device = DiscoveredDevice {
-            id: "generator-fresh-1".to_string(),
-            ip: "192.0.2.254".to_string(),
-            port: 5025,
-            protocol: "visa".to_string(),
-            family: "Generator".to_string(),
-            make: "Agilent Technologies".to_string(),
-            model: "33220A".to_string(),
-            serial: "MY44044028".to_string(),
-            firmware: "2.07".to_string(),
-            raw_idn: "Agilent Technologies,33220A,MY44044028,2.07".to_string(),
-            resource: "TCPIP0::192.0.2.254::5025::SOCKET".to_string(),
-            status: "identified".to_string(),
-            is_online: true,
-            first_seen: now_secs() - 600,
-            last_seen: now_secs() - 5,
-            ..Default::default()
-        };
-        state.lock().unwrap().record_device(fresh_device);
-
-        let killer = Killer::new(state.clone(), reporter, launcher, mock_docker.clone(), 2);
-        let deaths = killer.patrol();
-
-        assert!(
-            deaths.is_empty(),
-            "a device the scanner verified 5s ago must not be re-probed or buried, got {:?}",
-            deaths.iter().map(|d| &d.label).collect::<Vec<_>>()
-        );
-        assert!(
-            state.lock().unwrap().devices.contains_key("generator-fresh-1"),
-            "and it must still be in the live map"
-        );
-    }
-
-    /// A device seen inside its TTL must not be probed at all — the rule that
-    /// keeps two probers off one single-session instrument. Expressed here as
-    /// the arithmetic the patrol does, so a change to it is a failing test
-    /// rather than a generator that starts flickering again.
-    #[test]
-    fn test_fresh_device_is_not_reprobed() {
-        let ttl = 120u64;
-        let now = 1_000_000u64;
-        // Just verified by the scanner's circling loop.
-        let fresh_silent = now.saturating_sub(now - 5);
-        assert!(fresh_silent <= ttl, "5s silent is inside the TTL");
-        // Silent past the TTL: this one HAS to be probed.
-        let stale_silent = now.saturating_sub(now - (ttl + 30));
-        assert!(stale_silent > ttl, "past the TTL the probe is the only evidence");
-    }
-
-    #[test]
-    fn test_execute_death_for_service_blows_up_docker() {
-        let mock_docker = Arc::new(MockDocker::default());
-        let (reporter, _conn) = Reporter::new("127.0.0.1", 1883);
-        let reporter = Arc::new(reporter);
-        let launcher = Arc::new(Mutex::new(Launcher::with_docker(
-            PathBuf::from("docker-compose.yml"),
-            300,
-            60,
-            mock_docker.clone(),
-        )));
-        let state = Arc::new(Mutex::new(DiscoveryState::new(
-            8120,
-            "127.0.0.1".to_string(),
-            1883,
-            30,
-            300,
-            60,
-            "compose.yml".to_string(),
-        )));
-
-        let killer = Killer::new(
-            state.clone(),
-            reporter,
-            launcher,
-            mock_docker.clone(),
-            2,
-        );
-
-        killer.execute_death_for_service("ptp", "all clocks dead");
-
-        let executed = mock_docker.executed.lock().unwrap().clone();
-        assert!(executed.contains(&"Plugin-PTP".to_string()));
-
-        let st = state.lock().unwrap();
-        assert!(st.events.iter().any(|e| e.category == "death" && e.protocol == "ptp"));
-    }
+    use crate::state::now_secs;
 
     #[test]
     fn test_patrol_detects_dead_device_and_unspins() {
-        let mock_docker = Arc::new(MockDocker::default());
-        let (reporter, _conn) = Reporter::new("127.0.0.1", 1883);
-        let reporter = Arc::new(reporter);
-        let launcher = Arc::new(Mutex::new(Launcher::with_docker(
-            PathBuf::from("docker-compose.yml"),
-            300,
-            60,
-            mock_docker.clone(),
-        )));
-        let state = Arc::new(Mutex::new(DiscoveryState::new(
-            8120,
-            "127.0.0.1".to_string(),
-            1883,
-            30,
-            300,
-            60,
-            "compose.yml".to_string(),
-        )));
+        let rig = rig();
+        let state = &rig.state;
 
         // Record a device with an unreachable IP (RFC 5737 TEST-NET-1).
         // ⚠️ `last_seen` IS PART OF THE FIXTURE NOW. The patrol no longer probes
@@ -734,15 +446,7 @@ mod tests {
         };
         state.lock().unwrap().record_device(dead_device);
 
-        let killer = Killer::new(
-            state.clone(),
-            reporter,
-            launcher,
-            mock_docker.clone(),
-            2,
-        );
-
-        let deaths = killer.patrol();
+        let deaths = rig.killer.patrol();
         assert_eq!(deaths.len(), 1);
         assert_eq!(deaths[0].id, "scope-dead-1");
         assert_eq!(deaths[0].protocol, "visa");
@@ -750,7 +454,71 @@ mod tests {
         // The device is removed from state.devices
         assert!(!state.lock().unwrap().devices.contains_key("scope-dead-1"));
         // Docker container was executed
-        let executed = mock_docker.executed.lock().unwrap().clone();
+        let executed = rig.docker.executed.lock().unwrap().clone();
         assert!(executed.contains(&"Plugin-VISA".to_string()));
+    }
+
+    /// THE FLICKER, PINNED SHUT. Same unreachable address as the test above,
+    /// same patrol — the only difference is that the scanner verified this one
+    /// a moment ago. It must SURVIVE, because on a single-session instrument
+    /// the patrol's second opinion is not a second opinion: it is a competing
+    /// SCPI session that the instrument answers with silence, which the patrol
+    /// then reads as death. That is how a healthy 33220A came to be logged
+    /// `verified ONLINE` ten times and buried ten times, alternating, and why
+    /// the Discovered Devices tab flickered between one device and none.
+    #[test]
+    fn test_freshly_seen_device_survives_the_patrol() {
+        let rig = rig();
+        let state = &rig.state;
+
+        // Unreachable on purpose: if the patrol probes it, it dies. It must not
+        // probe it, because the scanner spoke to it five seconds ago.
+        let fresh_device = DiscoveredDevice {
+            id: "generator-fresh-1".to_string(),
+            ip: "192.0.2.254".to_string(),
+            port: 5025,
+            protocol: "visa".to_string(),
+            family: "Generator".to_string(),
+            make: "Agilent Technologies".to_string(),
+            model: "33220A".to_string(),
+            serial: "MY44044028".to_string(),
+            firmware: "2.07".to_string(),
+            raw_idn: "Agilent Technologies,33220A,MY44044028,2.07".to_string(),
+            resource: "TCPIP0::192.0.2.254::5025::SOCKET".to_string(),
+            status: "identified".to_string(),
+            is_online: true,
+            first_seen: now_secs() - 600,
+            last_seen: now_secs() - 5,
+            ..Default::default()
+        };
+        state.lock().unwrap().record_device(fresh_device);
+
+        let deaths = rig.killer.patrol();
+
+        assert!(
+            deaths.is_empty(),
+            "a device the scanner verified 5s ago must not be re-probed or buried, got {:?}",
+            deaths.iter().map(|d| &d.label).collect::<Vec<_>>()
+        );
+        assert!(
+            state.lock().unwrap().devices.contains_key("generator-fresh-1"),
+            "and it must still be in the live map"
+        );
+    }
+
+    /// A device seen inside its TTL must not be probed at all — the rule that
+    /// keeps two probers off one single-session instrument. Expressed here as
+    /// the arithmetic the patrol does, so a change to it is a failing test
+    /// rather than a generator that starts flickering again.
+    #[test]
+    fn test_fresh_device_is_not_reprobed() {
+        let ttl = 120u64;
+        let now = 1_000_000u64;
+        // Just verified by the scanner's circling loop.
+        let fresh_silent = now.saturating_sub(now - 5);
+        assert!(fresh_silent <= ttl, "5s silent is inside the TTL");
+        // Silent past the TTL: this one HAS to be probed.
+        let stale_silent = now.saturating_sub(now - (ttl + 30));
+        assert!(stale_silent > ttl, "past the TTL the probe is the only evidence");
     }
 }
