@@ -26,7 +26,7 @@ mod test_support;
 
 pub use docker::Docker;
 pub use events::KickOutcome;
-// Named only by Killer.rs's tests (a MockDocker's `inspect` returns it).
+// Named only by killer/'s tests (a MockDocker's `inspect` returns it).
 #[allow(unused_imports)]
 pub use facts::ContainerFacts;
 pub use registry::Launcher;

@@ -7,7 +7,6 @@ mod bus_reader;
 mod coordinator;
 mod dante;
 mod http_server;
-#[path = "Killer.rs"]
 pub mod killer;
 mod launcher;
 mod mdns;
