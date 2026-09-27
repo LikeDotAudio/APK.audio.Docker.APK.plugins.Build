@@ -26,31 +26,7 @@ pub fn probe_scpi(ip: &str, port: u16) -> Option<ScpiInfo> {
         return None;
     }
 
-    let parts: Vec<&str> = raw.split(',').map(|s| s.trim()).collect();
-    if parts.len() >= 2 {
-        let make = parts[0].to_string();
-        let model = parts[1].to_string();
-        let serial = parts.get(2).unwrap_or(&"").to_string();
-        let firmware = parts.get(3).unwrap_or(&"").to_string();
-        let family = device_family(&model, &make);
-        Some(ScpiInfo {
-            make,
-            model,
-            serial,
-            firmware,
-            raw_idn: raw,
-            family,
-        })
-    } else {
-        Some(ScpiInfo {
-            make: "Unknown".to_string(),
-            model: raw.clone(),
-            serial: "".to_string(),
-            firmware: "".to_string(),
-            raw_idn: raw,
-            family: "Instrument".to_string(),
-        })
-    }
+    Some(ScpiInfo::from_idn(raw))
 }
 
 pub fn probe_http_lxi(ip: &str, port: u16) -> Option<ScpiInfo> {

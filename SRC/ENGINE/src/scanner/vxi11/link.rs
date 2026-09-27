@@ -5,9 +5,9 @@
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-use crate::scanner::idn::{device_family, ScpiInfo};
+use crate::scanner::idn::ScpiInfo;
 
-use super::rpc::{recv_rpc_record, send_rpc_record, xdr_string};
+use super::rpc::{call_header, recv_rpc_record, send_rpc_record, xdr_string};
 
 /// `*IDN?` over VXI-11 against ONE named device on the far end.
 ///
@@ -37,17 +37,7 @@ pub fn probe_vxi11_device(ip: &str, port: u16, device: &str) -> Option<ScpiInfo>
     stream.set_write_timeout(Some(Duration::from_millis(5000))).ok()?;
 
     // 1. CREATE_LINK (device named by the caller, proc 10)
-    let mut create_req = Vec::new();
-    create_req.extend_from_slice(&1u32.to_be_bytes()); // XID = 1
-    create_req.extend_from_slice(&0u32.to_be_bytes()); // CALL
-    create_req.extend_from_slice(&2u32.to_be_bytes()); // RPC vers 2
-    create_req.extend_from_slice(&395183u32.to_be_bytes()); // DEVICE_CORE
-    create_req.extend_from_slice(&1u32.to_be_bytes()); // vers 1
-    create_req.extend_from_slice(&10u32.to_be_bytes()); // proc 10: CREATE_LINK
-    create_req.extend_from_slice(&0u32.to_be_bytes()); // auth null
-    create_req.extend_from_slice(&0u32.to_be_bytes());
-    create_req.extend_from_slice(&0u32.to_be_bytes()); // verf null
-    create_req.extend_from_slice(&0u32.to_be_bytes());
+    let mut create_req = call_header(1, 10); // proc 10: CREATE_LINK
     // Args: clientId = 0, lockDevice = 0, lock_timeout = 2000, device = "inst0" (padded to 8 bytes)
     create_req.extend_from_slice(&0i32.to_be_bytes());
     create_req.extend_from_slice(&0u32.to_be_bytes());
@@ -72,33 +62,13 @@ pub fn probe_vxi11_device(ip: &str, port: u16, device: &str) -> Option<ScpiInfo>
     let link_id = i32::from_be_bytes([resp[base + 8], resp[base + 9], resp[base + 10], resp[base + 11]]);
 
     let destroy_link = |stream: &mut TcpStream, link: i32| {
-        let mut req = Vec::new();
-        req.extend_from_slice(&4u32.to_be_bytes());
-        req.extend_from_slice(&0u32.to_be_bytes());
-        req.extend_from_slice(&2u32.to_be_bytes());
-        req.extend_from_slice(&395183u32.to_be_bytes());
-        req.extend_from_slice(&1u32.to_be_bytes());
-        req.extend_from_slice(&23u32.to_be_bytes()); // proc 23: DESTROY_LINK
-        req.extend_from_slice(&0u32.to_be_bytes());
-        req.extend_from_slice(&0u32.to_be_bytes());
-        req.extend_from_slice(&0u32.to_be_bytes());
-        req.extend_from_slice(&0u32.to_be_bytes());
+        let mut req = call_header(4, 23); // proc 23: DESTROY_LINK
         req.extend_from_slice(&link.to_be_bytes());
         let _ = send_rpc_record(stream, &req);
     };
 
     // 2. DEVICE_WRITE (proc 11, *IDN?\n)
-    let mut write_req = Vec::new();
-    write_req.extend_from_slice(&2u32.to_be_bytes());
-    write_req.extend_from_slice(&0u32.to_be_bytes());
-    write_req.extend_from_slice(&2u32.to_be_bytes());
-    write_req.extend_from_slice(&395183u32.to_be_bytes());
-    write_req.extend_from_slice(&1u32.to_be_bytes());
-    write_req.extend_from_slice(&11u32.to_be_bytes()); // proc 11: DEVICE_WRITE
-    write_req.extend_from_slice(&0u32.to_be_bytes());
-    write_req.extend_from_slice(&0u32.to_be_bytes());
-    write_req.extend_from_slice(&0u32.to_be_bytes());
-    write_req.extend_from_slice(&0u32.to_be_bytes());
+    let mut write_req = call_header(2, 11); // proc 11: DEVICE_WRITE
     write_req.extend_from_slice(&link_id.to_be_bytes());
     write_req.extend_from_slice(&2000u32.to_be_bytes()); // io_timeout
     write_req.extend_from_slice(&2000u32.to_be_bytes()); // lock_timeout
@@ -113,17 +83,7 @@ pub fn probe_vxi11_device(ip: &str, port: u16, device: &str) -> Option<ScpiInfo>
     let _ = recv_rpc_record(&mut stream); // Acknowledge write
 
     // 3. DEVICE_READ (proc 12)
-    let mut read_req = Vec::new();
-    read_req.extend_from_slice(&3u32.to_be_bytes());
-    read_req.extend_from_slice(&0u32.to_be_bytes());
-    read_req.extend_from_slice(&2u32.to_be_bytes());
-    read_req.extend_from_slice(&395183u32.to_be_bytes());
-    read_req.extend_from_slice(&1u32.to_be_bytes());
-    read_req.extend_from_slice(&12u32.to_be_bytes()); // proc 12: DEVICE_READ
-    read_req.extend_from_slice(&0u32.to_be_bytes());
-    read_req.extend_from_slice(&0u32.to_be_bytes());
-    read_req.extend_from_slice(&0u32.to_be_bytes());
-    read_req.extend_from_slice(&0u32.to_be_bytes());
+    let mut read_req = call_header(3, 12); // proc 12: DEVICE_READ
     read_req.extend_from_slice(&link_id.to_be_bytes());
     read_req.extend_from_slice(&1024u32.to_be_bytes()); // requestSize
     read_req.extend_from_slice(&2000u32.to_be_bytes()); // io_timeout
@@ -179,31 +139,7 @@ pub fn probe_vxi11_device(ip: &str, port: u16, device: &str) -> Option<ScpiInfo>
         return None;
     }
 
-    let parts: Vec<&str> = raw.split(',').map(|s| s.trim()).collect();
-    if parts.len() >= 2 {
-        let make = parts[0].to_string();
-        let model = parts[1].to_string();
-        let serial = parts.get(2).unwrap_or(&"").to_string();
-        let firmware = parts.get(3).unwrap_or(&"").to_string();
-        let family = device_family(&model, &make);
-        Some(ScpiInfo {
-            make,
-            model,
-            serial,
-            firmware,
-            raw_idn: raw,
-            family,
-        })
-    } else {
-        Some(ScpiInfo {
-            make: "Unknown".to_string(),
-            model: raw.clone(),
-            serial: "".to_string(),
-            firmware: "".to_string(),
-            raw_idn: raw,
-            family: "Instrument".to_string(),
-        })
-    }
+    Some(ScpiInfo::from_idn(raw))
 }
 
 /// The instrument that IS the LAN endpoint — the ordinary case, and what every

@@ -36,6 +36,38 @@ impl ScpiInfo {
         }
     }
 
+    /// An `*IDN?` reply (already trimmed, not empty) as a ScpiInfo:
+    /// `make,model,serial,firmware`, or — a reply with no comma — the whole
+    /// string as the model of an Unknown make. The one parse both the raw
+    /// socket and the VXI-11 link use.
+    pub(in crate::scanner) fn from_idn(raw: String) -> ScpiInfo {
+        let parts: Vec<&str> = raw.split(',').map(|s| s.trim()).collect();
+        if parts.len() >= 2 {
+            let make = parts[0].to_string();
+            let model = parts[1].to_string();
+            let serial = parts.get(2).unwrap_or(&"").to_string();
+            let firmware = parts.get(3).unwrap_or(&"").to_string();
+            let family = device_family(&model, &make);
+            ScpiInfo {
+                make,
+                model,
+                serial,
+                firmware,
+                raw_idn: raw,
+                family,
+            }
+        } else {
+            ScpiInfo {
+                make: "Unknown".to_string(),
+                model: raw.clone(),
+                serial: "".to_string(),
+                firmware: "".to_string(),
+                raw_idn: raw,
+                family: "Instrument".to_string(),
+            }
+        }
+    }
+
     pub(in crate::scanner) fn is_unidentified(&self) -> bool {
         self.raw_idn.trim().is_empty() && self.make == UNIDENTIFIED
     }
@@ -132,5 +164,27 @@ mod tests {
         assert_eq!(infer_family("E3631A", "Agilent"), "PowerSupply");
         assert_eq!(infer_family("N9340B", "Agilent"), "Spectrum");
         assert_eq!(infer_family("N9340B", "Keysight Technologies"), "Spectrum");
+    }
+
+    /// Both reply shapes: a full `make,model,serial,firmware` and a bare string.
+    #[test]
+    fn test_from_idn_reads_both_reply_shapes() {
+        let full = ScpiInfo::from_idn("HEWLETT-PACKARD, 34401A ,0,11-5-3".to_string());
+        assert_eq!(
+            (full.make.as_str(), full.model.as_str(), full.serial.as_str(), full.firmware.as_str()),
+            ("HEWLETT-PACKARD", "34401A", "0", "11-5-3")
+        );
+        assert_eq!(full.raw_idn, "HEWLETT-PACKARD, 34401A ,0,11-5-3");
+        assert_eq!(full.family, device_family("34401A", "HEWLETT-PACKARD"));
+
+        let short = ScpiInfo::from_idn("Agilent,33220A".to_string());
+        assert_eq!((short.serial.as_str(), short.firmware.as_str()), ("", ""));
+
+        let bare = ScpiInfo::from_idn("E5810 LAN/GPIB".to_string());
+        assert_eq!(bare.make, "Unknown");
+        assert_eq!(bare.model, "E5810 LAN/GPIB");
+        assert_eq!(bare.raw_idn, "E5810 LAN/GPIB");
+        assert_eq!((bare.serial.as_str(), bare.firmware.as_str()), ("", ""));
+        assert_eq!(bare.family, "Instrument");
     }
 }
