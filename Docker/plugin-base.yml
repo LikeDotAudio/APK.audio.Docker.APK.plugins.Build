@@ -29,7 +29,7 @@ services:
     # NOTHING BUT WHAT A PLUGIN ASKS FOR. The orchestrator held NET_RAW,
     # NET_ADMIN and NET_BIND_SERVICE for all of them; here every plugin starts
     # from none, and only the few that need one add it back: NET_RAW for
-    # plugin:MILAN, plugin:PTP, plugin:PING and the discovery-engine;
+    # PLUGIN:MILAN, PLUGIN:PTP, PLUGIN:PING and the discovery-engine;
     # NET_BIND_SERVICE for PTP, AES67 and the engine. NET_ADMIN for none.
     # ⚠️ DO NOT ADD `security_opt: [no-new-privileges:true]`: those gain
     #    their capabilities from FILE caps at exec, which that flag forbids.

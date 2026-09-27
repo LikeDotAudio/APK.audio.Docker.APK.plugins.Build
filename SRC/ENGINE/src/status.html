@@ -329,16 +329,35 @@
       background: var(--panel-alt);
     }
 
+    /* Plain numerals, no pill: the count reads as text beside its label. */
     .tab-count {
-      background: var(--edge);
-      padding: 2px 7px;
-      border-radius: 10px;
       font-size: 11px;
-      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-dim);
     }
 
+    /* PTP time overlay */
+    .ptp-clock { cursor: pointer; font-variant-numeric: tabular-nums; }
+    .ptp-ov { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 1000;
+      display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .ptp-ov[hidden] { display: none; }
+    .ptp-ov-card { background: var(--panel-alt, #1a1d2b); border: 1px solid var(--edge-bright, #444);
+      border-radius: 10px; width: min(640px, 100%); max-height: 90vh; overflow: auto; padding: 16px 18px; }
+    .ptp-ov-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; color: var(--accent); }
+    .ptp-ov-close { background: none; border: 0; color: var(--ink-dim); font-size: 16px; cursor: pointer; }
+    .ptp-ov-row { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0;
+      border-bottom: 1px solid var(--edge, #2a2d3b); font-size: 13px; color: var(--ink-dim); flex-wrap: wrap; }
+    .ptp-ov-row code, .ptp-ov-row b { color: var(--ink); font-variant-numeric: tabular-nums; }
+    .ptp-ov-big { font-size: 15px; }
+    .ptp-ov-note { margin-top: 10px; font-size: 12px; color: var(--ink-dim); }
+
+    /* ▲ / ▼ beside a tab count that moved since the last refresh. */
+    .tab-trend { font-size: 10px; margin-left: auto; margin-right: 6px; transition: opacity 1s; }
+    .tab-trend.up { color: var(--ok); }
+    .tab-trend.down { color: var(--bad); }
+    .tab-trend.fade { opacity: 0; }
+
     .tab-btn.active .tab-count {
-      background: rgba(0, 229, 255, 0.2);
       color: var(--accent);
     }
 
@@ -531,6 +550,13 @@
     .xlink:hover { color: var(--accent); border-bottom-color: var(--accent); }
     code.xlink, .xlink code { color: inherit; }
     .xlink.xl-dev { font-weight: 700; }
+    /* Spec · Status · GUI on a VISA row: pages of the OS API, so real links
+       in a new tab — cyan like every other live thing here, never the
+       browser's default blue on this background, and kept on one line. */
+    .ext-links { white-space: nowrap; font-size: 12px; color: var(--ink-dim); }
+    .ext-links a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .ext-links a:visited { color: var(--accent); }
+    .ext-links a:hover { text-decoration: underline; }
     tr.flash td { animation: flash-row 1.6s ease-out; }
     @keyframes flash-row { from { background: var(--accent-glow); } to { background: transparent; } }
 
@@ -1020,6 +1046,12 @@
         <span>🎚 SAP Sessions</span>
         <span class="tab-count" id="count-badge-sap">0</span>
       </button>
+      <!-- RAVENNA, AS PLUGIN-RAVENNA HAS DESCRIBED IT ON THE BUS: each
+           stream's SDP, fetched over RTSP from nodes announcing on mDNS. -->
+      <button class="tab-btn" onclick="switchTab('tab-ravenna')">
+        <span>📻 RAVENNA</span>
+        <span class="tab-count" id="count-badge-ravenna">0</span>
+      </button>
       <!-- PING IS THE ONE WIRE THAT ASKS. The tabs above hear what announces
            itself; Plugin-PING says "hello, are you there?" to every address and
            lists what answered — including the boxes that announce nothing. -->
@@ -1033,6 +1065,12 @@
       <button class="tab-btn" onclick="switchTab('tab-serial')">
         <span>🔌 Serial</span>
         <span class="tab-count" id="count-badge-serial">0</span>
+      </button>
+      <!-- MIDI, AS PLUGIN-MIDI HAS DESCRIBED IT ON THE BUS. The ALSA sequencer
+           is the plugin's; this is what it attached and published. -->
+      <button class="tab-btn" onclick="switchTab('tab-midi')">
+        <span>🎹 MIDI</span>
+        <span class="tab-count" id="count-badge-midi">0</span>
       </button>
       <!-- DANTE IS NOT A FOURTH LISTENER. The three tabs before it are wires
            the engine hears itself; this one is what the Dante CONTROLLER
@@ -1205,11 +1243,12 @@
               <th>Raw *IDN?</th>
               <th>Also Heard On</th>
               <th>Last Seen</th>
+              <th title="This instrument's specification, live status and a plain GUI to drive it — served by the OS API">Links</th>
               <th title="Ask this instrument *IDN? again, now">Refresh</th>
             </tr>
           </thead>
           <tbody id="visa-table-body">
-            <tr><td colspan="11" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
+            <tr><td colspan="12" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -1396,6 +1435,8 @@
                 <tr>
                   <th>Clock Identity</th>
                   <th>Role</th>
+                  <th>Profile</th>
+                  <th>PTP Time</th>
                   <th>Messages Heard</th>
                   <th>Source IP</th>
                   <th>Last Seen</th>
@@ -1403,9 +1444,39 @@
                 </tr>
               </thead>
               <tbody id="ptp-table-body">
-                <tr><td colspan="6" class="empty-state">No PTP packets captured yet.</td></tr>
+                <tr><td colspan="8" class="empty-state">No PTP packets captured yet.</td></tr>
               </tbody>
             </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 6px 0;">Clocks the Streams Name (from SDP — not heard here)</h3>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Each RAVENNA / AES67 stream's SDP says which grandmaster and domain it is locked to (<code>a=ts-refclk</code>).
+        <span id="ptp-diagnosis"></span>
+      </p>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Grandmaster</th>
+              <th>Domain</th>
+              <th>Profile</th>
+              <th>Streams Locked To It</th>
+              <th>Heard Here?</th>
+              <th>Last Described</th>
+            </tr>
+          </thead>
+          <tbody id="ptp-sdp-body">
+            <tr><td colspan="6" class="empty-state">No stream has named a clock yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- The PTP time breakdown, opened by clicking a clock's counter. -->
+    <div id="ptp-time-overlay" class="ptp-ov" hidden>
+      <div class="ptp-ov-card" role="dialog" aria-label="PTP time">
+        <div class="ptp-ov-head"><b>PTP Time</b><button class="ptp-ov-close" aria-label="Close">✕</button></div>
+        <div class="ptp-ov-body"></div>
       </div>
     </div>
 
@@ -1431,6 +1502,78 @@
                 <tr><td colspan="5" class="empty-state">No SAP multicast sessions captured yet.</td></tr>
               </tbody>
             </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 6px 0;">Sessions Known From Their SDP (RTSP — not announced here)</h3>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        The same session descriptions SAP would carry, fetched by Plugin-RAVENNA over RTSP from each node.
+        <span id="sap-diagnosis"></span>
+      </p>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Session</th>
+              <th>Device</th>
+              <th>Format</th>
+              <th>Destination</th>
+              <th>Clock</th>
+              <th>Via</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="sap-sdp-body">
+            <tr><td colspan="7" class="empty-state">No session description read yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: RAVENNA (read back off the bus) -->
+    <div id="tab-ravenna" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        What the RAVENNA browser (<code>apk-ravenna</code>, container <code>Plugin-RAVENNA</code>) found: nodes
+        announcing <code>_ravenna._tcp</code> / <code>_rtsp._tcp</code> on mDNS, and each stream's SDP read with an
+        RTSP DESCRIBE, at <code>APK.audio/System/Protocols/ravenna/Device/…</code>. Nothing there is retained —
+        the plugin restates every 30&nbsp;s, so a stream unsaid for 90&nbsp;s is shown as gone.
+        <span id="ravenna-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">RAVENNA Streams</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Stream</th>
+              <th>Format</th>
+              <th>Destination</th>
+              <th>Packet Time</th>
+              <th>Clock</th>
+              <th>Direction</th>
+              <th>Status</th>
+              <th>Last Said</th>
+            </tr>
+          </thead>
+          <tbody id="ravenna-streams-body">
+            <tr><td colspan="9" class="empty-state">Plugin-RAVENNA has not described any stream yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">RAVENNA Devices (presence)</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Status</th>
+              <th>Last Online</th>
+              <th>Last Offline</th>
+              <th>Discovered</th>
+            </tr>
+          </thead>
+          <tbody id="ravenna-devices-body">
+            <tr><td colspan="5" class="empty-state">No RAVENNA device has been seen.</td></tr>
+          </tbody>
+        </table>
       </div>
     </div>
 
@@ -1510,6 +1653,51 @@
           </thead>
           <tbody id="serial-usb-body">
             <tr><td colspan="9" class="empty-state">No USB devices read yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: MIDI (read back off the bus) -->
+    <div id="tab-midi" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        What the MIDI bridge (<code>apk-midi</code>, container <code>Plugin-MIDI</code>) has attached on this
+        machine's ALSA sequencer and published at <code>APK.audio/System/Protocols/midi/Device/…</code>, with each
+        port's presence document from <code>APK.audio/Discovery/midi/…</code>. <em>Midi Through</em> is the
+        kernel's loopback and is always there; it is not a device.
+        <span id="midi-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">MIDI Ports</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Port</th>
+              <th>Direction</th>
+              <th>Status</th>
+              <th>Last Online</th>
+              <th>Discovered</th>
+              <th>Bus Index</th>
+            </tr>
+          </thead>
+          <tbody id="midi-ports-body">
+            <tr><td colspan="6" class="empty-state">Plugin-MIDI has not described any port yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Departed Ports</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Presence Topic</th>
+              <th>Last Online</th>
+              <th>Last Offline</th>
+              <th>Discovered</th>
+            </tr>
+          </thead>
+          <tbody id="midi-departed-body">
+            <tr><td colspan="4" class="empty-state">No MIDI port has left.</td></tr>
           </tbody>
         </table>
       </div>
@@ -2093,12 +2281,18 @@
       // ONE BADGE PER WIRE. It was their sum on a single tab, which is the one
       // number none of the three questions has an answer for.
       document.getElementById('count-badge-mdns').textContent = stats.mdns_services || 0;
-      document.getElementById('count-badge-ptp').textContent = stats.ptp_clocks || 0;
-      document.getElementById('count-badge-sap').textContent = stats.sap_sessions || 0;
+      // HEARD/KNOWN, like Serial's ports/devices: what this wire carried, then
+      // what the stream SDPs describe. `0/1` is a finding, not an empty tab.
+      document.getElementById('count-badge-ptp').textContent =
+        stats.ptp_known ? `${stats.ptp_clocks || 0}/${stats.ptp_known}` : (stats.ptp_clocks || 0);
+      document.getElementById('count-badge-sap').textContent =
+        stats.sap_known ? `${stats.sap_sessions || 0}/${stats.sap_known}` : (stats.sap_sessions || 0);
+      document.getElementById('count-badge-ravenna').textContent = stats.ravenna_streams || 0;
       document.getElementById('count-badge-ping').textContent = stats.ping_hosts || 0;
       document.getElementById('count-badge-serial').textContent =
         `${stats.serial_ports || 0}/${stats.usb_devices || 0}`;
       document.getElementById('count-badge-dante').textContent = stats.dante_devices || 0;
+      document.getElementById('count-badge-midi').textContent = stats.midi_ports || 0;
       document.getElementById('count-badge-events').textContent = (data.events || []).length;
       document.getElementById('count-badge-deaths').textContent = (data.deaths || []).length;
 
@@ -2116,6 +2310,7 @@
       document.getElementById('count-badge-macs').textContent = IDX.byMac.size;
       document.getElementById('count-badge-vendors').textContent =
         [...IDX.byVendor.keys()].filter(v => v !== 'Unknown').length;
+      markTabTrends();
 
       renderDevices();
       renderVisa();
@@ -2128,6 +2323,9 @@
       renderPing(data.ping_hosts);
       renderSerial(data.serial);
       renderDante(data.dante);
+      renderMidi(data.midi, data.plugins);
+      renderRavenna(data.ravenna, data.plugins);
+      renderSdpKnown(data.ptp_referenced, data.sdp_sessions, data.ptp_clocks, data.sap_sessions);
       renderBusTargets(data.what_looking_for ? data.what_looking_for.bus_subscriptions : []);
       renderDeaths(data.deaths);
       // The rows were just replaced, so the chosen sort has to be put back.
@@ -2217,6 +2415,23 @@
          `TCPIP0::gw::gpib7,4::INSTR`       GPIB, on a gateway's bus
        The last of those is the one this bench mostly has, and the one that was
        invisible until the scanner learned to walk a gateway's bus. */
+    /* SPEC · STATUS · GUI. The spec is the model's; status and GUI are THIS
+       box, named by protocol + resource (web:OsApi instrument_page.py). A model
+       that never answered *IDN? has no spec to link, so it gets no links. */
+    function visaLinks(id, res) {
+      /* The OS API's address comes from the engine (`os_url`, its stack's
+         APK_OS_URL) — never a port written here. `{host}` in it is this
+         page's own host, so one setting serves every browser on the LAN. */
+      const OSAPI = (currentData.os_url || '').replace('{host}', location.hostname);
+      if (!OSAPI || !id.model || id.model === 'Unknown' || !res) return '<small>—</small>';
+      const box = new URLSearchParams({ protocol: 'visa', resource: res,
+                                        model: id.model, family: id.family || '' });
+      const spec = new URLSearchParams({ model: id.model, family: id.family || '' });
+      return `<span class="ext-links"><a href="${OSAPI}/api/instrument/api?${spec}" target="_blank" rel="noopener">Spec</a> · `
+           + `<a href="${OSAPI}/api/instrument/status?${box}" target="_blank" rel="noopener">Status</a> · `
+           + `<a href="${OSAPI}/api/instrument/gui?${box}" target="_blank" rel="noopener">GUI</a></span>`;
+    }
+
     function renderVisa() {
       if (!currentData) return;
       const tbody = document.getElementById('visa-table-body');
@@ -2225,8 +2440,9 @@
         .filter(d => d.identity)
         .map(d => ({ device: d, id: d.identity }));
 
-      if (instruments.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
+      const unreached = visaUnreached(instruments);
+      if (instruments.length === 0 && unreached.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="12" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
         return;
       }
 
@@ -2239,10 +2455,11 @@
         if (gpib) { transport = `GPIB · ${gpib[1]}`; tclass = 'badge-purple'; }
         else if (/::SOCKET$/i.test(res)) { transport = 'SCPI socket'; tclass = 'badge-orange'; }
         else if (/^ASRL/i.test(res)) { transport = 'Serial'; tclass = 'badge-ok'; }
+        else if (/^USB/i.test(res)) { transport = 'USB'; tclass = 'badge-ok'; }
         /* A serial instrument's address is the port on THIS machine; it is not
            an IP and has no row on the IP tab to link to. */
-        const where = /^ASRL/i.test(res)
-          ? `<code>${escapeHtmlSafe(device.address)}</code>`
+        const where = /^(ASRL|USB)/i.test(res)
+          ? `<code>${/^USB/i.test(res) ? 'USB ' : ''}${escapeHtmlSafe(device.address)}</code>`
           : `${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}`;
 
         const online = device.is_online;
@@ -2279,11 +2496,39 @@
             <td title="${escapeHtmlSafe(raw)}"><small>${escapeHtmlSafe(rawShort || '—')}</small></td>
             <td>${heard || '<small>—</small>'}</td>
             <td><small>${formatRelativeTime(device.last_seen)}</small></td>
+            <td>${visaLinks(id, res)}</td>
             <td><button class="btn visa-refresh-btn" data-id="${escapeAttr(id.id)}"
                   ${VISA_REFRESHING.has(id.id) ? 'disabled' : ''}
                   title="${/^ASRL/i.test(res) ? 'Ask the VISA agent to ask this serial instrument *IDN? now' : 'Ask this instrument *IDN? now'}">${VISA_REFRESHING.has(id.id) ? '⏳' : '🔄'}</button></td>
           </tr>`;
-      }).join('');
+      }).join('') + unreached.map(device => `
+          <tr>
+            <td><span class="badge badge-dying" title="Answers ping; answers no VISA port (VXI-11 or SCPI socket)">Not VISA</span></td>
+            <td>${linkDevice(device, device.vendor || device.name || device.address)}<div class="device-sub">${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}</div></td>
+            <td><small>—</small></td>
+            <td><span class="badge badge-dying">LAN · no VISA</span></td>
+            <td colspan="5"><small title="Its MAC prefix is one an instrument or gateway answering VISA on this bench already carries, so it is very likely test gear — but nothing on it answered the VISA sweep. Check its LAN/IO settings or power-cycle it.">Same maker as the VISA gear here (MAC ${escapeHtmlSafe(ouiOf(device.mac))}), but it answers no VISA port — only seen by ${escapeHtmlSafe((device.services || []).map(s => s.wire).join(', ') || 'the network')}.</small></td>
+            <td><small>${formatRelativeTime(device.last_seen)}</small></td>
+            <td><small>—</small></td>
+            <td></td>
+          </tr>`).join('');
+    }
+
+    /* ── SEEN ON THE LAN, NOT REACHABLE BY VISA. A box can answer ping and
+       still offer no VISA port at all (44.44.44.160: telnet only, a VxWorks
+       login), so the sweep never makes it a candidate and it simply was not
+       in this table. It is listed here, with the reason, when its MAC prefix
+       is one a VISA instrument or gateway on THIS bench already carries —
+       learned from the rows above, never from a list of makers written here. */
+    function ouiOf(mac) {
+      return String(mac || '').toLowerCase().split(/[:-]/).slice(0, 3).join(':');
+    }
+    function visaUnreached(instruments) {
+      const ouis = new Set(instruments.map(({ device }) => ouiOf(device.mac)).filter(o => o.length === 8));
+      const visaHosts = new Set(instruments.map(({ device }) => device.address).filter(Boolean));
+      return (currentData.roster || []).filter(d =>
+        !d.identity && d.is_online && d.address && !visaHosts.has(d.address)
+        && ouis.has(ouiOf(d.mac)));
     }
 
     function matches(term, parts) {
@@ -3130,7 +3375,7 @@
       // PTP
       const ptpBody = document.getElementById('ptp-table-body');
       if (!ptp || ptp.length === 0) {
-        ptpBody.innerHTML = `<tr><td colspan="6" class="empty-state">No PTP clock packets captured yet.</td></tr>`;
+        ptpBody.innerHTML = `<tr><td colspan="8" class="empty-state">No PTP clock packets captured yet.</td></tr>`;
       } else {
         /* GROUPED BY DOMAIN, AND ROLES SEPARATED WITHIN IT.
            The flat list drew four rows headed "PTP Clocks Detected" and put the
@@ -3143,10 +3388,21 @@
            distributing time. The engine now tallies every message type it has
            heard from each clock and derives `role` from the set — see
            state.rs::ptp_role. */
+        /* GROUPED BY DOMAIN *AND PROTOCOL*. PTPv1 `_DFLT`, gPTP and PTPv2 can
+           all say "domain 0" and are three unrelated clock trees; one group
+           drew Metro16's Dante v1 clock and its AVB gPTP clock as "2 leaders on
+           one domain". The group key is family + domain. */
+        const family = (c) => {
+          const d = c.detail || {};
+          if (c.version === 1 || (d.version_label || '').startsWith('PTPv1')) return `PTPv1 ${d.subdomain || ''}`.trim();
+          if ((d.profile || '').startsWith('gPTP')) return 'gPTP';
+          return 'PTPv2';
+        };
         const byDomain = new Map();
         for (const clock of ptp) {
-          if (!byDomain.has(clock.domain)) byDomain.set(clock.domain, []);
-          byDomain.get(clock.domain).push(clock);
+          const k = `${clock.domain}|${family(clock)}`;
+          if (!byDomain.has(k)) byDomain.set(k, []);
+          byDomain.get(k).push(clock);
         }
         const ROLE_RANK = { leader: 0, announcer: 1, responder: 2, follower: 3, unknown: 4 };
         const ROLE_LABEL = {
@@ -3158,8 +3414,11 @@
         };
 
         const rows = [];
-        for (const domain of [...byDomain.keys()].sort((a, b) => a - b)) {
-          const clocks = byDomain.get(domain)
+        const groupKeys = [...byDomain.keys()].sort((a, b) =>
+          (parseInt(a) - parseInt(b)) || a.localeCompare(b));
+        for (const gk of groupKeys) {
+          const [domain, fam] = gk.split('|');
+          const clocks = byDomain.get(gk)
             .sort((a, b) => (ROLE_RANK[a.role] ?? 9) - (ROLE_RANK[b.role] ?? 9)
                             || b.last_seen - a.last_seen);
           const leaders = clocks.filter(c => c.role === 'leader');
@@ -3173,8 +3432,9 @@
               : `⚠️ ${leaders.length} leaders on one domain · ${clocks.length} clocks`;
           rows.push(`
             <tr class="domain-head">
-              <td colspan="6">
+              <td colspan="8">
                 <span class="badge badge-purple">Domain ${domain}</span>
+                <span class="badge badge-muted">${escapeHtmlSafe(fam)}</span>
                 <span class="domain-summary">${summary}</span>
               </td>
             </tr>`);
@@ -3193,6 +3453,8 @@
                               return d ? `<code class="xlink xl-dev" data-dev="${escapeAttr(d.key)}" title="Clock of ${escapeAttr(d.name)} — open its card">${escapeHtmlSafe(c.clock_identity)}</code><div class="device-sub">${escapeHtmlSafe(d.name)}</div>`
                                        : `<code>${escapeHtmlSafe(c.clock_identity)}</code>`; })()}${c.two_step ? '<br><small class="two-step">two-step (Follow_Up carries the timestamp)</small>' : ''}</td>
                 <td><span class="role-badge ${role.cls}" title="${role.why}">${role.text}</span></td>
+                <td>${ptpProfileCell(c)}</td>
+                <td>${ptpTimeCell(c)}</td>
                 <td>${heard || '<small>—</small>'}</td>
                 <td>${linkIp(c.source_ip, { port: c.port })}</td>
                 <td><small>${formatRelativeTime(c.last_seen)}</small></td>
@@ -3249,6 +3511,328 @@
     /* This machine's USB bus and serial ports. Every string came from a USB
        descriptor — whatever the device's firmware chose to say — so it is
        escaped like anything off the wire. */
+    /* MIDI: the ports Plugin-MIDI attached, each joined to its presence
+       document (ISO stamps, not epoch seconds), then the presence documents
+       no current port claims — ports that were here and left. */
+    function renderMidi(midi, plugins) {
+      const portsBody = document.getElementById('midi-ports-body');
+      const goneBody = document.getElementById('midi-departed-body');
+      if (!portsBody || !goneBody) return;
+      const esc = escapeHtmlSafe;
+      const dash = '<small>—</small>';
+      const iso = (t) => {
+        if (!t) return dash;
+        const ms = Date.parse(t);
+        return isNaN(ms) ? `<small>${esc(t)}</small>`
+          : `<small title="${esc(t)}">${formatRelativeTime(Math.floor(ms / 1000))}</small>`;
+      };
+      const line = document.getElementById('midi-plugin-line');
+      const plugin = (plugins || []).find(p => p.service_name === 'midi');
+      if (line) line.innerHTML = plugin
+        ? ` Plugin-MIDI is <strong>${plugin.is_active ? 'running' : 'stopped'}</strong>.`
+        : '';
+      const ports = (midi && midi.ports) || [];
+      portsBody.innerHTML = ports.length === 0
+        ? `<tr><td colspan="6" class="empty-state">${plugin && !plugin.is_active
+            ? 'Plugin-MIDI is not running — kick it from Supervised Plugins.'
+            : 'Plugin-MIDI has not described any port yet.'}</td></tr>`
+        : ports.map(p => {
+            const pr = p.presence || {};
+            const online = pr.lastOnline && !(pr.lastOffline && Date.parse(pr.lastOffline) > Date.parse(pr.lastOnline));
+            const status = p.through
+              ? `<span class="badge badge-muted">loopback</span>`
+              : online ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`
+                       : `<span class="badge badge-offline">Offline</span>`;
+            return `
+            <tr>
+              <td><strong>${esc(p.name)}</strong></td>
+              <td><span class="badge ${p.direction === 'input' ? 'badge-ok' : 'badge-purple'}">${esc(p.direction)}</span></td>
+              <td>${status}</td>
+              <td>${iso(pr.lastOnline)}</td>
+              <td>${iso(pr.lastDiscovered)}</td>
+              <td><code title="${esc(p.presence_topic || '')}">${esc(p.key)}</code></td>
+            </tr>`;
+          }).join('');
+      const gone = (midi && midi.departed) || [];
+      goneBody.innerHTML = gone.length === 0
+        ? `<tr><td colspan="4" class="empty-state">No MIDI port has left.</td></tr>`
+        : gone.map(g => {
+            const pr = g.presence || {};
+            return `
+            <tr>
+              <td><code>${esc(g.topic.split('/').pop())}</code></td>
+              <td>${iso(pr.lastOnline)}</td>
+              <td>${iso(pr.lastOffline)}</td>
+              <td>${iso(pr.lastDiscovered)}</td>
+            </tr>`;
+          }).join('');
+    }
+
+    /* RAVENNA: streams as the plugin restates them (live while said inside the
+       TTL), then the presence document of every device it has seen. */
+    function renderRavenna(rav, plugins) {
+      const streamsBody = document.getElementById('ravenna-streams-body');
+      const devBody = document.getElementById('ravenna-devices-body');
+      if (!streamsBody || !devBody) return;
+      const esc = escapeHtmlSafe;
+      const dash = '<small>—</small>';
+      const iso = (t) => {
+        if (!t) return dash;
+        const ms = Date.parse(t);
+        return isNaN(ms) ? `<small>${esc(t)}</small>`
+          : `<small title="${esc(t)}">${formatRelativeTime(Math.floor(ms / 1000))}</small>`;
+      };
+      const line = document.getElementById('ravenna-plugin-line');
+      const plugin = (plugins || []).find(p => p.service_name === 'ravenna');
+      if (line) line.innerHTML = plugin
+        ? ` Plugin-RAVENNA is <strong>${plugin.is_active ? 'running' : (plugin.docker_status === 'absent' ? 'not created' : 'stopped')}</strong>.`
+        : '';
+      const streams = (rav && rav.streams) || [];
+      streamsBody.innerHTML = streams.length === 0
+        ? `<tr><td colspan="9" class="empty-state">${plugin && !plugin.is_active
+            ? 'Plugin-RAVENNA is not running — kick it from Supervised Plugins.'
+            : 'Plugin-RAVENNA has not described any stream yet.'}</td></tr>`
+        : streams.map(s => {
+            const f = s.fields || {};
+            const dest = f.destination ? `${f.destination}${f.rtp_port ? ':' + f.rtp_port : ''}` : null;
+            const status = s.live
+              ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Live</span>`
+              : `<span class="badge badge-offline">Gone</span>`;
+            return `
+            <tr>
+              <td><strong>${esc(s.host.replace(/_local$/, '.local'))}</strong></td>
+              <td>${esc(f.stream || s.stream)}</td>
+              <td>${f.format ? `<code>${esc(f.format)}</code>` : dash}</td>
+              <td>${dest ? `<code>${esc(dest)}</code>` : dash}</td>
+              <td>${f.ptime_ms ? `<small>${esc(f.ptime_ms)} ms</small>` : dash}</td>
+              <td>${f.clock_domain ? `<span title="${esc(f.refclk || '')}">${esc(f.clock_domain)}</span>` : dash}</td>
+              <td>${f.direction ? `<small>${esc(f.direction)}</small>` : dash}</td>
+              <td>${status}</td>
+              <td><small>${formatRelativeTime(s.last_seen)}</small></td>
+            </tr>`;
+          }).join('');
+      const devices = (rav && rav.devices) || [];
+      devBody.innerHTML = devices.length === 0
+        ? `<tr><td colspan="5" class="empty-state">No RAVENNA device has been seen.</td></tr>`
+        : devices.map(d => {
+            const pr = d.presence || {};
+            const online = pr.lastOnline && !(pr.lastOffline && Date.parse(pr.lastOffline) > Date.parse(pr.lastOnline));
+            return `
+            <tr>
+              <td><code>${esc(d.topic.split('/').pop())}</code></td>
+              <td>${online ? `<span class="badge badge-ok">Online</span>` : `<span class="badge badge-offline">Offline</span>`}</td>
+              <td>${iso(pr.lastOnline)}</td>
+              <td>${iso(pr.lastOffline)}</td>
+              <td>${iso(pr.lastDiscovered)}</td>
+            </tr>`;
+          }).join('');
+    }
+
+    /* WHAT THE STREAMS DESCRIBE, beside what the wire carried. When the
+       sniffer hears nothing but the SDPs name a clock, the gap is the
+       network's (multicast not reaching this host), and the page says so. */
+    function renderSdpKnown(clocks, sessions, heardPtp, heardSap) {
+      const esc = escapeHtmlSafe;
+      const dash = '<small>—</small>';
+      const ptpBody = document.getElementById('ptp-sdp-body');
+      const sapBody = document.getElementById('sap-sdp-body');
+      if (!ptpBody || !sapBody) return;
+      clocks = clocks || []; sessions = sessions || [];
+      const noMcast = '⚠️ Described but not heard: this host receives no routable multicast '
+        + '(PTP 224.0.1.129, SAP 239.255.255.255). Check the switch — IGMP snooping with no querier '
+        + 'prunes exactly these groups.';
+      const pd = document.getElementById('ptp-diagnosis');
+      if (pd) pd.textContent = clocks.length && !(heardPtp || []).length ? noMcast : '';
+      const sd = document.getElementById('sap-diagnosis');
+      if (sd) sd.textContent = sessions.length && !(heardSap || []).length ? noMcast : '';
+
+      ptpBody.innerHTML = clocks.length === 0
+        ? `<tr><td colspan="6" class="empty-state">No stream has named a clock yet.</td></tr>`
+        : clocks.map(c => `
+          <tr>
+            <td><code>${esc(c.clock_identity)}</code></td>
+            <td><span class="badge badge-purple">Domain ${esc(c.domain)}</span></td>
+            <td><small>${esc(c.version)}</small></td>
+            <td>${(c.streams || []).map(s => `<small>${esc(s)}</small>`).join('<br>')}</td>
+            <td>${c.heard ? `<span class="badge badge-ok">Heard</span>` : `<span class="badge badge-orange">Not heard</span>`}</td>
+            <td><small>${formatRelativeTime(c.last_seen)}</small></td>
+          </tr>`).join('');
+
+      sapBody.innerHTML = sessions.length === 0
+        ? `<tr><td colspan="7" class="empty-state">No session description read yet.</td></tr>`
+        : sessions.map(s => {
+            const dest = s.destination ? `${s.destination}${s.rtp_port ? ':' + s.rtp_port : ''}` : null;
+            return `
+            <tr>
+              <td><strong>${esc(s.session)}</strong></td>
+              <td>${esc(s.host)}</td>
+              <td>${s.format ? `<code>${esc(s.format)}</code>` : dash}</td>
+              <td>${dest ? `<code>${esc(dest)}</code>` : dash}</td>
+              <td>${s.clock ? esc(s.clock) : dash}</td>
+              <td><small>${esc(s.via)}</small></td>
+              <td>${s.live ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Live</span>` : `<span class="badge badge-offline">Gone</span>`}</td>
+            </tr>`;
+          }).join('');
+    }
+
+    /* ── PTP: WHAT KIND, AND WHAT TIME. `detail` is read by the engine off a
+       clock's 1st packet of each type and every 100th after. */
+    const PTP_ACCURACY = { 0x20: '25 ns', 0x21: '100 ns', 0x22: '250 ns', 0x23: '1 µs', 0x24: '2.5 µs',
+      0x25: '10 µs', 0x26: '25 µs', 0x27: '100 µs', 0x28: '250 µs', 0x29: '1 ms', 0x2A: '2.5 ms',
+      0x2B: '10 ms', 0x2C: '25 ms', 0x2D: '100 ms', 0x2E: '250 ms', 0x2F: '1 s', 0x30: '10 s', 0x31: '>10 s', 0xFE: 'unknown' };
+    const PTP_TIME_SOURCE = { 0x10: 'atomic clock', 0x20: 'GPS/GNSS', 0x30: 'terrestrial radio', 0x39: 'serial time code',
+      0x40: 'PTP', 0x50: 'NTP', 0x60: 'hand set', 0x90: 'other', 0xA0: 'internal oscillator' };
+    const rate = (l) => l === null || l === undefined ? null
+      : l <= 0 ? `${Math.pow(2, -l)}/s` : `every ${Math.pow(2, l)} s`;
+    const hex2 = (n) => '0x' + Number(n).toString(16).padStart(2, '0');
+
+    function ptpProfileCell(c) {
+      const d = c.detail || {};
+      if (!d.profile) return '<small>—</small>';
+      const esc = escapeHtmlSafe;
+      const bits = [d.version_label, d.transport, d.subdomain ? `subdomain ${d.subdomain}` : null,
+        d.delay_mechanism, d.two_step ? 'two-step' : (d.version_label ? 'one-step' : null),
+        d.sync_log_interval !== null && d.sync_log_interval !== undefined ? `Sync ${rate(d.sync_log_interval)}` : null,
+        d.announce_log_interval !== null && d.announce_log_interval !== undefined ? `Announce ${rate(d.announce_log_interval)}` : null,
+        d.ptp_timescale ? 'PTP timescale (TAI)' : (d.announce ? 'ARB timescale' : null),
+      ].filter(Boolean).map(esc).join(' · ');
+      let gm = '';
+      if (d.announce) {
+        const a = d.announce;
+        gm = `GM ${esc(a.grandmaster)} · prio ${a.priority1}/${a.priority2} · class ${a.clock_class}`
+          + ` · accuracy ${esc(PTP_ACCURACY[a.clock_accuracy] || hex2(a.clock_accuracy))}`
+          + ` · source ${esc(PTP_TIME_SOURCE[a.time_source] || hex2(a.time_source))}`
+          + ` · steps ${a.steps_removed} · UTC offset ${a.utc_offset}s`;
+      } else if (d.v1_grandmaster) {
+        const g = d.v1_grandmaster;
+        gm = `GM ${esc(g.uuid)} · stratum ${g.stratum} · id ${esc(g.identifier)} · variance ${g.variance}`
+          + `${g.preferred ? ' · preferred' : ''}${g.boundary_clock ? ' · boundary clock' : ''}`;
+      }
+      const aes = d.aes67_compatible === true ? ' <span class="badge badge-ok" title="Sync and Announce rates inside AES67\'s permitted ranges">AES67-compatible</span>'
+        : d.aes67_compatible === false ? ' <span class="badge badge-orange">outside AES67 ranges</span>' : '';
+      const how = d.inferred_from ? `inferred from ${esc(d.inferred_from)}`
+        : d.checks ? `read in full ${d.checks}× (every 100th packet) · ${formatRelativeTime(d.checked_at)}` : '';
+      return `<strong>${esc(d.profile)}</strong>${aes}<div class="device-sub">${bits}</div>`
+        + (gm ? `<div class="device-sub">${gm}</div>` : '')
+        + (how ? `<div class="device-sub" style="opacity:.7">${how}</div>` : '');
+    }
+
+    // The clock's time now = what it said + how long ago it said it.
+    function ptpNow(t) {
+      const elapsedMs = Date.now() - t.received_at_ms;
+      const totalNs = BigInt(t.seconds) * 1000000000n + BigInt(t.nanoseconds) + BigInt(Math.round(elapsedMs * 1e6));
+      return { secs: totalNs / 1000000000n, ns: Number(totalNs % 1000000000n) };
+    }
+    function ptpTimeCell(c) {
+      const t = (c.detail || {}).time;
+      if (!t) return '<small>—</small>';
+      const key = escapeAttr(`${c.clock_identity}|${c.domain}|${c.version}`);
+      window.__ptpTimes = window.__ptpTimes || {};
+      window.__ptpTimes[key] = { t, c };
+      return `<code class="ptp-clock xlink" data-ptp="${key}" title="PTP time — click for the breakdown">…</code>`
+        + `<div class="device-sub">from ${escapeHtmlSafe(t.from)}</div>`;
+    }
+    function tickPtpClocks() {
+      document.querySelectorAll('.ptp-clock[data-ptp]').forEach(el => {
+        const e = (window.__ptpTimes || {})[el.dataset.ptp];
+        if (!e) return;
+        const n = ptpNow(e.t);
+        el.textContent = `${n.secs}.${String(Math.floor(n.ns / 1e6)).padStart(3, '0')} s`;
+      });
+      const ov = document.getElementById('ptp-time-overlay');
+      if (ov && ov.dataset.ptp) fillPtpOverlay(ov.dataset.ptp);
+    }
+    setInterval(tickPtpClocks, 100);
+
+    // YYYY-MM-DD HH:MM:SS.nnnnnnnnn of a seconds count since 1970-01-01.
+    function ymdhms(secs, ns) {
+      const d = new Date(Number(secs) * 1000);
+      const p = (n, w = 2) => String(n).padStart(w, '0');
+      return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} `
+        + `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}.${p(ns, 9)}`;
+    }
+    function elapsedBreakdown(secs) {
+      const s = Number(secs);
+      const days = Math.floor(s / 86400), r = s % 86400;
+      const p = (n) => String(n).padStart(2, '0');
+      return `${days.toLocaleString()} d ${p(Math.floor(r / 3600))}:${p(Math.floor(r % 3600 / 60))}:${p(r % 60)}`;
+    }
+    function fillPtpOverlay(key) {
+      const ov = document.getElementById('ptp-time-overlay');
+      const e = (window.__ptpTimes || {})[key];
+      if (!ov || !e) return;
+      const d = e.c.detail || {};
+      const n = ptpNow(e.t);
+      const utcOff = d.announce ? d.announce.utc_offset : (d.v1_grandmaster ? d.v1_grandmaster.utc_offset : 0);
+      const utcSecs = n.secs - BigInt(utcOff || 0);
+      const hostMs = Date.now();
+      const clockMs = Number(n.secs) * 1000 + n.ns / 1e6;
+      const diff = (clockMs - hostMs) / 1000;
+      const diffTxt = Math.abs(diff) < 86400 ? `${diff.toFixed(3)} s` : `${(diff / 86400).toFixed(2)} days`;
+      const scale = d.ptp_timescale ? 'PTP timescale (TAI)' : (d.announce ? 'ARB (arbitrary) timescale' : 'timescale not announced');
+      ov.querySelector('.ptp-ov-body').innerHTML = `
+        <div class="ptp-ov-row"><span>Clock</span><code>${escapeHtmlSafe(e.c.clock_identity)}</code></div>
+        <div class="ptp-ov-row"><span>Profile</span><b>${escapeHtmlSafe(d.profile || '—')}</b></div>
+        <div class="ptp-ov-row"><span>Counter</span><code>${n.secs}.${String(n.ns).padStart(9, '0')} s</code></div>
+        <div class="ptp-ov-row"><span>Since epoch</span><code>${elapsedBreakdown(n.secs)}</code></div>
+        <div class="ptp-ov-row"><span>PTP date (${escapeHtmlSafe(scale)})</span><code class="ptp-ov-big">${ymdhms(n.secs, n.ns)}</code></div>
+        <div class="ptp-ov-row"><span>UTC (offset ${utcOff || 0} s${d.utc_offset_valid ? ', valid' : ''})</span><code class="ptp-ov-big">${ymdhms(utcSecs, n.ns)}</code></div>
+        <div class="ptp-ov-row"><span>This host (UTC)</span><code>${ymdhms(BigInt(Math.floor(hostMs / 1000)), (hostMs % 1000) * 1e6)}</code></div>
+        <div class="ptp-ov-row"><span>Clock − host</span><code>${diffTxt}</code></div>
+        <div class="ptp-ov-note">Read from a ${escapeHtmlSafe(e.t.from)} ${formatRelativeTime(Math.floor(e.t.received_at_ms / 1000))},
+          ticked forward on this page. ${Math.abs(diff) > 3600 ? 'The clock is far from real time — a free-running grandmaster counts from wherever it started.' : ''}</div>`;
+    }
+    document.addEventListener('click', (ev) => {
+      const el = ev.target.closest && ev.target.closest('.ptp-clock[data-ptp]');
+      const ov = document.getElementById('ptp-time-overlay');
+      if (el && ov) { ov.dataset.ptp = el.dataset.ptp; fillPtpOverlay(el.dataset.ptp); ov.hidden = false; return; }
+      if (ov && !ov.hidden && (ev.target === ov || (ev.target.closest && ev.target.closest('.ptp-ov-close')))) { ov.hidden = true; ov.dataset.ptp = ''; }
+    });
+    document.addEventListener('keydown', (ev) => {
+      const ov = document.getElementById('ptp-time-overlay');
+      if (ev.key === 'Escape' && ov && !ov.hidden) { ov.hidden = true; ov.dataset.ptp = ''; }
+    });
+
+    /* TAB COUNT TRENDS. Every refresh, each tab count is compared with what
+       it read last time: up → green ▲, down → red ▼. `a/b` counts (Serial,
+       PTP, SAP, plugins) compare the first number, then the second. The arrow
+       stays TREND_HOLD_MS after the move, then fades, so it marks a change
+       rather than a state. The first reading sets the baseline; no arrows. */
+    const TREND_HOLD_MS = 30000;
+    const trendPrev = new Map();
+    function trendValue(text) {
+      return String(text).split('/').map(x => parseFloat(x)).filter(n => !isNaN(n));
+    }
+    function markTabTrends() {
+      const now = Date.now();
+      document.querySelectorAll('.tab-count[id]').forEach(el => {
+        const cur = trendValue(el.textContent);
+        const prev = trendPrev.get(el.id);
+        trendPrev.set(el.id, cur);
+        let arrow = el.previousElementSibling && el.previousElementSibling.classList.contains('tab-trend')
+          ? el.previousElementSibling : null;
+        let dir = 0;
+        if (prev) {
+          for (let i = 0; i < Math.max(cur.length, prev.length) && dir === 0; i++) {
+            dir = Math.sign((cur[i] ?? 0) - (prev[i] ?? 0));
+          }
+        }
+        if (dir !== 0) {
+          if (!arrow) {
+            arrow = document.createElement('span');
+            arrow.className = 'tab-trend';
+            el.parentNode.insertBefore(arrow, el);
+          }
+          arrow.textContent = dir > 0 ? '▲' : '▼';
+          arrow.className = 'tab-trend ' + (dir > 0 ? 'up' : 'down');
+          arrow.title = `${prev.join('/')} → ${cur.join('/')}`;
+          arrow.dataset.at = now;
+        } else if (arrow && now - Number(arrow.dataset.at || 0) > TREND_HOLD_MS) {
+          arrow.classList.add('fade');
+        }
+      });
+    }
+
     function renderSerial(serial) {
       const portsBody = document.getElementById('serial-ports-body');
       const usbBody = document.getElementById('serial-usb-body');
@@ -3305,11 +3889,19 @@
             const socket = d.is_root_hub ? `bus ${d.bus}` : `${'&nbsp;&nbsp;'.repeat(depth - 1)}${esc(d.sysfs_id)}`;
             const drivers = [...new Set((d.interfaces || []).map(i => i.driver).filter(Boolean))];
             const ttys = (d.tty_ports || []).map(t => `<span class="badge badge-ok">${esc(t)}</span>`).join(' ');
+            /* WHAT IT IS, when it said so. A USB class is only "Application-
+               Specific"; the VISA agent asked the box itself, over its usbtmc
+               node, and filed the answer under this same vendor:product:serial
+               key — so the row says "Spectrum · N9340B", with its links. */
+            const inst = usbInstrument(d);
+            const what = inst
+              ? `<span class="badge badge-accent">${esc(inst.identity.family || 'Instrument')}</span> <small>${esc(inst.identity.model || '')}</small> ${visaLinks(inst.identity, inst.identity.resource || '')}`
+              : `<small>${esc(d.class_name)}</small>`;
             return `
             <tr>
               <td><code>${socket}</code></td>
               <td>${d.is_hub ? '🔀 ' : ''}${esc(title)}</td>
-              <td><small>${esc(d.class_name)}</small></td>
+              <td>${what}</td>
               <td><code>${esc(d.vendor_id)}:${esc(d.product_id)}</code></td>
               <td>${or(d.is_root_hub ? null : d.serial)}</td>
               <td>${speed(d.speed_mbps)}</td>
@@ -3318,6 +3910,16 @@
               <td><small>${formatRelativeTime(d.first_seen)}</small></td>
             </tr>`;
           }).join('');
+    }
+
+    /* The identified VISA instrument behind one USB device, if the agent found
+       one: matched on `vendor:product:serial`, the key both tables share. */
+    function usbInstrument(d) {
+      const key = String(d.key || '').toLowerCase();
+      if (!key) return null;
+      return (currentData.roster || []).find(r => r.identity
+        && /^USB/i.test(r.identity.resource || '')
+        && String(r.address || '').toLowerCase() === key) || null;
     }
 
     function renderEvents(events) {

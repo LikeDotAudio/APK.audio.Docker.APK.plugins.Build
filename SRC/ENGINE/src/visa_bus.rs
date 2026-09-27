@@ -8,11 +8,14 @@
 //! sets of bytes on one instrument's line — and the bench's 34401As beep an
 //! error for every line they cannot parse. The hunter asks; the engine reads.
 //!
-//! ONLY `ASRL` RESOURCES. The engine probes the LAN itself, so a TCPIP document
-//! here would be a second row for an instrument it already has. Serial is the
-//! one transport it cannot reach, and the reason this file exists: four meters
-//! answered `*IDN?` on the bus and the Discovered VISA tab still showed two
-//! generators.
+//! ONLY `ASRL` AND `USB` RESOURCES. The engine probes the LAN itself, so a
+//! TCPIP document here would be a second row for an instrument it already has.
+//! The local buses are the ones it cannot reach, and the reason this file
+//! exists: four meters answered `*IDN?` on the bus and the Discovered VISA tab
+//! still showed two generators. A USB instrument (`USB0::0x0957::0xFFEF::
+//! CN03480580::INSTR`, the kernel's usbtmc) is filed under the same
+//! `vendor:product:serial` key the Serial tab's USB list uses, so the two
+//! tables name one box the same way.
 //!
 //! THE TOPIC: `APK.audio/System/Protocols/visa/Device/{type}/{model}/Dev{n}` —
 //! retained JSON, restated every pass. An empty retained payload is the
@@ -52,7 +55,8 @@ pub fn classify(topic: &str, payload: &[u8]) -> Option<VisaBusMsg> {
             .unwrap_or_default()
     };
     let resource = text("resource");
-    if !resource.starts_with("ASRL") {
+    let usb = usb_key(&resource);
+    if !resource.starts_with("ASRL") && usb.is_none() {
         return None;
     }
     // Only an identity is an instrument. A mute port is the Serial tab's to
@@ -60,8 +64,9 @@ pub fn classify(topic: &str, payload: &[u8]) -> Option<VisaBusMsg> {
     if text("raw_idn").is_empty() {
         return None;
     }
-    let port = match text("port") {
-        p if !p.is_empty() => p,
+    let port = match (text("port"), &usb) {
+        (p, _) if !p.is_empty() => p,
+        (_, Some(key)) => key.clone(),
         _ => resource.trim_start_matches("ASRL").trim_end_matches("::INSTR").to_string(),
     };
     let verified_at = doc.get("verified_at").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -73,7 +78,11 @@ pub fn classify(topic: &str, payload: &[u8]) -> Option<VisaBusMsg> {
         DiscoveredDevice {
             // The adapter serial, not the instrument's: every 34401A on this
             // bench says serial `0`, and the cable is what tells them apart.
-            id: if usb_serial.is_empty() { resource.clone() } else { format!("usb:{usb_serial}") },
+            id: match (&usb, usb_serial.is_empty()) {
+                (Some(key), _) => format!("usbtmc:{key}"),
+                (None, false) => format!("usb:{usb_serial}"),
+                (None, true) => resource.clone(),
+            },
             ip: port,
             port: 0,
             protocol: "visa".to_string(),
@@ -92,6 +101,26 @@ pub fn classify(topic: &str, payload: &[u8]) -> Option<VisaBusMsg> {
             identified_at: verified_at,
         },
     ))
+}
+
+/// `USB0::0x0957::0xFFEF::CN03480580::INSTR` → `0957:ffef:CN03480580` — the
+/// Serial tab's key for the same device (serial as the device reports it).
+pub fn usb_key(resource: &str) -> Option<String> {
+    let parts: Vec<&str> = resource.trim().split("::").collect();
+    if parts.len() < 4 || !parts[0].to_ascii_uppercase().starts_with("USB") {
+        return None;
+    }
+    let hex = |s: &str| {
+        let s = s.trim();
+        let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+        u16::from_str_radix(s, 16).ok().map(|v| format!("{v:04x}"))
+    };
+    let mut key = format!("{}:{}", hex(parts[1])?, hex(parts[2])?);
+    if parts.len() >= 5 && !parts[3].trim().is_empty() {
+        key.push(':');
+        key.push_str(parts[3].trim());
+    }
+    Some(key)
 }
 
 #[cfg(test)]
@@ -123,6 +152,17 @@ mod tests {
         let mute = br#"{"resource":"ASRL/dev/ttyS0::INSTR","status":"unidentified","raw_idn":""}"#;
         assert!(classify(T, mute).is_none());
         assert!(classify("APK.audio/System/Protocols/ping/Device/x", DOC).is_none());
+    }
+
+    #[test]
+    fn a_usb_instrument_is_read_with_its_usb_key_as_its_address() {
+        let doc = br#"{"resource":"USB0::0x0957::0xFFEF::CN03480580::INSTR","status":"identified",
+            "model":"N9340B","manufacturer":"Keysight Technologies","serial":"CN03480580",
+            "raw_idn":"Keysight Technologies,N9340B,CN03480580,A.02.07","connected":1,"verified_at":5}"#;
+        let Some(VisaBusMsg::Seen(_, d)) = classify(T, doc) else { panic!() };
+        assert_eq!(d.ip, "0957:ffef:CN03480580");
+        assert_eq!(d.id, "usbtmc:0957:ffef:CN03480580");
+        assert!(d.is_online);
     }
 
     #[test]

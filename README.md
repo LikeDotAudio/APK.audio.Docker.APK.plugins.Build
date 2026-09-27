@@ -4,8 +4,8 @@ The shared plugin image, and the one place every plugin container is started fro
 
 | | |
 |---|---|
-| **Recipe** | `Docker/Dockerfile` (targets `plugins`, `plugins-python`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `APK:plugin:*` stack) |
-| **Images** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`; `apk-plugins-python:local` — the same plus python3, paho-mqtt, psutil, pyserial, pyvisa and the two monitor probes |
+| **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `APK:plugin:*` stack) |
+| **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest |
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml`, `SRC/Cargo.lock` and `SRC/RUNNER` (`apk-plugin-runner`); the members are each stack's own `SRC/`, plus `<repo>/contracts` |
 | **Build context** | repo root — trimmed by `<repo>/.dockerignore`, the only ignore file a repo-root context reads with the legacy builder this bench has |
 | **Capabilities** | file caps on `apk-milan` (net_raw, net_admin) and `apk-ptp` (net_raw, net_bind_service) and on nothing else |
@@ -56,7 +56,7 @@ PLAN-3316.01.
 xdg-open http://127.0.0.1:8120/
 
 # Query status JSON snapshot via CLI
-curl -s http://127.0.0.1:8120/api/status | python3 -m json.tool
+curl -s http://127.0.0.1:8120/api/status | jq .
 
 # Trigger an immediate active network sweep
 curl -s -X POST http://127.0.0.1:8120/api/scan

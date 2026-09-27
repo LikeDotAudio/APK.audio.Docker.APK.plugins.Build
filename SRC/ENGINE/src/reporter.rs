@@ -4,7 +4,8 @@
 
 use rumqttc::{Client, Connection, LastWill, MqttOptions, QoS};
 use serde_json::json;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::state::iso_now;
 
 pub struct Reporter {
     client: Client,
@@ -54,62 +55,6 @@ const COUNTER_FIELDS: [&str; 17] = [
 /// joins late hears them without waiting for the network to change.
 const COUNTER_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn iso_now() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    // RFC 3339 UTC representation
-    let secs_per_day = 86400;
-    let days = now / secs_per_day;
-    let rem_secs = now % secs_per_day;
-    let hours = rem_secs / 3600;
-    let minutes = (rem_secs % 3600) / 60;
-    let seconds = rem_secs % 60;
-
-    // Approximate date calculation for standard timestamps
-    let mut year = 1970;
-    let mut d = days;
-    loop {
-        let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-        let days_in_year = if leap { 366 } else { 365 };
-        if d < days_in_year {
-            break;
-        }
-        d -= days_in_year;
-        year += 1;
-    }
-    let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-    let days_in_month = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut month = 1;
-    for &dim in &days_in_month {
-        if d < dim {
-            break;
-        }
-        d -= dim;
-        month += 1;
-    }
-    let day = d + 1;
-
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
-        year, month, day, hours, minutes, seconds
-    )
-}
-
 /// The VISA hunter's rescan trigger. Published (payload `1`, not retained)
 /// when "Sweep Network Now" revokes all trust.
 pub const VISA_RESCAN_TOPIC: &str = "APK.audio/System/Protocols/visa/Device/Rescan";
@@ -137,6 +82,10 @@ impl Reporter {
         let mut opts = MqttOptions::new("apk-discovery-engine", host, port);
         opts.set_keep_alive(std::time::Duration::from_secs(15));
         opts.set_clean_session(true);
+        // 1 MiB, not rumqttc's 10 KiB default: the engine now reads every
+        // plugin's device tree (capture.rs), and one Dante snapshot or SAP
+        // document over the limit would drop the whole connection.
+        opts.set_max_packet_size(1 << 20, 1 << 20);
 
         // Nobody was watching the watcher: the retained engine status said
         // "online" forever, including after the engine died. The broker now

@@ -1,7 +1,7 @@
 # discovery — the discovery engine and plugin image, and every plugin container by node role.
 #     docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' --profile build build
 #     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
-#     curl -s http://127.0.0.1:8120/status | python3 -m json.tool
+#     curl -s http://127.0.0.1:8120/status | jq .
 #     xdg-open http://127.0.0.1:8120/           # Visual discovery status & equipment dashboard
 #
 # A TERMINAL NODE DECLARES ITS ROLE, NOT ITS PLUGINS (audit §10.3). The roles:
@@ -26,36 +26,37 @@ name: apk-audio
 
 # One file per container, one folder per file, at the pod root.
 include:
-  - path: "../../plugin/plugin:DANTE/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:RAVENNA/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:SAP/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:DNSSD/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:PRINTERS/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:NMOS/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:NMOS_CONTROL/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:APPLETV/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:CHROMECAST/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:PLAYSTATION/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:MILAN/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:PING/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:PTP/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:SOUNDCARD_IN/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:SOUNDCARD_OUT/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:NETBOX/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:NETGEAR/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:TRENDNET/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:OSC/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:MIDI/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:AES67/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:AES70/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:DESKTOP_MONITOR/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:SPACENAVIGATOR/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:SERIAL_COM/Docker/docker-compose.yml"
-  - path: "../../plugin/plugin:VISA/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:DANTE/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:RAVENNA/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:SAP/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:DNSSD/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:PRINTERS/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:NMOS/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:NMOS_CONTROL/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:APPLETV/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:CHROMECAST/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:PLAYSTATION/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:MILAN/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:PING/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:PTP/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:SOUNDCARD_IN/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:SOUNDCARD_OUT/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:NETBOX/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:NETGEAR/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:TRENDNET/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:SNMP/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:OSC/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:MIDI/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:AES67/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:AES70/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:DESKTOP_MONITOR/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:SPACENAVIGATOR/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:SERIAL_COM/Docker/docker-compose.yml"
+  - path: "../../plugin/PLUGIN:VISA/Docker/docker-compose.yml"
 
 services:
   # BUILD-ONLY entries, behind a profile nothing runs by role: they exist so
-  # `--profile build build` produces both images once, without starting a
+  # `--profile build build` produces the image once, without starting a
   # container. The plugin stacks also carry the build (via plugin-base.yml), so
   # an `up --build` of one stack alone still works — it just hits this cache.
   plugins-image:
@@ -64,15 +65,6 @@ services:
       dockerfile: "PODS/POD:THICK/discovery/Docker/Dockerfile"   # relative to the context
       target: plugins
     image: apk-plugins:local
-    profiles: [build]
-    command: ["true"]
-
-  plugins-python-image:
-    build:
-      context: "../../../.."
-      dockerfile: "PODS/POD:THICK/discovery/Docker/Dockerfile"
-      target: plugins-python
-    image: apk-plugins-python:local
     profiles: [build]
     command: ["true"]
 
@@ -116,6 +108,10 @@ services:
     environment:
       APK_DEV_ROOT: /host-dev
       APK_DISCOVERY_HTTP_PORT: ${APK_DISCOVERY_HTTP_PORT:-8120}
+      # Where the OS API answers, for the VISA tab's Spec · Status · GUI links.
+      # `{host}` is the browser's own host; the port is the portal's, the same
+      # ${PORT} the storage stack publishes it on — one setting, not two.
+      APK_OS_URL: ${APK_OS_URL:-http://{host}:${PORT:-8080}}
       # Silence past this and a discovered thing is dead: erased from the
       # retained tree, and its plugin container executed if it was the last
       # source that plugin was serving.

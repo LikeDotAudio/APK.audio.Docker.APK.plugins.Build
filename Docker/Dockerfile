@@ -10,7 +10,7 @@
 #    `docker build` is the legacy builder, which reads the context root only.
 #    That is also why nothing below uses `RUN --mount` or a named context.
 #
-# ONE BUILDER, TWO RUNTIMES, TWENTY-ODD SERVICES (audit §10.3, PLAN-3316.01).
+# ONE BUILDER, ONE RUNTIME, TWENTY-ODD SERVICES (audit §10.3, PLAN-3316.01).
 # Each plugin stack at the pod root (APK:plugin:DANTE, APK:plugin:MILAN, …) runs
 # one binary out of the image built here; none of them has a Dockerfile of its
 # own, because twenty Rust builds of one lockfile is nineteen too many. Each
@@ -63,30 +63,33 @@ COPY ["PODS/POD:THICK/LIBRARY/lib:BENCH/SRC",         "./PODS/POD:THICK/LIBRARY/
 COPY ["PODS/POD:THICK/INSTRUMENTS",                     "./PODS/POD:THICK/INSTRUMENTS"]
 COPY ["PODS/POD:THICK/DATA/data:ESP32/SRC",        "./PODS/POD:THICK/DATA/data:ESP32/SRC"]
 COPY ["PODS/POD:THICK/DATA/data:NETWORK/SRC",      "./PODS/POD:THICK/DATA/data:NETWORK/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:AES67/SRC",      "./PODS/POD:THICK/plugin/plugin:AES67/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:AES70/SRC",      "./PODS/POD:THICK/plugin/plugin:AES70/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:DANTE/SRC",      "./PODS/POD:THICK/plugin/plugin:DANTE/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:MILAN/SRC",      "./PODS/POD:THICK/plugin/plugin:MILAN/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:PING/SRC",       "./PODS/POD:THICK/plugin/plugin:PING/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:SOUNDCARD_IN/SRC",  "./PODS/POD:THICK/plugin/plugin:SOUNDCARD_IN/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:SOUNDCARD_OUT/SRC", "./PODS/POD:THICK/plugin/plugin:SOUNDCARD_OUT/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:PTP/SRC",        "./PODS/POD:THICK/plugin/plugin:PTP/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:DNSSD/SRC",      "./PODS/POD:THICK/plugin/plugin:DNSSD/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:PRINTERS/SRC",   "./PODS/POD:THICK/plugin/plugin:PRINTERS/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:RAVENNA/SRC",    "./PODS/POD:THICK/plugin/plugin:RAVENNA/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:SAP/SRC",        "./PODS/POD:THICK/plugin/plugin:SAP/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:APPLETV/SRC",    "./PODS/POD:THICK/plugin/plugin:APPLETV/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:CHROMECAST/SRC", "./PODS/POD:THICK/plugin/plugin:CHROMECAST/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:PLAYSTATION/SRC", "./PODS/POD:THICK/plugin/plugin:PLAYSTATION/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:NETBOX/SRC",     "./PODS/POD:THICK/plugin/plugin:NETBOX/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:NETGEAR/SRC",    "./PODS/POD:THICK/plugin/plugin:NETGEAR/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:TRENDNET/SRC",   "./PODS/POD:THICK/plugin/plugin:TRENDNET/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:MIDI/SRC",       "./PODS/POD:THICK/plugin/plugin:MIDI/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:NMOS/SRC",       "./PODS/POD:THICK/plugin/plugin:NMOS/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:NMOS_CONTROL/SRC", "./PODS/POD:THICK/plugin/plugin:NMOS_CONTROL/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:OSC/SRC",        "./PODS/POD:THICK/plugin/plugin:OSC/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:SQL/SRC",        "./PODS/POD:THICK/plugin/plugin:SQL/SRC"]
-COPY ["PODS/POD:THICK/plugin/plugin:VISA/SRC",       "./PODS/POD:THICK/plugin/plugin:VISA/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:AES67/SRC",      "./PODS/POD:THICK/plugin/PLUGIN:AES67/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:AES70/SRC",      "./PODS/POD:THICK/plugin/PLUGIN:AES70/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:DANTE/SRC",      "./PODS/POD:THICK/plugin/PLUGIN:DANTE/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:MILAN/SRC",      "./PODS/POD:THICK/plugin/PLUGIN:MILAN/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:PING/SRC",       "./PODS/POD:THICK/plugin/PLUGIN:PING/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:SOUNDCARD_IN/SRC",  "./PODS/POD:THICK/plugin/PLUGIN:SOUNDCARD_IN/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:SOUNDCARD_OUT/SRC", "./PODS/POD:THICK/plugin/PLUGIN:SOUNDCARD_OUT/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:PTP/SRC",        "./PODS/POD:THICK/plugin/PLUGIN:PTP/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:DNSSD/SRC",      "./PODS/POD:THICK/plugin/PLUGIN:DNSSD/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:PRINTERS/SRC",   "./PODS/POD:THICK/plugin/PLUGIN:PRINTERS/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:RAVENNA/SRC",    "./PODS/POD:THICK/plugin/PLUGIN:RAVENNA/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:SAP/SRC",        "./PODS/POD:THICK/plugin/PLUGIN:SAP/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:APPLETV/SRC",    "./PODS/POD:THICK/plugin/PLUGIN:APPLETV/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:CHROMECAST/SRC", "./PODS/POD:THICK/plugin/PLUGIN:CHROMECAST/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:PLAYSTATION/SRC", "./PODS/POD:THICK/plugin/PLUGIN:PLAYSTATION/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:NETBOX/SRC",     "./PODS/POD:THICK/plugin/PLUGIN:NETBOX/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:NETGEAR/SRC",    "./PODS/POD:THICK/plugin/PLUGIN:NETGEAR/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:TRENDNET/SRC",   "./PODS/POD:THICK/plugin/PLUGIN:TRENDNET/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:MIDI/SRC",       "./PODS/POD:THICK/plugin/PLUGIN:MIDI/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:NMOS/SRC",       "./PODS/POD:THICK/plugin/PLUGIN:NMOS/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:NMOS_CONTROL/SRC", "./PODS/POD:THICK/plugin/PLUGIN:NMOS_CONTROL/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:OSC/SRC",        "./PODS/POD:THICK/plugin/PLUGIN:OSC/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:SQL/SRC",        "./PODS/POD:THICK/plugin/PLUGIN:SQL/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:VISA/SRC",       "./PODS/POD:THICK/plugin/PLUGIN:VISA/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:DESKTOP_MONITOR/SRC", "./PODS/POD:THICK/plugin/PLUGIN:DESKTOP_MONITOR/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:SERIAL_COM/SRC", "./PODS/POD:THICK/plugin/PLUGIN:SERIAL_COM/SRC"]
+COPY ["PODS/POD:THICK/plugin/PLUGIN:SPACENAVIGATOR/SRC", "./PODS/POD:THICK/plugin/PLUGIN:SPACENAVIGATOR/SRC"]
 # Last, because it is the one that names all the others: the workspace
 # manifest, the lockfile and RUNNER (apk-plugin-runner).
 COPY ["PODS/POD:THICK/discovery/SRC",                    "./PODS/POD:THICK/discovery/SRC"]
@@ -152,61 +155,15 @@ RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
 RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 && chown -R 1000:1000 /var/lib/apkaudio
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 
-USER 1000:1000
-WORKDIR /var/lib/apkaudio
-
-# ---------- plugins-python: the Rust runtime plus the Python probes ----------
-# desktop-monitor and spacenavigator run from here (APK:plugin:DESKTOP_MONITOR,
-# APK:plugin:SPACENAVIGATOR) and serial_com (APK:plugin:SERIAL_COM, was RS232);
-# and `apk-visa` (plugin:VISA, PLAN-3316.01 step 6.6), a Rust binary whose
-# probe and write are `python3 -c` programs over pyvisa — so it runs HERE.
-FROM plugins AS plugins-python
-USER root
-# DEBIAN'S PACKAGES, NOT `pip install -r APK:PODS/requirements.txt`. That file
-# carries python-rtmidi, which compiles C++ against ALSA headers this slim image
-# does not have, and five test-harness libraries no container runs. The probes
-# import paho-mqtt (<3, which bookworm's 1.6 is), psutil and — for serial
-# instruments later — pyserial; pyvisa and pyvisa-py are pure Python and not
-# packaged by bookworm, so those two alone come from pip, at the bounds that
-# file sets, so this image cannot drift from the node that talks to the same
-# instruments. The bounds are QUOTED: `>` in shell form is a redirection.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 python3-pip python3-paho-mqtt python3-psutil python3-serial \
-    && pip3 install --no-cache-dir --break-system-packages 'pyvisa>=1.11' 'pyvisa-py>=0.5' \
-    && apt-get purge -y python3-pip && apt-get autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
-
-# THE PROBES AT THE SHAPE THEY RESOLVE THEIR NEIGHBOURS BY. Each computes
-# NODE_ROOT as two levels above its own folder, then reads
-# <NODE_ROOT>/Storage:MQTT/config.ini (the master overlay) and imports
-# <NODE_ROOT>/Baremetal:Manager/mqtt_broker_discovery.py. The node image lands
-# them at /app/BareMetal for the same reason; this is that layout, and only the
-# three things the probes open — not the node's whole manager tree.
-# The in-image folder names are the old PROBES layout on purpose: the compose
-# files' working_dir and the probes' own NODE_ROOT arithmetic both use them.
 # THE BENCH'S SHEETS AND VOCABULARY, NOT THE WHOLE LIBRARY: `apk-visa` reads
 # each model's `<Model>.gui` (the `declared` block) and `<Model>.komand` (the
 # SCPI an `on_connect` names) — 2 MB of the library's 57 MB, which is mostly
 # captures and datasheets. Picked in the build stage, which already holds it.
 COPY --from=bench /bench/ /opt/apk/Instruments/
 ENV APK_INSTRUMENTS_DIR=/opt/apk/Instruments
-COPY ["PODS/POD:THICK/plugin/plugin:DESKTOP_MONITOR/SRC", "/opt/apk/BareMetal/Monitor Probes/Linux Desktop Monitor"]
-COPY ["PODS/POD:THICK/plugin/plugin:SPACENAVIGATOR/SRC", "/opt/apk/BareMetal/Monitor Probes/SpaceNavigator"]
-# SERIAL_COM: the headless watcher and the config.ini SERIAL.py writes its
-# aliases into. SERIAL.py itself comes along (it is in SRC/) but is not run.
-COPY ["PODS/POD:THICK/plugin/plugin:SERIAL_COM/SRC", "/opt/apk/BareMetal/Monitor Probes/SERIAL_COM"]
-COPY ["PODS/POD:THICK/BareMetal/SRC/Baremetal:Manager/mqtt_broker_discovery.py", "/opt/apk/BareMetal/Baremetal:Manager/mqtt_broker_discovery.py"]
-# `incoming/api` for the probes — the Python half of apk-plugin-runner's api.rs.
-# BESIDE mqtt_broker_discovery.py DELIBERATELY: that is the directory every probe
-# already puts on sys.path with its own two-levels-up arithmetic, so a probe
-# imports this with no new path dance to get wrong. See RUNNER/python/ for why
-# the shape is shared rather than copied into each probe.
-COPY ["PODS/POD:THICK/discovery/SRC/RUNNER/python/apk_plugin_api.py", "/opt/apk/BareMetal/Baremetal:Manager/apk_plugin_api.py"]
-COPY ["PODS/POD:databus/DATABUS:agent:MQTT/config.ini", "/opt/apk/BareMetal/Storage:MQTT/config.ini"]
-# A read-only root: no .pyc written beside the sources, which would fail anyway.
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-USER 1000:1000
 
-# NO IMAGE STAMP IN HERE: an ARG invalidates every layer after it, and in a
-# multi-stage file that is the pip layer too. The runner publishes
+USER 1000:1000
+WORKDIR /var/lib/apkaudio
+
+# NO IMAGE STAMP IN HERE: an ARG invalidates every layer after it. The runner publishes
 # APK_IMAGE_REV from the ENVIRONMENT instead, which the compose base passes.

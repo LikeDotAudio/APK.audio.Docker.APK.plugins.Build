@@ -257,6 +257,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-desktop-monitor"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "libc",
+ "rumqttc",
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-dnssd"
 version = "0.1.0"
 dependencies = [
@@ -500,6 +511,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-serial-com"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "rumqttc",
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-smpte2138"
 version = "0.1.0"
 dependencies = [
@@ -537,6 +558,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-spacenavigator"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "libc",
+ "rumqttc",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "apkaudio-sql"
 version = "0.1.0"
 dependencies = [
@@ -567,6 +600,7 @@ dependencies = [
  "apkaudio-bench",
  "apkaudio-contracts",
  "futures",
+ "libc",
  "mdns-sd",
  "pyo3",
  "regex",

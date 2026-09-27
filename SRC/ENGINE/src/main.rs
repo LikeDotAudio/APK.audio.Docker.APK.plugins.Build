@@ -15,6 +15,10 @@ mod reporter;
 mod sap;
 mod serial;
 mod visa_bus;
+mod midi_bus;
+mod ravenna_bus;
+mod ptp_bus;
+mod capture;
 pub mod scanner;
 pub mod state;
 
@@ -44,12 +48,47 @@ pub enum DiscoveryMsg {
     Ping(ping::PingSeen),
     /// Read back off the bus: a serial instrument the VISA agent identified.
     VisaBus(visa_bus::VisaBusMsg),
+    /// Read back off the bus: a MIDI port attribute or presence document.
+    MidiBus(midi_bus::MidiBusMsg),
+    /// Read back off the bus: a RAVENNA stream field or presence document.
+    RavennaBus(ravenna_bus::RavennaBusMsg),
+    /// Read back off the bus: one attribute of a clock Plugin-PTP heard.
+    PtpBus(ptp_bus::PtpLeaf),
+    /// Read back off the bus: any plugin device-tree topic or presence doc,
+    /// for the capture points (`capture.rs`). (topic, payload, retained)
+    Capture(String, Vec<u8>, bool),
     /// One sysfs reading of this machine's USB bus and serial ports.
     Serial(serial::SerialScan),
     /// "Sweep Network Now" revoked all trust; the scanner has reset this many
     /// records. The VISA hunter is asked to do the same.
     TrustRevoked(usize),
     Tick,
+}
+
+/// Epoch seconds the broker connection last came up; 0 while it is down.
+/// The idle reaper reads it: a plugin proves it is serving by what it says on
+/// the bus, so with no bus every plugin looks idle — and on 2026-09-26 an
+/// outage stopped RAVENNA and MIDI while both were serving.
+static BUS_UP_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How long the bus must be back before quiet counts as idle again: time for
+/// every plugin to reconnect and restate (RAVENNA's cycle is 30 s).
+const BUS_GRACE_SECS: u64 = 120;
+
+/// Every ALSA raw-MIDI device the kernel has, from sysfs — `midiC4D0` is card
+/// 4, device 0. What raises Plugin-MIDI for a USB keyboard, which never says
+/// anything on mDNS. Read, never opened.
+fn midi_devices_present() -> Vec<String> {
+    let root = std::env::var("APK_SYS_SOUND").unwrap_or_else(|_| "/sys/class/sound".to_string());
+    let mut found: Vec<String> = std::fs::read_dir(root)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with("midiC"))
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
 }
 
 pub fn update_health_stamp() {
@@ -176,6 +215,7 @@ fn main() {
             for notification in connection.iter() {
                 match notification {
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
+                        BUS_UP_SINCE.store(state::now_secs(), std::sync::atomic::Ordering::Relaxed);
                         // A broker that lost its retained store hears every
                         // status again on the next sighting, stamps unchanged.
                         bus_reporter.presence_reconnected();
@@ -188,7 +228,7 @@ fn main() {
                         // drains the queue.
                         let client = subscriber.clone();
                         std::thread::spawn(move || {
-                            for topic in dante::SUBSCRIPTIONS.iter().copied().chain([ping::SUBSCRIPTION, visa_bus::SUBSCRIPTION]) {
+                            for topic in dante::SUBSCRIPTIONS.iter().copied().chain([ping::SUBSCRIPTION, visa_bus::SUBSCRIPTION]).chain(midi_bus::SUBSCRIPTIONS).chain(ravenna_bus::SUBSCRIPTIONS).chain([ptp_bus::SUBSCRIPTION]).chain(capture::SUBSCRIPTIONS) {
                                 if let Err(e) = client.subscribe(topic, rumqttc::QoS::AtLeastOnce) {
                                     eprintln!("⚠️ [MQTT] could not subscribe to {topic}: {e}");
                                 }
@@ -197,12 +237,29 @@ fn main() {
                         println!("📡 [MQTT] connected; reading the Dante controller's branch back");
                     }
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
+                        // EVERY device-tree topic goes to the capture copy as
+                        // well as to whichever reader below claims it.
+                        if capture::wants(&p.topic) {
+                            let _ = bus_tx.send(DiscoveryMsg::Capture(p.topic.to_string(), p.payload.to_vec(), p.retain));
+                        }
                         if let Some(host) = ping::classify(&p.topic, &p.payload) {
                             let _ = bus_tx.send(DiscoveryMsg::Ping(host));
                             continue;
                         }
                         if let Some(msg) = visa_bus::classify(&p.topic, &p.payload) {
                             let _ = bus_tx.send(DiscoveryMsg::VisaBus(msg));
+                            continue;
+                        }
+                        if let Some(msg) = midi_bus::classify(&p.topic, &p.payload) {
+                            let _ = bus_tx.send(DiscoveryMsg::MidiBus(msg));
+                            continue;
+                        }
+                        if let Some(msg) = ravenna_bus::classify(&p.topic, &p.payload) {
+                            let _ = bus_tx.send(DiscoveryMsg::RavennaBus(msg));
+                            continue;
+                        }
+                        if let Some(leaf) = ptp_bus::classify(&p.topic, &p.payload) {
+                            let _ = bus_tx.send(DiscoveryMsg::PtpBus(leaf));
                             continue;
                         }
                         match dante::classify(&p.topic, &p.payload, p.retain) {
@@ -218,7 +275,10 @@ fn main() {
                     Ok(_) => {}
                     // rumqttc reconnects on the next poll; without a pause a
                     // broker that is down turns this loop into a spin.
-                    Err(_) => std::thread::sleep(Duration::from_secs(1)),
+                    Err(_) => {
+                        BUS_UP_SINCE.store(0, std::sync::atomic::Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_secs(1))
+                    }
                 }
             }
         })
@@ -577,6 +637,19 @@ fn main() {
             DiscoveryMsg::VisaBus(msg) => {
                 state.lock().unwrap().record_visa_bus(msg);
             }
+            DiscoveryMsg::MidiBus(msg) => {
+                state.lock().unwrap().record_midi_bus(msg);
+            }
+            DiscoveryMsg::RavennaBus(msg) => {
+                state.lock().unwrap().record_ravenna_bus(msg);
+            }
+            DiscoveryMsg::PtpBus(leaf) => {
+                state.lock().unwrap().record_ptp_bus(leaf);
+            }
+            DiscoveryMsg::Capture(topic, payload, retained) => {
+                let mut st = state.lock().unwrap();
+                capture::record(&mut st.capture_tree, &topic, &payload, retained, state::now_secs());
+            }
 
             DiscoveryMsg::Dante(msg) => {
                 let outcome = {
@@ -612,6 +685,19 @@ fn main() {
                 // Heartbeat & status
                 reporter.publish_heartbeat();
                 update_health_stamp();
+
+                // Plugin-MIDI describing real hardware is serving: a TOUCH,
+                // never a launch (see the Dante arm). Midi Through alone is
+                // the kernel's loopback, always there, and is not a reason.
+                if state.lock().unwrap().midi_hardware_present() {
+                    launcher.lock().unwrap().touch("midi");
+                }
+                // Streams restated inside their TTL: Plugin-RAVENNA is serving.
+                // mDNS says a steady device once, so the wire alone would let
+                // the reaper stop it while the streams are still up.
+                if state.lock().unwrap().ravenna_live_streams(state::now_secs()) > 0 {
+                    launcher.lock().unwrap().touch("ravenna");
+                }
 
                 // 1. Execute everything that has stopped answering. Each death
                 //    erases the corpse's retained topics from the broker, so the
@@ -684,9 +770,43 @@ fn main() {
                     );
                 }
 
+                // 3a. ALWAYS-ON LISTENERS. On an AES67 bench PTP and SAP are
+                //     the two things worth hearing the instant they arrive, and
+                //     a listener idled out cannot hear the packet that would
+                //     have raised it. Refreshed every tick like traffic, so the
+                //     reaper never takes them and a death still gets its grave.
+                for service in std::env::var("APK_ALWAYS_ON_PLUGINS")
+                    .unwrap_or_else(|_| "ptp,sap".to_string())
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let ev_opt = launcher.lock().unwrap().on_traffic_seen(service, "always on (APK_ALWAYS_ON_PLUGINS)");
+                    if let Some(ev) = ev_opt {
+                        reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                        state.lock().unwrap().add_event("launcher", service, &format!("Launched always-on container {}", ev.container_name), json!({"service": ev.service_name, "action": ev.action}));
+                    }
+                }
+
+                // 3b. A MIDI device in the kernel is MIDI traffic: raise the
+                //     bridge (or keep it up). A launch through the grave like
+                //     any other wire; the plugin never raises itself.
+                let midi = midi_devices_present();
+                if !midi.is_empty() {
+                    let ev_opt = launcher.lock().unwrap().on_traffic_seen("midi", &format!("ALSA MIDI device present: {}", midi.join(", ")));
+                    if let Some(ev) = ev_opt {
+                        reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
+                        state.lock().unwrap().add_event("launcher", "midi", &format!("Auto-launched container {} triggered by {}", ev.container_name, ev.reason), json!({"service": ev.service_name, "action": ev.action}));
+                    }
+                }
+
                 // 4. Check for idle plugins to reap — quiet is not dead, so
                 //    these are stopped politely and kept on disk.
-                let stopped = launcher.lock().unwrap().reap_idle();
+                //    NOT WHILE THE BUS IS DOWN OR JUST BACK: quiet then is the
+                //    broker's, not the plugin's.
+                let bus_since = BUS_UP_SINCE.load(std::sync::atomic::Ordering::Relaxed);
+                let bus_steady = bus_since != 0 && state::now_secs().saturating_sub(bus_since) >= BUS_GRACE_SECS;
+                let stopped = if bus_steady { launcher.lock().unwrap().reap_idle() } else { Vec::new() };
                 for ev in stopped {
                     reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
                     let mut st = state.lock().unwrap();
