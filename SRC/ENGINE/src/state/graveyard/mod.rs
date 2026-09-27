@@ -3,3 +3,8 @@
 //! The graveyard: reaping the silent, orphaning plugins, resurrecting on a probe.
 
 pub(in crate::state) mod model;
+pub(in crate::state) mod reap;
+pub(in crate::state) mod orphans;
+pub(in crate::state) mod resurrect;
+#[cfg(test)]
+mod tests;
