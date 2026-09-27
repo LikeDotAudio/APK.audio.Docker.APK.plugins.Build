@@ -1,0 +1,80 @@
+// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+//! One raw HTTP/1.1 request over `/var/run/docker.sock`, its body dechunked.
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+pub(super) const DOCKER_SOCKET: &str = "/var/run/docker.sock";
+
+pub(super) fn docker_socket_request(method: &str, path: &str, body: Option<&str>) -> Option<(u16, String)> {
+    let mut stream = UnixStream::connect(DOCKER_SOCKET).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+
+    let content_len = body.map_or(0, |b| b.len());
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {content_len}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{}",
+        body.unwrap_or("")
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).ok()?;
+
+    let status = resp
+        .lines()
+        .next()?
+        .split_whitespace()
+        .nth(1)?
+        .parse::<u16>()
+        .ok()?;
+
+    let (head, body_part) = resp.split_once("\r\n\r\n").unwrap_or((resp.as_str(), ""));
+    // ⚠️ DOCKER 29 CHUNKS ITS JSON. Read raw, the body began `1a47\r\n{"Id":…`,
+    // serde refused it, and inspect_container() reported every live plugin as
+    // "absent" — so the watchdog logged a death per tick, "relaunched" a
+    // container that was already up, and never adopted the rest.
+    let chunked = head.lines().any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.starts_with("transfer-encoding:") && l.contains("chunked")
+    });
+    let body = if chunked { dechunk(body_part) } else { body_part.to_string() };
+    Some((status, body))
+}
+
+/// An HTTP/1.1 chunked body, joined. Stops at the zero-size chunk, or at the
+/// first malformed size line with whatever was read before it.
+pub(super) fn dechunk(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some((size_line, after)) = rest.split_once("\r\n") {
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let size = match usize::from_str_radix(size_hex, 16) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        match after.get(..size) {
+            Some(chunk) => out.push_str(chunk),
+            None => {
+                out.push_str(after);
+                break;
+            }
+        }
+        rest = after.get(size..).unwrap_or("").strip_prefix("\r\n").unwrap_or("");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dechunk_joins_a_chunked_docker_body() {
+        let raw = "5\r\n{\"Id\"\r\n7\r\n:\"abc\"}\r\n0\r\n\r\n";
+        assert_eq!(dechunk(raw), "{\"Id\":\"abc\"}");
+        assert_eq!(dechunk("0\r\n\r\n"), "");
+    }
+}

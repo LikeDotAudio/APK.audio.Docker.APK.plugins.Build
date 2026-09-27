@@ -13,132 +13,23 @@
 //!    traffic is still live. Idle is not death — a quiet plugin is stopped
 //!    politely by `reap_idle`; a broken one is blown up by `watchdog`.
 
+mod docker;
+mod events;
+mod facts;
+
+pub use docker::{Docker, RealDocker};
+pub use events::{KickOutcome, LifecycleEvent};
+pub use facts::ContainerFacts;
+
+use docker::clock::docker_time_secs;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const DOCKER_SOCKET: &str = "/var/run/docker.sock";
-
-/// How many restarts inside the watchdog's view before a container counts as
-/// crash-looping rather than merely restarting.
-const RESTART_LOOP_THRESHOLD: i64 = 3;
 
 
-/// Everything the supervisor does to Docker, behind one seam.
-///
-/// The real implementation talks to `/var/run/docker.sock` (falling back to the
-/// CLI); tests supply a fake, because a unit test that can `rm -f` a live
-/// container is a unit test that will eventually do it.
-pub trait Docker: Send + Sync {
-    fn inspect(&self, container_name: &str) -> ContainerFacts;
-    fn start(&self, compose_file: &Path, service_name: &str, container_name: &str) -> bool;
-    /// SIGTERM with grace; container kept.
-    fn stop(&self, container_name: &str) -> bool;
-    /// SIGKILL then force-remove; nothing kept.
-    fn execute(&self, container_name: &str) -> bool;
-}
-
-pub struct RealDocker;
-
-impl Docker for RealDocker {
-    fn inspect(&self, container_name: &str) -> ContainerFacts {
-        inspect_container(container_name)
-    }
-    fn start(&self, compose_file: &Path, service_name: &str, container_name: &str) -> bool {
-        start_container(compose_file, service_name, container_name)
-    }
-    fn stop(&self, container_name: &str) -> bool {
-        stop_container(container_name)
-    }
-    fn execute(&self, container_name: &str) -> bool {
-        execute_container(container_name)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct LifecycleEvent {
-    pub service_name: String,
-    pub container_name: String,
-    pub action: &'static str,
-    pub reason: String,
-}
-
-/// What a hand-kick did — richer than a launch's `Option` so the dashboard can
-/// say whether it started the plugin, found it already up, or could not.
-pub enum KickOutcome {
-    /// Started it just now; carries the lifecycle event to announce.
-    Launched(LifecycleEvent),
-    /// It was already running (adopted, not restarted).
-    AlreadyRunning,
-    /// `docker compose up` failed; carries the container name for the message.
-    Failed(String),
-    /// No such supervised service.
-    Unknown,
-}
-
-/// What Docker actually says about a container, as opposed to what we hoped.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ContainerFacts {
-    pub exists: bool,
-    pub running: bool,
-    /// created | running | paused | restarting | removing | exited | dead
-    pub status: String,
-    pub exit_code: i64,
-    pub oom_killed: bool,
-    pub error: String,
-    pub restart_count: i64,
-    /// none | starting | healthy | unhealthy
-    pub health: String,
-    pub finished_at: String,
-}
-
-impl ContainerFacts {
-    fn gone() -> Self {
-        Self {
-            exists: false,
-            running: false,
-            status: "absent".to_string(),
-            health: "none".to_string(),
-            ..Default::default()
-        }
-    }
-
-    /// A container Docker is still holding on to, but which is no longer doing
-    /// its job. Anything true here earns a SIGKILL and a force-remove.
-    pub fn death_reason(&self) -> Option<String> {
-        if !self.exists {
-            return Some("container vanished from Docker".to_string());
-        }
-        match self.status.as_str() {
-            "exited" => Some(format!(
-                "container exited (code {}{}{})",
-                self.exit_code,
-                if self.oom_killed { ", OOM-killed" } else { "" },
-                if self.error.is_empty() {
-                    String::new()
-                } else {
-                    format!(", {}", self.error)
-                }
-            )),
-            "dead" => Some("container in dead state".to_string()),
-            "paused" => Some("container paused — not serving".to_string()),
-            "removing" => Some("container being removed".to_string()),
-            "restarting" if self.restart_count >= RESTART_LOOP_THRESHOLD => Some(format!(
-                "restart loop ({} restarts)",
-                self.restart_count
-            )),
-            _ if self.health == "unhealthy" => {
-                Some(format!("healthcheck unhealthy ({} restarts)", self.restart_count))
-            }
-            _ => None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginStatusSnapshot {
@@ -554,6 +445,32 @@ impl Launcher {
             }
             if let Some(last) = target.last_seen {
                 if now.duration_since(last) > timeout {
+                    // STARTED IS SEEN. A container restarted behind the
+                    // launcher's back — DockTor's rebuild, a `docker start` —
+                    // kept the idle clock of the one it replaced, and was
+                    // stopped on the next tick, ten seconds into its life. A
+                    // container cannot have been quiet for longer than it has
+                    // been up, so its start is the floor of its idle clock.
+                    let fresh = docker.inspect(&target.container_name);
+                    let wall = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let up = fresh
+                        .running
+                        .then(|| docker_time_secs(&fresh.started_at))
+                        .flatten()
+                        .map(|s| Duration::from_secs(wall.saturating_sub(s)));
+                    if let Some(up) = up.filter(|up| *up <= timeout) {
+                        println!(
+                            "⏳ [LAUNCHER] Plugin '{}' was restarted {}s ago outside the launcher; its idle clock starts there",
+                            target.service_name,
+                            up.as_secs()
+                        );
+                        target.last_seen = Some(now.checked_sub(up).unwrap_or(now));
+                        target.facts = fresh;
+                        continue;
+                    }
                     println!(
                         "⏳ [LAUNCHER] Plugin '{}' quiet for >{}s; stopping container {} to free resources",
                         target.service_name,
@@ -580,258 +497,11 @@ impl Launcher {
     }
 }
 
-fn docker_socket_request(method: &str, path: &str, body: Option<&str>) -> Option<(u16, String)> {
-    let mut stream = UnixStream::connect(DOCKER_SOCKET).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
-
-    let content_len = body.map_or(0, |b| b.len());
-    let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {content_len}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{}",
-        body.unwrap_or("")
-    );
-    stream.write_all(req.as_bytes()).ok()?;
-
-    let mut resp = String::new();
-    stream.read_to_string(&mut resp).ok()?;
-
-    let status = resp
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse::<u16>()
-        .ok()?;
-
-    let (head, body_part) = resp.split_once("\r\n\r\n").unwrap_or((resp.as_str(), ""));
-    // ⚠️ DOCKER 29 CHUNKS ITS JSON. Read raw, the body began `1a47\r\n{"Id":…`,
-    // serde refused it, and inspect_container() reported every live plugin as
-    // "absent" — so the watchdog logged a death per tick, "relaunched" a
-    // container that was already up, and never adopted the rest.
-    let chunked = head.lines().any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.starts_with("transfer-encoding:") && l.contains("chunked")
-    });
-    let body = if chunked { dechunk(body_part) } else { body_part.to_string() };
-    Some((status, body))
-}
-
-/// An HTTP/1.1 chunked body, joined. Stops at the zero-size chunk, or at the
-/// first malformed size line with whatever was read before it.
-fn dechunk(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some((size_line, after)) = rest.split_once("\r\n") {
-        let size_hex = size_line.split(';').next().unwrap_or("").trim();
-        let size = match usize::from_str_radix(size_hex, 16) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        match after.get(..size) {
-            Some(chunk) => out.push_str(chunk),
-            None => {
-                out.push_str(after);
-                break;
-            }
-        }
-        rest = after.get(size..).unwrap_or("").strip_prefix("\r\n").unwrap_or("");
-    }
-    out
-}
-
-fn name_candidates(container_name: &str) -> [String; 2] {
-    [container_name.to_string(), container_name.to_uppercase()]
-}
-
-/// Ask Docker what it really knows about a container. Never lies by omission:
-/// a container Docker has never heard of comes back as `ContainerFacts::gone()`.
-pub fn inspect_container(container_name: &str) -> ContainerFacts {
-    // 1. Docker Unix socket — the authoritative, no-fork path.
-    if Path::new(DOCKER_SOCKET).exists() {
-        let mut socket_answered = false;
-        for name in name_candidates(container_name) {
-            if let Some((status, body)) =
-                docker_socket_request("GET", &format!("/containers/{name}/json"), None)
-            {
-                socket_answered = true;
-                if status == 200 {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-                        return facts_from_inspect(&val);
-                    }
-                }
-            }
-        }
-        // The daemon answered and does not have it. That is an answer, not a
-        // failure — do not fork the CLI to ask the same daemon again. The
-        // watchdog inspects every plugin on every tick, so a fallback here
-        // would mean dozens of processes a minute for containers we already
-        // know are gone.
-        if socket_answered {
-            return ContainerFacts::gone();
-        }
-    }
-
-    // 2. CLI fallback, only when the socket is missing or unreachable.
-    for name in name_candidates(container_name) {
-        let out = Command::new("docker")
-            .args([
-                "inspect",
-                "-f",
-                "{{.State.Status}}|{{.State.Running}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.RestartCount}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.State.FinishedAt}}|{{.State.Error}}",
-                &name,
-            ])
-            .output();
-        if let Ok(res) = out {
-            if !res.status.success() {
-                continue;
-            }
-            let text = String::from_utf8_lossy(&res.stdout).trim().to_string();
-            let f: Vec<&str> = text.split('|').collect();
-            if f.len() >= 8 {
-                return ContainerFacts {
-                    exists: true,
-                    running: f[1] == "true",
-                    status: f[0].to_string(),
-                    exit_code: f[2].parse().unwrap_or(0),
-                    oom_killed: f[3] == "true",
-                    error: f[7].to_string(),
-                    restart_count: f[4].parse().unwrap_or(0),
-                    health: f[5].to_string(),
-                    finished_at: f[6].to_string(),
-                };
-            }
-        }
-    }
-
-    ContainerFacts::gone()
-}
-
-fn facts_from_inspect(val: &serde_json::Value) -> ContainerFacts {
-    let state = val.pointer("/State");
-    let get_str = |ptr: &str| -> String {
-        state
-            .and_then(|s| s.pointer(ptr))
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string()
-    };
-    ContainerFacts {
-        exists: true,
-        running: state
-            .and_then(|s| s.pointer("/Running"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        status: {
-            let s = get_str("/Status");
-            if s.is_empty() { "unknown".to_string() } else { s }
-        },
-        exit_code: state
-            .and_then(|s| s.pointer("/ExitCode"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0),
-        oom_killed: state
-            .and_then(|s| s.pointer("/OOMKilled"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        error: get_str("/Error"),
-        restart_count: val
-            .pointer("/RestartCount")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0),
-        health: {
-            let h = get_str("/Health/Status");
-            if h.is_empty() { "none".to_string() } else { h }
-        },
-        finished_at: get_str("/FinishedAt"),
-    }
-}
-
-pub fn start_container(compose_file: &Path, service_name: &str, container_name: &str) -> bool {
-    // 1. If container exists, try starting it over socket
-    if Path::new(DOCKER_SOCKET).exists() {
-        if let Some((status, _)) =
-            docker_socket_request("POST", &format!("/containers/{container_name}/start"), None)
-        {
-            if status == 204 || status == 304 {
-                return true;
-            }
-        }
-    }
-
-    // 2. Use docker compose up -d
-    let compose_str = compose_file.to_string_lossy().to_string();
-    let res = Command::new("docker")
-        .args(["compose", "-f", &compose_str, "up", "-d", service_name])
-        .status();
-
-    match res {
-        Ok(code) if code.success() => true,
-        _ => {
-            // 3. Last resort: docker start
-            let start_res = Command::new("docker").args(["start", container_name]).status();
-            matches!(start_res, Ok(c) if c.success())
-        }
-    }
-}
-
-/// The polite exit: SIGTERM, five seconds of grace, container kept on disk.
-/// Used for plugins that have merely gone quiet.
-pub fn stop_container(container_name: &str) -> bool {
-    if Path::new(DOCKER_SOCKET).exists() {
-        if let Some((status, _)) =
-            docker_socket_request("POST", &format!("/containers/{container_name}/stop?t=5"), None)
-        {
-            if status == 204 || status == 304 {
-                return true;
-            }
-        }
-    }
-
-    let res = Command::new("docker")
-        .args(["stop", "-t", "5", container_name])
-        .status();
-    matches!(res, Ok(c) if c.success())
-}
-
-/// The merciless exit: SIGKILL, then force-remove with its anonymous volumes.
-/// No grace period, no corpse in `docker ps -a`, no stale state to resurrect.
-/// Returns true once Docker no longer has the container at all.
-pub fn execute_container(container_name: &str) -> bool {
-    if Path::new(DOCKER_SOCKET).exists() {
-        for name in name_candidates(container_name) {
-            // SIGKILL first — a running-but-broken container does not get to
-            // negotiate its own shutdown. 409 simply means it was not running.
-            let _ = docker_socket_request(
-                "POST",
-                &format!("/containers/{name}/kill?signal=SIGKILL"),
-                None,
-            );
-            if let Some((status, _)) =
-                docker_socket_request("DELETE", &format!("/containers/{name}?force=true&v=true"), None)
-            {
-                // 204 removed, 404 already gone — either way the daemon has
-                // answered and nothing is left to kill under this name.
-                if status == 204 || status == 404 {
-                    return !inspect_container(container_name).exists;
-                }
-            }
-        }
-    }
-
-    for name in name_candidates(container_name) {
-        let _ = Command::new("docker").args(["kill", "-s", "KILL", &name]).status();
-        let res = Command::new("docker").args(["rm", "-f", "-v", &name]).status();
-        if matches!(res, Ok(c) if c.success()) {
-            return true;
-        }
-    }
-
-    !inspect_container(container_name).exists
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::facts::RESTART_LOOP_THRESHOLD;
     use std::sync::Mutex;
 
     /// A Docker that exists only in memory. Records what was done to it so a
@@ -926,6 +596,45 @@ mod tests {
         assert!(launcher.plugins.contains_key("aes70"));
     }
 
+
+    #[test]
+    fn a_container_restarted_outside_the_launcher_is_not_reaped_on_its_old_clock() {
+        let (mut launcher, docker) = fake_launcher(300, 60);
+        let just_now = |secs_ago: u64| {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - secs_ago;
+            let days = t / 86400;
+            // Back to a Docker timestamp via the inverse of days_from_civil.
+            let z = days as i64 + 719468;
+            let era = z.div_euclid(146097);
+            let doe = z - era * 146097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+            let s = t % 86400;
+            format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.5Z", s / 3600, s / 60 % 60, s % 60)
+        };
+        docker.set("Plugin-PTP", ContainerFacts {
+            exists: true, running: true, status: "running".into(), health: "healthy".into(),
+            started_at: just_now(10), ..Default::default()
+        });
+        launcher.register("ptp", "Plugin-PTP");
+        // The clock it inherited is long past the window.
+        launcher.plugins.get_mut("ptp").unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
+        assert!(launcher.reap_idle().is_empty(), "ten seconds up is not five minutes quiet");
+        assert!(docker.stopped().is_empty());
+
+        // Up longer than the window and quiet all along: stopped as before.
+        docker.set("Plugin-PTP", ContainerFacts {
+            exists: true, running: true, status: "running".into(), health: "healthy".into(),
+            started_at: just_now(900), ..Default::default()
+        });
+        launcher.plugins.get_mut("ptp").unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
+        assert_eq!(launcher.reap_idle().len(), 1);
+    }
+
     #[test]
     fn test_traffic_launches_then_idle_stops_politely() {
         let (mut launcher, docker) = fake_launcher(1, 60);
@@ -947,71 +656,6 @@ mod tests {
         assert!(!launcher.plugins.get("ptp").unwrap().is_active);
     }
 
-    #[test]
-    fn test_death_reason_classifies_docker_state() {
-        // Healthy and running is not a death.
-        let alive = ContainerFacts {
-            exists: true,
-            running: true,
-            status: "running".to_string(),
-            health: "healthy".to_string(),
-            ..Default::default()
-        };
-        assert!(alive.death_reason().is_none());
-
-        // A container that is gone is dead.
-        assert!(ContainerFacts::gone().death_reason().is_some());
-
-        // Non-zero exit is dead, and the code is carried in the reason.
-        let exited = ContainerFacts {
-            exists: true,
-            running: false,
-            status: "exited".to_string(),
-            exit_code: 137,
-            health: "none".to_string(),
-            ..Default::default()
-        };
-        let reason = exited.death_reason().expect("exited is a death");
-        assert!(reason.contains("137"), "reason carries exit code: {reason}");
-
-        // Exit 0 is still a death — a plugin that returns has stopped serving.
-        let clean_exit = ContainerFacts {
-            exists: true,
-            status: "exited".to_string(),
-            health: "none".to_string(),
-            ..Default::default()
-        };
-        assert!(clean_exit.death_reason().is_some());
-
-        // Unhealthy while running is a death.
-        let sick = ContainerFacts {
-            exists: true,
-            running: true,
-            status: "running".to_string(),
-            health: "unhealthy".to_string(),
-            restart_count: 2,
-            ..Default::default()
-        };
-        assert!(sick.death_reason().unwrap().contains("unhealthy"));
-
-        // One restart is a hiccup; a loop is a death.
-        let hiccup = ContainerFacts {
-            exists: true,
-            status: "restarting".to_string(),
-            health: "none".to_string(),
-            restart_count: 1,
-            ..Default::default()
-        };
-        assert!(hiccup.death_reason().is_none());
-        let looping = ContainerFacts {
-            exists: true,
-            status: "restarting".to_string(),
-            health: "none".to_string(),
-            restart_count: RESTART_LOOP_THRESHOLD,
-            ..Default::default()
-        };
-        assert!(looping.death_reason().unwrap().contains("restart loop"));
-    }
 
     #[test]
     fn test_watchdog_executes_an_exited_container_and_rebuilds_it() {
@@ -1170,13 +814,6 @@ mod tests {
         let (mut launcher, docker) = fake_launcher(300, 60);
         assert!(launcher.on_source_death("printers", "no printers left").is_none());
         assert!(docker.executed().is_empty());
-    }
-
-    #[test]
-    fn test_dechunk_joins_a_chunked_docker_body() {
-        let raw = "5\r\n{\"Id\"\r\n7\r\n:\"abc\"}\r\n0\r\n\r\n";
-        assert_eq!(dechunk(raw), "{\"Id\":\"abc\"}");
-        assert_eq!(dechunk("0\r\n\r\n"), "");
     }
 
     #[test]
