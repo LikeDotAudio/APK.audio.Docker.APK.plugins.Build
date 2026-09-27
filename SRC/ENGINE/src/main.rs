@@ -3,6 +3,8 @@
 //! `apk-discovery-engine` — Network device search, reporting, and dynamic plugin supervisor.
 
 mod boot;
+mod bus_reader;
+mod coordinator;
 mod dante;
 mod http_server;
 #[path = "Killer.rs"]
@@ -24,56 +26,16 @@ pub mod scanner;
 pub mod state;
 
 pub use boot::update_health_stamp;
+pub use coordinator::DiscoveryMsg;
 pub use killer::Killer;
 use launcher::Launcher;
-use mdns::MdnsDiscovered;
-use ptp::PtpDiscovered;
 use reporter::Reporter;
-use sap::SapDiscovered;
 use scanner::ScannerEvent;
 use serde_json::json;
 use state::DiscoveryState;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-#[derive(Debug)]
-pub enum DiscoveryMsg {
-    Ptp(PtpDiscovered),
-    Sap(SapDiscovered),
-    Mdns(MdnsDiscovered),
-    Scanner(ScannerEvent),
-    /// Read back off the bus: the Dante controller's snapshots, routing and events.
-    Dante(dante::DanteMsg),
-    /// Read back off the bus: a host that answered Plugin-PING's echo.
-    Ping(ping::PingSeen),
-    /// Read back off the bus: a serial instrument the VISA agent identified.
-    VisaBus(visa_bus::VisaBusMsg),
-    /// Read back off the bus: a MIDI port attribute or presence document.
-    MidiBus(midi_bus::MidiBusMsg),
-    /// Read back off the bus: a RAVENNA stream field or presence document.
-    RavennaBus(ravenna_bus::RavennaBusMsg),
-    /// Read back off the bus: one attribute of a clock Plugin-PTP heard.
-    PtpBus(ptp_bus::PtpLeaf),
-    /// Read back off the bus: any plugin device-tree topic or presence doc,
-    /// for the capture points (`capture.rs`). (topic, payload, retained)
-    Capture(String, Vec<u8>, bool),
-    /// One sysfs reading of this machine's USB bus and serial ports.
-    Serial(serial::SerialScan),
-    /// "Sweep Network Now" revoked all trust; the scanner has reset this many
-    /// records. The VISA hunter is asked to do the same.
-    TrustRevoked(usize),
-    Tick,
-}
-
-/// Epoch seconds the broker connection last came up; 0 while it is down.
-/// The idle reaper reads it: a plugin proves it is serving by what it says on
-/// the bus, so with no bus every plugin looks idle — and on 2026-09-26 an
-/// outage stopped RAVENNA and MIDI while both were serving.
-static BUS_UP_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// How long the bus must be back before quiet counts as idle again: time for
-/// every plugin to reconnect and restate (RAVENNA's cycle is 30 s).
-const BUS_GRACE_SECS: u64 = 120;
 
 /// Every ALSA raw-MIDI device the kernel has, from sysfs — `midiC4D0` is card
 /// 4, device 0. What raises Plugin-MIDI for a USB keyboard, which never says
@@ -107,93 +69,13 @@ fn main() {
         circling_interval,
     } = cfg;
 
-    let (reporter, mut connection) = Reporter::new(&host, port);
+    let (reporter, connection) = Reporter::new(&host, port);
     let subscriber = reporter.client_handle();
     let reporter = Arc::new(reporter);
 
     let (tx, rx): (Sender<DiscoveryMsg>, Receiver<DiscoveryMsg>) = channel();
 
-    // THE CONNECTION IS NO LONGER ONLY DRAINED. The engine used to subscribe to
-    // nothing; it now reads the Dante controller's branch back (see dante.rs).
-    // Subscribing on EVERY ConnAck, not once: the session is clean, so a
-    // reconnect forgets every subscription and would otherwise leave the
-    // engine silently deaf to Dante until it restarted.
-    let bus_tx = tx.clone();
-    let bus_reporter = Arc::clone(&reporter);
-    std::thread::Builder::new()
-        .name("mqtt-connection".to_string())
-        .spawn(move || {
-            for notification in connection.iter() {
-                match notification {
-                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
-                        BUS_UP_SINCE.store(state::now_secs(), std::sync::atomic::Ordering::Relaxed);
-                        // A broker that lost its retained store hears every
-                        // status again on the next sighting, stamps unchanged.
-                        bus_reporter.presence_reconnected();
-                        // BLOCKING, ON ITS OWN THREAD. `try_subscribe` fails outright
-                        // when the request queue is full — and right after a
-                        // reconnect it is, with everything queued while the broker
-                        // was down — which left the engine deaf to Dante and Ping
-                        // until its next restart. `subscribe` waits for room; it
-                        // cannot wait HERE, because this thread is the one that
-                        // drains the queue.
-                        let client = subscriber.clone();
-                        std::thread::spawn(move || {
-                            for topic in dante::SUBSCRIPTIONS.iter().copied().chain([ping::SUBSCRIPTION, visa_bus::SUBSCRIPTION]).chain(midi_bus::SUBSCRIPTIONS).chain(ravenna_bus::SUBSCRIPTIONS).chain([ptp_bus::SUBSCRIPTION]).chain(capture::SUBSCRIPTIONS) {
-                                if let Err(e) = client.subscribe(topic, rumqttc::QoS::AtLeastOnce) {
-                                    eprintln!("⚠️ [MQTT] could not subscribe to {topic}: {e}");
-                                }
-                            }
-                        });
-                        println!("📡 [MQTT] connected; reading the Dante controller's branch back");
-                    }
-                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
-                        // EVERY device-tree topic goes to the capture copy as
-                        // well as to whichever reader below claims it.
-                        if capture::wants(&p.topic) {
-                            let _ = bus_tx.send(DiscoveryMsg::Capture(p.topic.to_string(), p.payload.to_vec(), p.retain));
-                        }
-                        if let Some(host) = ping::classify(&p.topic, &p.payload) {
-                            let _ = bus_tx.send(DiscoveryMsg::Ping(host));
-                            continue;
-                        }
-                        if let Some(msg) = visa_bus::classify(&p.topic, &p.payload) {
-                            let _ = bus_tx.send(DiscoveryMsg::VisaBus(msg));
-                            continue;
-                        }
-                        if let Some(msg) = midi_bus::classify(&p.topic, &p.payload) {
-                            let _ = bus_tx.send(DiscoveryMsg::MidiBus(msg));
-                            continue;
-                        }
-                        if let Some(msg) = ravenna_bus::classify(&p.topic, &p.payload) {
-                            let _ = bus_tx.send(DiscoveryMsg::RavennaBus(msg));
-                            continue;
-                        }
-                        if let Some(leaf) = ptp_bus::classify(&p.topic, &p.payload) {
-                            let _ = bus_tx.send(DiscoveryMsg::PtpBus(leaf));
-                            continue;
-                        }
-                        match dante::classify(&p.topic, &p.payload, p.retain) {
-                            Some(msg) => {
-                                let _ = bus_tx.send(DiscoveryMsg::Dante(msg));
-                            }
-                            None if p.topic.starts_with(dante::DANTE_ROOT) => {
-                                eprintln!("⚠️ [DANTE] unreadable message on {} ({} bytes) — dropped", p.topic, p.payload.len());
-                            }
-                            None => {}
-                        }
-                    }
-                    Ok(_) => {}
-                    // rumqttc reconnects on the next poll; without a pause a
-                    // broker that is down turns this loop into a spin.
-                    Err(_) => {
-                        BUS_UP_SINCE.store(0, std::sync::atomic::Ordering::Relaxed);
-                        std::thread::sleep(Duration::from_secs(1))
-                    }
-                }
-            }
-        })
-        .expect("spawn mqtt conn thread");
+    bus_reader::spawn(connection, subscriber, tx.clone(), Arc::clone(&reporter));
 
     let launcher = Arc::new(Mutex::new(Launcher::with_grave(
         compose_file.clone(),
@@ -715,8 +597,7 @@ fn main() {
                 //    these are stopped politely and kept on disk.
                 //    NOT WHILE THE BUS IS DOWN OR JUST BACK: quiet then is the
                 //    broker's, not the plugin's.
-                let bus_since = BUS_UP_SINCE.load(std::sync::atomic::Ordering::Relaxed);
-                let bus_steady = bus_since != 0 && state::now_secs().saturating_sub(bus_since) >= BUS_GRACE_SECS;
+                let bus_steady = bus_reader::is_steady(state::now_secs());
                 let stopped = if bus_steady { launcher.lock().unwrap().reap_idle() } else { Vec::new() };
                 for ev in stopped {
                     reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
