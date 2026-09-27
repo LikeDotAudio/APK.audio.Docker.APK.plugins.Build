@@ -1,0 +1,103 @@
+// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+//! The dashboard's and `state.rs`'s view of every supervised target.
+
+use serde::{Deserialize, Serialize};
+use std::time::Instant;
+
+use super::registry::Launcher;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginStatusSnapshot {
+    pub service_name: String,
+    pub container_name: String,
+    pub is_active: bool,
+    pub last_seen_secs_ago: Option<u64>,
+    pub uptime_secs: Option<u64>,
+    /// Docker's own word on the container, refreshed every watchdog pass.
+    pub docker_status: String,
+    pub health: String,
+    pub restart_count: i64,
+    pub exit_code: i64,
+    /// How many times this plugin has been killed for being dead.
+    pub deaths: u64,
+    pub last_death_reason: Option<String>,
+    /// Seconds left before a killed plugin may be launched again.
+    pub grave_secs_remaining: Option<u64>,
+}
+
+impl Launcher {
+    pub fn status_snapshot(&self) -> Vec<PluginStatusSnapshot> {
+        let now = Instant::now();
+        let mut list = Vec::new();
+        for target in self.plugins.values() {
+            let last_seen_secs_ago = target.last_seen.map(|t| now.duration_since(t).as_secs());
+            let uptime_secs = if target.is_active {
+                target.launched_at.map(|t| now.duration_since(t).as_secs())
+            } else {
+                None
+            };
+            let grave_secs_remaining = target.grave_until.and_then(|g| {
+                if g > now {
+                    Some(g.duration_since(now).as_secs())
+                } else {
+                    None
+                }
+            });
+            list.push(PluginStatusSnapshot {
+                service_name: target.service_name.clone(),
+                container_name: target.container_name.clone(),
+                is_active: target.is_active,
+                last_seen_secs_ago,
+                uptime_secs,
+                docker_status: target.facts.status.clone(),
+                health: target.facts.health.clone(),
+                restart_count: target.facts.restart_count,
+                exit_code: target.facts.exit_code,
+                deaths: target.deaths,
+                last_death_reason: target.last_death_reason.clone(),
+                grave_secs_remaining,
+            });
+        }
+        list.sort_by(|a, b| a.service_name.cmp(&b.service_name));
+        list
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::facts::ContainerFacts;
+    use super::super::test_support::fake_launcher;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn test_status_snapshot_carries_liveness_columns() {
+        let (mut launcher, docker) = fake_launcher(300, 60);
+        docker.set(
+            "Plugin-PTP",
+            ContainerFacts {
+                exists: true,
+                running: true,
+                status: "running".to_string(),
+                health: "healthy".to_string(),
+                restart_count: 4,
+                ..Default::default()
+            },
+        );
+        launcher.on_traffic_seen("ptp", "PTP packet");
+        if let Some(target) = launcher.plugins.get_mut("ptp") {
+            target.deaths = 2;
+            target.last_death_reason = Some("container exited (code 1)".to_string());
+            target.grave_until = Some(Instant::now() + Duration::from_secs(30));
+        }
+
+        let snap = launcher.status_snapshot();
+        let ptp = snap.iter().find(|p| p.service_name == "ptp").unwrap();
+        assert_eq!(ptp.docker_status, "running");
+        assert_eq!(ptp.health, "healthy");
+        assert_eq!(ptp.restart_count, 4);
+        assert_eq!(ptp.deaths, 2);
+        assert!(ptp.last_death_reason.is_some());
+        assert!(ptp.grave_secs_remaining.unwrap() <= 30);
+    }
+}
