@@ -3,3 +3,4 @@
 //! What the engine looks for, as the dashboard lists it.
 
 pub(in crate::state) mod model;
+pub(in crate::state) mod catalogue;
