@@ -8,8 +8,6 @@ use std::path::PathBuf;
 use super::idn::{infer_family, ScpiInfo};
 use super::Scanner;
 
-// ── IT SHOULD NOT TRUST ANYTHING ─────────────────────────────────────────
-
 pub(in crate::scanner) fn scanner_at(path: &str) -> Scanner {
     Scanner { known_devices: HashMap::new(), storage_path: PathBuf::from(path) }
 }
