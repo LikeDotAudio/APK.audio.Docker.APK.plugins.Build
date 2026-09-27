@@ -44,7 +44,7 @@ pub(super) fn serve(listener: TcpListener, ctx: Ctx) {
             Ok(client) => {
                 let ctx = ctx.clone();
                 thread::spawn(move || {
-                    super::handle_client(client, ctx);
+                    super::router::handle(client, ctx);
                 });
             }
             Err(e) => {

@@ -46,7 +46,7 @@ impl Response {
     }
 }
 
-pub(super) fn send_response(
+fn send_response(
     stream: &mut TcpStream,
     status_code: u16,
     status_text: &str,
