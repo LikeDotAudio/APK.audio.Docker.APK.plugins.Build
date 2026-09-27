@@ -1,47 +1,17 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! Shared state store and data models for APK Discovery Engine.
+//! The DiscoveryState struct, its constructor, and the host's network reading.
 
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::dante::{self, DanteDeviceEntry, DanteMsg, DanteRoute};
+use crate::dante::{DanteDeviceEntry, DanteRoute};
 use crate::launcher::PluginStatusSnapshot;
-use crate::mdns::MdnsDiscovered;
-use crate::net_utils::{eui64_to_mac, list_host_ips, normalize_mac, read_arp_macs};
-use crate::ping::{PingSeen, PING_TTL_SECS};
-use crate::ptp::PtpDiscovered;
-use crate::sap::SapDiscovered;
-use crate::serial::{self, SerialPort, SerialScan, UsbDevice};
-use crate::scanner::{parse_arp_table, DiscoveredDevice, VERIFIED_TTL_SECS};
-
-mod clock;
-mod trust;
-mod events;
-mod arp;
-mod capture_points;
-mod wires;
-mod roster;
-mod graveyard;
-mod looking_for;
-mod report;
-#[cfg(test)]
-mod test_support;
-
-pub use clock::{now_secs, iso_now};
-pub use graveyard::model::{DeathRecord, ResurrectOutcome};
-pub use roster::model::{DeviceService, BenchDevice};
-pub use looking_for::model::{PortProbeTarget, ActiveCirclerTarget, PassiveSnifferTarget, MdnsTargetService, SupervisedPluginTarget, BusSubscriptionTarget, WhatLookingFor};
-pub use wires::ptp::model::{PtpClockEntry, PtpClockDetail, PtpTime, ptp_profile, PtpUpdate, PTP_PRESENCE_REFRESH_SECS, ptp_role};
-pub use events::DiscoveryEventEntry;
-pub use wires::passive::{MdnsServiceEntry, PingHostEntry, SapSessionEntry};
-pub use wires::serial::{SerialPortEntry, UsbDeviceEntry, SerialChanges, serial_label, usb_label, topic_segment, serial_port_key};
-pub use wires::midi::MidiPortEntry;
-pub use wires::ravenna::RavennaStreamEntry;
-pub use wires::dante::record::DanteOutcome;
-pub use roster::place::is_gateway_bus_resource;
-pub use report::counters::DiscoveryCounters;
+use crate::net_utils::{list_host_ips, read_arp_macs};
+use crate::scanner::{parse_arp_table, DiscoveredDevice};
+use crate::state::{
+    now_secs, DeathRecord, DiscoveryEventEntry, MdnsServiceEntry, MidiPortEntry, PingHostEntry, PtpClockEntry,
+    RavennaStreamEntry, SapSessionEntry, SerialPortEntry, UsbDeviceEntry,
+};
 
 pub struct DiscoveryState {
     pub started_at: u64,
@@ -221,6 +191,4 @@ impl DiscoveryState {
         self.arp_entries_count = parse_arp_table().len();
         self.observe_arp(read_arp_macs(), now_secs());
     }
-
 }
-
