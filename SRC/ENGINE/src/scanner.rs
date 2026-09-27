@@ -15,6 +15,9 @@ mod idn;
 mod test_support;
 pub use device::*;
 pub use idn::*;
+mod gpib;
+pub use gpib::gateway::*;
+pub use gpib::names::*;
 
 use std::collections::HashMap;
 use std::fs;
@@ -1337,13 +1340,6 @@ fn xdr_string(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(&vec![0u8; padding]);
 }
 
-/// The VXI-11 device name an instrument on a GPIB gateway's bus answers to.
-/// `gpib0,22` is primary address 22 on the gateway's first GPIB interface —
-/// the form `TCPIP0::<gateway>::gpib0,22::INSTR` names in VISA.
-pub fn gpib_device_name(primary_address: u8) -> String {
-    format!("gpib0,{}", primary_address)
-}
-
 /// `*IDN?` over VXI-11 against ONE named device on the far end.
 ///
 /// `device` is the VXI-11 device name: `inst0` for an instrument that IS the
@@ -1577,11 +1573,6 @@ pub fn probe_vxi11(ip: &str, port: u16) -> Option<ScpiInfo> {
 /// EACH ANSWER IS A DEVICE IN ITS OWN RIGHT, at
 /// `TCPIP0::<gateway>::gpib7,<n>::INSTR` — the string VISA uses and the one
 /// bench.json records.
-pub const GPIB_INTERFACE_NAMES: [&str; 3] = ["gpib7", "gpib0", "hpib7"];
-
-/// GPIB primary addresses an instrument may sit at. 0 is conventionally the
-/// controller and 31 is the untalk/unlisten address, so neither is swept.
-pub const GPIB_ADDRESSES: std::ops::RangeInclusive<u8> = 1..=30;
 
 /// How long a gateway's bus reading is trusted before it is walked again.
 ///
@@ -1595,81 +1586,6 @@ pub const GPIB_ADDRESSES: std::ops::RangeInclusive<u8> = 1..=30;
 /// right and is verified by check_known_devices() on the ordinary cadence, so
 /// one being switched off is still noticed within a sweep.
 pub const GPIB_BUS_RESCAN_SECS: u64 = 600;
-
-/// ── WHO IS ON THE BUS: ASK THE GATEWAY, DON'T GUESS 30 ADDRESSES.
-///
-/// An E5810 answers "Find" from its own Instruments page with the SICL
-/// address of every listener on its bus — `gpib7,2 gpib7,4 gpib7,5 gpib7,6
-/// gpib7,11 gpib7,16` on this bench — in ~0.2s, because the GATEWAY does a
-/// bus-level find rather than opening a link per address. Opening links is
-/// what the walk below does, and measured it is the wrong tool: an EMPTY
-/// address costs the gateway 3–4s to give up on, and the bus serves one
-/// transaction at a time, so four walkers queued real instruments behind
-/// empty ones until their reads timed out (34401A at gpib7,5 → error 15 while
-/// gpib7,3/7/8 were in flight). The 4-wide walk found 2 of 6; one at a time it
-/// found all 6 but took 97s.
-pub const GATEWAY_FIND_PATH: &str = "/html/instrumentspage.html?whichbutton=find&timeout=2";
-
-/// The GPIB device names a gateway reports as present, from its Find page.
-/// `None` when the gateway has no such page (not an E5810-style unit) or did
-/// not answer; `Some(empty)` is a real answer — nothing is on the bus.
-pub fn gateway_listeners(ip: &str) -> Option<Vec<String>> {
-    let socket_addr = format!("{ip}:80").to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_millis(800)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-    stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
-    let req = format!(
-        "GET {GATEWAY_FIND_PATH} HTTP/1.0\r\nHost: {ip}\r\nUser-Agent: apk-discovery\r\nConnection: close\r\n\r\n"
-    );
-    stream.write_all(req.as_bytes()).ok()?;
-    let mut body = Vec::new();
-    let _ = stream.take(256 * 1024).read_to_end(&mut body);
-    parse_listeners(&String::from_utf8_lossy(&body))
-}
-
-/// The `<select name="devices">` options of an E5810 Instruments page that
-/// name a GPIB listener (`gpib7,4`). The page's other entries — `COM1,488`,
-/// its serial port — are not instruments on the bus.
-pub fn parse_listeners(html: &str) -> Option<Vec<String>> {
-    let lower = html.to_ascii_lowercase();
-    let start = lower.find("name=\"devices\"")?;
-    let end = lower[start..].find("</select>").map(|e| start + e).unwrap_or(lower.len());
-    let mut out = Vec::new();
-    for chunk in html[start..end].split("<option").skip(1) {
-        let Some(gt) = chunk.find('>') else { continue };
-        let name: String = chunk[gt + 1..].chars().take_while(|c| *c != '<' && *c != '\n').collect();
-        let name = name.trim();
-        if is_gpib_device_name(name) && !out.iter().any(|n| n == name) {
-            out.push(name.to_string());
-        }
-    }
-    // Every address listed is a bus with NOTHING powered on it — the lines
-    // float and all thirty "respond". See apkaudio_visa::scanner::bus_is_dark.
-    if apkaudio_visa::scanner::bus_is_dark(&out) {
-        return Some(Vec::new());
-    }
-    Some(out)
-}
-
-/// `gpib7,4`, `hpib7,22`, `gpib0,5` — an interface and a primary address —
-/// or `gpib7,30,1`: a SECONDARY address, one module in a frame (an HP 66000A
-/// power-supply mainframe answers at 30 and each slot at 30,0 … 30,7).
-fn is_gpib_device_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let mut parts = lower.split(',');
-    let iface = parts.next().unwrap_or("");
-    let addrs: Vec<&str> = parts.collect();
-    (iface.starts_with("gpib") || iface.starts_with("hpib"))
-        && iface[4..].chars().all(|c| c.is_ascii_digit())
-        && (1..=2).contains(&addrs.len())
-        && addrs.iter().all(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_digit()))
-}
-
-/// The VXI-11 device name inside a gateway resource:
-/// `TCPIP0::44.44.44.222::gpib7,4::INSTR` → `gpib7,4`.
-pub fn gateway_device_name(resource: &str) -> Option<&str> {
-    resource.split("::").find(|part| is_gpib_device_name(part))
-}
 
 /// A listed address that would not identify (a listen-only unit such as the
 /// HP 3235 answers nothing) is asked again only every GPIB_BUS_RESCAN_SECS,
@@ -2141,52 +2057,6 @@ mod tests {
         assert!(!serial_is_usable("0") && !serial_is_usable(" N/A ") && serial_is_usable("MY42000785"));
     }
 
-    /// The E5810's own Instruments page, as it answered on this bench: the
-    /// six GPIB listeners come back, its serial port does not.
-    #[test]
-    fn test_parse_listeners_reads_the_e5810_find_page() {
-        let html = r#"<form method="GET" name="deviceform">
-                           <select name="devices" size="14">
-                       <option style="font-family:monospace">COM1,488
-                       <option style="font-family:monospace">gpib7,2
-                       <option style="font-family:monospace">gpib7,4
-                       <option style="font-family:monospace">gpib7,5
-                       <option style="font-family:monospace">gpib7,6
-                       <option style="font-family:monospace">gpib7,11
-                       <option style="font-family:monospace">gpib7,16
-                           </select>
-                 <input type="text" size="4" maxlength="4" name="timeout" value="2">"#;
-        assert_eq!(
-            parse_listeners(html).unwrap(),
-            ["gpib7,2", "gpib7,4", "gpib7,5", "gpib7,6", "gpib7,11", "gpib7,16"]
-        );
-    }
-
-    /// Thirty listeners is a dark bus, not thirty instruments.
-    #[test]
-    fn test_every_address_listed_means_nothing_is_on() {
-        let options: String = (0..=30).filter(|a| *a != 21)
-            .map(|a| format!("<option style=\"font-family:monospace\">gpib7,{a}\n")).collect();
-        let html = format!(r#"<select name="devices" size="14"><option>COM1,488
-{options}</select>"#);
-        assert_eq!(parse_listeners(&html), Some(vec![]));
-    }
-
-    #[test]
-    fn test_an_empty_bus_is_an_answer_and_a_foreign_page_is_not() {
-        assert_eq!(parse_listeners(r#"<select name="devices" size="14"></select>"#), Some(vec![]));
-        assert_eq!(parse_listeners("<html><title>not a gateway</title></html>"), None);
-    }
-
-    #[test]
-    fn test_a_frame_s_secondary_addresses_are_device_names() {
-        assert_eq!(gateway_device_name("TCPIP0::44.44.44.222::gpib7,30,1::INSTR"), Some("gpib7,30,1"));
-        let html = "<select name=\"devices\"><option>COM1,488\n<option>gpib7,4\n<option>gpib7,30,0\n<option>gpib7,30,7\n</select>";
-        assert_eq!(parse_listeners(html).unwrap(), vec!["gpib7,4", "gpib7,30,0", "gpib7,30,7"]);
-        assert!(!is_gpib_device_name("gpib7,30,1,2"));
-        assert!(!is_gpib_device_name("gpib7,,1"));
-    }
-
     /// Listed on the bus, silent to `*IDN?`: a device named Unknown, alive
     /// while the gateway lists it, replaced by what it says when it answers.
     #[test]
@@ -2227,14 +2097,6 @@ mod tests {
         let empty = |_: &str| Some(Vec::new());
         sc.check_known_devices_with(later + GPIB_BUS_RESCAN_SECS + 1, &HashMap::new(), &empty, &silent);
         assert!(!sc.known_devices.values().any(|d| d.resource == r && d.is_online));
-    }
-
-    #[test]
-    fn test_gateway_device_name() {
-        assert_eq!(gateway_device_name("TCPIP0::44.44.44.222::gpib7,4::INSTR"), Some("gpib7,4"));
-        assert_eq!(gateway_device_name("TCPIP::44.44.44.222::gpib7,16::INSTR"), Some("gpib7,16"));
-        assert_eq!(gateway_device_name("TCPIP0::44.44.44.33::5025::SOCKET"), None);
-        assert_eq!(gateway_device_name("TCPIP0::44.44.44.66::inst0::INSTR"), None);
     }
 
     #[test]
@@ -2312,21 +2174,6 @@ mod tests {
         );
         // A different gateway has its own clock.
         assert!(gpib_walk_due("203.0.113.8", t0 + 1));
-    }
-
-    /// The device name a GPIB address is addressed by, and the resource string
-    /// it becomes. These two strings are what VISA and bench.json both use, so
-    /// they are worth pinning.
-    #[test]
-    fn test_gpib_device_and_resource_naming() {
-        assert_eq!(gpib_device_name(22), "gpib0,22");
-        // The interface name is not assumed — this bench's E5810 serves gpib7,
-        // and the list is tried in order with the first that links winning.
-        assert_eq!(GPIB_INTERFACE_NAMES[0], "gpib7");
-        assert!(GPIB_INTERFACE_NAMES.contains(&"gpib0"));
-        // 0 is the controller and 31 is untalk/unlisten; neither is an instrument.
-        assert_eq!(*GPIB_ADDRESSES.start(), 1);
-        assert_eq!(*GPIB_ADDRESSES.end(), 30);
     }
 
     /// DHCP moved the 33210A .155 → .152 and a Google Cast group took .155.
