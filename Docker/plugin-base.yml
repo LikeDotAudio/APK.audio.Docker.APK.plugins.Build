@@ -3,7 +3,7 @@
 #
 # WHY `extends:` AND NOT THE `x-plugin: &plugin` ANCHOR audit §10.3 sketched: an
 # anchor cannot cross files, and every container is its own stack folder at the
-# pod root (APK:plugin:DANTE, APK:plugin:MILAN, …). `extends` is compose's
+# pod root (PLUGIN:DANTE, PLUGIN:MILAN, …). `extends` is compose's
 # cross-file form of the same merge. What it does NOT carry is a top-level
 # `volumes:` declaration, so each plugin file repeats the two volumes it mounts.
 #
@@ -63,7 +63,8 @@ services:
       # plugin whose binary is not built on apk-plugin-runner overrides this
       # with `disable: true` rather than being reported unhealthy forever.
       test: ["CMD", "apk-plugin-health"]
-      interval: 15s
+      interval: 60s   # PLAN-3385.01: was 15s; a probe is a docker exec, most of an idle container's CPU
+      start_interval: 5s   # fast while starting, so depends_on: service_healthy is not slowed
       timeout: 5s
       retries: 3
       start_period: 20s
@@ -80,7 +81,12 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       <<: *plugin-environment
-      MQTT_HOST: ${APK_PLUGIN_BRIDGE_MQTT_HOST:-host.docker.internal}
+      # THE BROKER BY NAME, ON THE COMPOSE NETWORK (PLAN-3378.01). These
+      # bridge-networked plugins used to dial host.docker.internal:1883, the
+      # broker's HOST port, which is why that port had to be open beyond
+      # loopback. They share `apk-audio_default` with Broker-Mosquitto, whose
+      # `broker` alias answers there; the host port is loopback-only now.
+      MQTT_HOST: ${APK_PLUGIN_BRIDGE_MQTT_HOST:-broker}
     volumes:
       - type: volume
         source: apk-audio-logs
@@ -90,7 +96,8 @@ services:
         target: /var/lib/apkaudio/mac
     healthcheck:
       test: ["CMD", "apk-plugin-health"]
-      interval: 15s
+      interval: 60s   # PLAN-3385.01: was 15s; a probe is a docker exec, most of an idle container's CPU
+      start_interval: 5s   # fast while starting, so depends_on: service_healthy is not slowed
       timeout: 5s
       retries: 3
       start_period: 20s

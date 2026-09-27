@@ -1,6 +1,11 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! The four calls a hunter makes: each is a lock, a tracker call and a `say`.
+//!
+//! NONE OF THEM BLOCKS ON THE BUS. Call them from a plain thread or from a
+//! `tokio::spawn` task alike: `say` hands the write to presence's own speaker
+//! thread, so a broker that has gone away never parks the caller — not even a
+//! runtime worker with a full request queue behind it. PLAN-3369.01.
 
 use apkaudio_contracts::device_publish::{Publication, Sighting};
 
@@ -14,6 +19,8 @@ use super::{KEY_PROTOCOLS, LINK_LEAF};
 /// prefix for this device when it still writes one — the Discovered mirror
 /// joins its rows to presence through it. The identity in `sighting` is used
 /// for the device id and the topic, and nothing of it is published.
+///
+/// Never waits on the broker; see the note at the top of this file.
 pub fn seen(sighting: &Sighting, detail_topic: Option<&str>) {
     let (client, out) = with(|s| {
         if s.client.is_none() && !s.warned_unstarted {
@@ -46,6 +53,7 @@ pub fn seen(sighting: &Sighting, detail_topic: Option<&str>) {
 
 /// The protocol said this device left. `device_id` is the D2 id —
 /// [`Sighting::device_id`] — which a departure can carry without a sighting.
+/// Never waits on the broker, like [`seen`].
 pub fn gone(device_id: &str) {
     let (client, out) = with(|s| {
         let p = s.tracker.gone(device_id, now_ms());

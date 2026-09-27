@@ -1,11 +1,10 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! "Is this host still answering?" — the one liveness probe the killer, the
-//! HTTP routes and the graveyard's resurrection check all share.
+//! HTTP routes and the graveyard's resurrection check all share. TCP only.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::Command;
 use std::time::Duration;
 
 /// Active liveness probe for a host IP, port, and protocol.
@@ -72,15 +71,12 @@ pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool 
         }
     }
 
-    // 3. Fallback ICMP ping probe (1 packet, 1 second deadline)
-    if let Ok(output) = Command::new("ping")
-        .args(["-c", "1", "-W", "1", clean_ip])
-        .output()
-    {
-        if output.status.success() {
-            return true;
-        }
-    }
+    // NO ICMP FALLBACK HERE (PLAN-3316.01 loose end). There was a
+    // `Command::new("ping")` one: the engine image has no ping binary, so in the
+    // container it forked, failed to exec and answered "dead" on every probe
+    // that reached it, and even with the binary a uid-1000 process cannot open
+    // an ICMP socket on this host (ping_group_range). ICMP is PLUGIN:PING's job
+    // — the one container that holds NET_RAW for it.
 
     // All probes failed: target is confirmed DEAD
     false

@@ -77,7 +77,7 @@ services:
     # NOT ROOT. The image's uid 1000, plus the host's `docker` group so it can
     # open /var/run/docker.sock (root:docker 0660) — which is ALL it needs the
     # socket for: GET /containers/<name>/json, POST start|stop|kill and DELETE
-    # (launcher.rs, raw HTTP over the socket; there is no docker CLI in the
+    # (ENGINE/src/launcher/docker/, raw HTTP over the socket; no docker CLI in the
     # image). ⚠️ The socket is still host-root-equivalent to whoever holds it;
     # dropping root only stops this process owning the container's files and
     # every capability in its bounding set by default. The real tightening is
@@ -90,7 +90,7 @@ services:
     # TWO CAPABILITIES, EACH FOR ONE LINE OF CODE, and both also carried as FILE
     # caps on the binary (discovery's Dockerfile) — a non-root process gets a
     # capability only from the file, and only if it is left in this set:
-    #   NET_RAW           scanner.rs raw_arp_sweep(): AF_PACKET ARP who-has on
+    #   NET_RAW           scanner/arp.rs raw_arp_sweep(): AF_PACKET ARP who-has on
     #                     every up interface, each circling pass.
     #   NET_BIND_SERVICE  ptp.rs: the PTP sniffer binds UDP 319/320 (< 1024) —
     #                     the traffic that raises Plugin-PTP.
