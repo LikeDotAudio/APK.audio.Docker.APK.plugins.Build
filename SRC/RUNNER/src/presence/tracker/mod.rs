@@ -46,7 +46,7 @@ impl Entry {
 }
 
 /// The state machine, with the clock and the client left outside it so the
-/// tests can drive both. [`seen`], [`gone`] and the tick are this plus a mutex.
+/// tests can drive both. [`seen`](super::seen), [`gone`](super::gone) and the tick are this plus a mutex.
 #[derive(Debug)]
 pub struct Tracker {
     /// Keyed by the D2 device id, which is what a departure carries.

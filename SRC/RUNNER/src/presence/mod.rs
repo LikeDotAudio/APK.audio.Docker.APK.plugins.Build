@@ -28,7 +28,7 @@
 //! it is still silent: it is stamped only inside a transition write. `active` /
 //! `inactive` lives in this file's memory and never on the wire; a reader
 //! derives it (online ⇔ `lastOnline` later than `lastOffline`), which is
-//! [`discovery_presence::is_online`]. Make, model, address and the rest stay on
+//! [`discovery_presence::is_online`](apkaudio_contracts::discovery_presence::is_online). Make, model, address and the rest stay on
 //! the hunter's own `System/Protocols/{proto}/Device/…` topics.
 //!
 //! ONE TIMER PER PROCESS, NOT PER DEVICE. [`start`] spawns one thread that
