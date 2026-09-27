@@ -2,4 +2,8 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! One file per wire the engine hears: the records it keeps and the views it serves.
 
+pub(in crate::state) mod passive;
+pub(in crate::state) mod serial;
+pub(in crate::state) mod midi;
+pub(in crate::state) mod ravenna;
 pub(in crate::state) mod ptp;
