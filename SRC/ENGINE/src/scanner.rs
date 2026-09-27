@@ -9,7 +9,13 @@
 //!    scan / sweep on unknown devices (ARP cache + raw ARP + subnet port probe).
 //! 3. Broadcast discovery presence & protocol topics onto MQTT.
 
-use serde::{Deserialize, Serialize};
+mod device;
+mod idn;
+#[cfg(test)]
+mod test_support;
+pub use device::*;
+pub use idn::*;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -18,88 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::net_utils::{is_ignored_ip, list_host_ips, normalize_mac, read_arp_macs};
+use crate::state::now_secs;
 use crate::DiscoveryMsg;
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct DiscoveredDevice {
-    pub id: String,
-    pub ip: String,
-    pub port: u16,
-    pub protocol: String,
-    pub family: String,
-    pub make: String,
-    pub model: String,
-    pub serial: String,
-    pub firmware: String,
-    pub raw_idn: String,
-    pub resource: String,
-    pub status: String,
-    pub is_online: bool,
-    pub first_seen: u64,
-    /// The last moment it was VERIFIED AS ITSELF at `ip` — see VERIFIED_TTL_SECS.
-    pub last_seen: u64,
-    /// The MAC the ARP table held for `ip` when it was last verified there.
-    /// For an instrument behind a gateway this is the gateway's.
-    #[serde(default)]
-    pub mac: String,
-    /// When `*IDN?` last confirmed who it is. A gateway's listener list says
-    /// SOMETHING answers at that bus address, not what — see REIDENTIFY_SECS.
-    #[serde(default)]
-    pub identified_at: u64,
-}
-
-/// ── A FINDING IS BELIEVED FOR FIVE MINUTES, THEN IT IS HISTORY.
-///
-/// DHCP reshuffled this bench under a running engine: the 33210A moved .155 →
-/// .152 and a Google Cast group took .155. Anything remembered — the cache on
-/// disk, a record from the last sweep — is a HINT of where to look, never a
-/// statement that the device is there. Past this many seconds since it last
-/// answered AS ITSELF at that address, a record is not online and its address
-/// is last-known, not current. The cache loaded at boot starts already past it.
-pub const VERIFIED_TTL_SECS: u64 = 300;
-
-/// How often a GPIB instrument behind a gateway is asked `*IDN?` again. The
-/// listener list is cheap and asked every pass, but it only says the address
-/// is occupied; the name has to be asked inside VERIFIED_TTL_SECS or a healthy
-/// instrument would decay. Half the TTL keeps one missed answer survivable
-/// while costing the bus one exchange per instrument every couple of minutes.
-pub const REIDENTIFY_SECS: u64 = VERIFIED_TTL_SECS / 2;
-
-impl DiscoveredDevice {
-    /// Listed on its gateway's bus but has never answered `*IDN?`.
-    pub fn is_unidentified(&self) -> bool {
-        self.raw_idn.trim().is_empty() && self.make == UNIDENTIFIED
-    }
-
-    /// Online AND verified as itself inside VERIFIED_TTL_SECS.
-    pub fn verified_now(&self, now: u64) -> bool {
-        self.is_online && now.saturating_sub(self.last_seen) <= VERIFIED_TTL_SECS
-    }
-}
-
-/// ── IS THE THING THAT ANSWERED THE INSTRUMENT WE REMEMBER?
-///
-/// A usable serial decides alone. Without one (every 34401A says `0`), it is
-/// the same make and model AND — when both are known — the same MAC at that
-/// address. "Something answered `*IDN?` there" is not an identity: that is
-/// how a Dante box inherited a function generator's name.
-pub fn identity_matches(dev: &DiscoveredDevice, idn: &ScpiInfo, mac_now: Option<&str>) -> bool {
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-    if serial_is_usable(&dev.serial) {
-        return serial_is_usable(&idn.serial) && same(&dev.serial, &idn.serial);
-    }
-    if serial_is_usable(&idn.serial) {
-        return false;
-    }
-    let mac_ok = match (normalize_mac(&dev.mac), mac_now.and_then(normalize_mac)) {
-        (Some(a), Some(b)) => a == b,
-        _ => true,
-    };
-    mac_ok && same(&dev.make, &idn.make) && same(&dev.model, &idn.model)
-}
 
 /// What one re-verification found at a remembered address.
 enum Verdict {
@@ -125,145 +54,6 @@ fn mark_offline(dev: &mut DiscoveredDevice, events: &mut Vec<ScannerEvent>, why:
         );
         events.push(ScannerEvent::DeviceOffline(dev.clone()));
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct ScpiInfo {
-    pub make: String,
-    pub model: String,
-    pub serial: String,
-    pub firmware: String,
-    pub raw_idn: String,
-    pub family: String,
-}
-
-/// The make, model and family of a device found on a bus that has not said
-/// what it is.
-pub const UNIDENTIFIED: &str = "Unknown";
-
-impl ScpiInfo {
-    /// ── FOUND IS NOT THE SAME AS IDENTIFIED. The gateway's Find says
-    /// something is listening at this bus address; `*IDN?` got no answer (a
-    /// listen-only unit like the HP 3235, a frame's slot whose module speaks
-    /// no 488.2, an instrument busy on its one bus). It was dropped with a log
-    /// line, so a box the gateway could SEE was missing from every list. It is
-    /// a device now, named Unknown, present while the gateway lists it, and
-    /// asked again every GPIB_BUS_RESCAN_SECS; the first real answer replaces
-    /// it (see reconcile_or_insert_device).
-    pub fn unidentified() -> Self {
-        ScpiInfo {
-            make: UNIDENTIFIED.to_string(),
-            model: UNIDENTIFIED.to_string(),
-            serial: String::new(),
-            firmware: String::new(),
-            raw_idn: String::new(),
-            family: UNIDENTIFIED.to_string(),
-        }
-    }
-
-    fn is_unidentified(&self) -> bool {
-        self.raw_idn.trim().is_empty() && self.make == UNIDENTIFIED
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum ScannerEvent {
-    DeviceDiscovered(DiscoveredDevice),
-    DeviceVerified(DiscoveredDevice),
-    DeviceOffline(DiscoveredDevice),
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
-/// ── WHAT KIND OF INSTRUMENT IT IS: THE SHARED KNOWLEDGE BASE FIRST.
-///
-/// `knownDevices.json` (via `apkaudio_visa::known_devices`) is the table the
-/// VISA hunter reads, so the engine and the hunter agree: the 4263A is `LCR`
-/// and the 54641D `Oscilloscope`, where the heuristic below called both
-/// "Instrument". The heuristic answers only for a model the table lacks.
-pub fn device_family(model: &str, make: &str) -> String {
-    let model = model.trim();
-    for key in [model.to_string(), model.to_ascii_uppercase()] {
-        let (kind, _) = apkaudio_visa::known_devices::get_device_info(&key);
-        if kind != "Unknown Instrument" && !kind.trim().is_empty() {
-            return kind;
-        }
-    }
-    infer_family(model, make)
-}
-
-fn infer_family(model: &str, _make: &str) -> String {
-    let m = model.to_uppercase();
-    if m.contains("33210")
-        || m.contains("33220")
-        || m.contains("33250")
-        || m.contains("33500")
-        || m.contains("AFG")
-        || m.contains("DG")
-        || m.contains("FGEN")
-        || m.contains("AWG")
-    {
-        "Generator".to_string()
-    } else if m.contains("DSO")
-        || m.contains("MSO")
-        || m.contains("SDS")
-        || m.contains("TBS")
-        || m.contains("TDS")
-        || m.contains("SCOPE")
-    {
-        "Scope".to_string()
-    } else if m.contains("34401")
-        || m.contains("34461")
-        || m.contains("DMM")
-        || m.contains("2000")
-        || m.contains("DM")
-    {
-        "Multimeter".to_string()
-    } else if m.contains("E5810") || m.contains("GATEWAY") || m.contains("GPIB") {
-        "Gateway".to_string()
-    } else if m.contains("E3631")
-        || m.contains("POWER")
-        || m.contains("SPD")
-        || m.contains("DP8")
-        || m.contains("PSU")
-    {
-        "PowerSupply".to_string()
-    } else if m.contains("N9340")
-        || m.contains("SPECTRUM")
-        || m.contains("RSA")
-        || m.contains("FSH")
-        || m.contains("N90")
-    {
-        "Spectrum".to_string()
-    } else {
-        "Instrument".to_string()
-    }
-}
-
-/// Is this `*IDN?` serial field one instrument's own? `0`, `none` and `n/a`
-/// are what a model with no serial number says — every unit alike.
-pub fn serial_is_usable(serial: &str) -> bool {
-    let s = serial.trim();
-    !s.is_empty() && s != "0" && !s.eq_ignore_ascii_case("none") && !s.eq_ignore_ascii_case("n/a")
-}
-
-/// A VISA resource as an id segment: `TCPIP0::44.44.44.222::gpib7,4::INSTR`
-/// → `tcpip0-44-44-44-222-gpib7-4-instr`.
-fn resource_slug(resource: &str) -> String {
-    let mut out = String::new();
-    for c in resource.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_string()
 }
 
 fn resolve_storage_path() -> PathBuf {
@@ -2124,7 +1914,7 @@ fn sweep_subnet_ports(prefix: &str, ports: &[u16]) -> Vec<String> {
 /// most `interval × every` to be found (2 min at the defaults), inside the
 /// bench's five-minute trust window, and "Sweep Network Now" still sweeps at
 /// once. Plug-in latency for the loud protocols is unchanged: mDNS, PTP, SAP,
-/// Dante and plugin:PING are heard, not swept. `APK_DISCOVERY_UNKNOWN_EVERY=1`
+/// Dante and PLUGIN:PING are heard, not swept. `APK_DISCOVERY_UNKNOWN_EVERY=1`
 /// restores a full sweep on every pass.
 pub fn unknown_every() -> u64 {
     std::env::var("APK_DISCOVERY_UNKNOWN_EVERY")
@@ -2245,6 +2035,7 @@ pub fn start_circling_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_support::*;
 
     /// The unknown sweep runs on the first pass, every `every`-th after it,
     /// and whenever the operator forces one — never skipped when asked for.
@@ -2255,30 +2046,6 @@ mod tests {
         assert!(unknown_sweep_due(3, 4, true), "a forced pass sweeps");
         assert!((0..5).all(|p| unknown_sweep_due(p, 1, false)), "every=1 is the old behaviour");
         assert!(unknown_sweep_due(7, 0, false), "every=0 is clamped to 1, never a divide by zero");
-    }
-
-    /// The engine's family is the knowledge base's, as the hunter's is.
-    #[test]
-    fn test_device_family_comes_from_the_knowledge_base() {
-        assert_eq!(device_family("4263A", "HEWLETT-PACKARD"), "LCR");
-        assert_eq!(device_family("54641D", "AGILENT TECHNOLOGIES"), "Oscilloscope");
-        assert_eq!(device_family("34401A", "HEWLETT-PACKARD"), "DMM");
-        assert_eq!(device_family("33220A", "Agilent Technologies"), "Generator");
-        assert_eq!(device_family("33210A", "Agilent Technologies"), "Generator");
-        // Not in the table: the heuristic still answers.
-        assert_eq!(device_family("E5810", "Agilent"), "Gateway");
-    }
-
-    #[test]
-    fn test_infer_family() {
-        assert_eq!(infer_family("33220A", "Agilent"), "Generator");
-        assert_eq!(infer_family("33250A", "Agilent"), "Generator");
-        assert_eq!(infer_family("E5810", "Agilent"), "Gateway");
-        assert_eq!(infer_family("34401A", "HP"), "Multimeter");
-        assert_eq!(infer_family("DSO-X 2002A", "Keysight"), "Scope");
-        assert_eq!(infer_family("E3631A", "Agilent"), "PowerSupply");
-        assert_eq!(infer_family("N9340B", "Agilent"), "Spectrum");
-        assert_eq!(infer_family("N9340B", "Keysight Technologies"), "Spectrum");
     }
 
     /// The burial loop, pinned shut. An offline device must NOT be handed to
@@ -2562,31 +2329,6 @@ mod tests {
         assert_eq!(*GPIB_ADDRESSES.end(), 30);
     }
 
-    // ── IT SHOULD NOT TRUST ANYTHING ─────────────────────────────────────────
-
-    fn scanner_at(path: &str) -> Scanner {
-        Scanner { known_devices: HashMap::new(), storage_path: PathBuf::from(path) }
-    }
-
-    fn idn_of(make: &str, model: &str, serial: &str) -> ScpiInfo {
-        ScpiInfo {
-            make: make.to_string(),
-            model: model.to_string(),
-            serial: serial.to_string(),
-            firmware: "1.0".to_string(),
-            raw_idn: format!("{make},{model},{serial},1.0"),
-            family: infer_family(model, make),
-        }
-    }
-
-    fn agilent_33210a() -> ScpiInfo {
-        idn_of("Agilent Technologies", "33210A", "MY48000299")
-    }
-
-    fn no_listers(_: &str) -> Option<Vec<String>> {
-        None
-    }
-
     /// DHCP moved the 33210A .155 → .152 and a Google Cast group took .155.
     /// At .155 nothing answers `*IDN?`, so it is NOT there — and the sweep's
     /// reconcile-by-serial files it at .152 with the new resource.
@@ -2696,18 +2438,6 @@ mod tests {
         let events = sc.check_known_devices_with(t0 + 100 + VERIFIED_TTL_SECS + 1, &HashMap::new(), &listed, &silent);
         assert!(matches!(&events[..], [ScannerEvent::DeviceOffline(_)]));
         assert!(sc.live_devices_at(t0 + 100 + VERIFIED_TTL_SECS + 1).is_empty());
-    }
-
-    #[test]
-    fn test_identity_matches() {
-        let mut dev = DiscoveredDevice { make: "HEWLETT-PACKARD".into(), model: "34401A".into(), serial: "0".into(), mac: "00:30:d3:00:00:01".into(), ..Default::default() };
-        let hp = idn_of("HEWLETT-PACKARD", "34401A", "0");
-        assert!(identity_matches(&dev, &hp, Some("00:30:d3:00:00:01")));
-        assert!(identity_matches(&dev, &hp, None), "no ARP entry is no contradiction");
-        assert!(!identity_matches(&dev, &hp, Some("00:30:d3:00:00:02")), "same model, another box");
-        dev.serial = "MY48000299".into();
-        assert!(!identity_matches(&dev, &hp, None));
-        assert!(identity_matches(&dev, &agilent_33210a(), Some("aa:bb:cc:dd:ee:ff")), "a usable serial decides alone");
     }
 
     /// The scanner's half of "Sweep Network Now": every record unverified,
