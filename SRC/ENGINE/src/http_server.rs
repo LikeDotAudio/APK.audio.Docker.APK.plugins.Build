@@ -2,24 +2,26 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! Lightweight embedded HTTP status server and JSON API for APK Discovery Engine.
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::Sender;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use crate::launcher::{KickOutcome, Launcher};
 
+mod context;
 mod request;
 mod response;
+mod server;
 
+use context::Ctx;
 use request::Request;
+pub use server::start_http_server;
 use response::send_response;
 use crate::state::{iso_now, DiscoveryState};
 
 const STATUS_HTML: &str = include_str!("status.html");
 
-/// Start the HTTP server in a background thread.
 /// The bus, for the one thing this server says on it: the VISA agent's
 /// one-instrument refresh (see `/api/visa/refresh`). Set once by `main`; a server without it
 /// answers that request 503 rather than pretending it was passed on.
@@ -35,52 +37,8 @@ pub fn set_bus(client: rumqttc::Client) {
 /// four meters showing Offline per click.
 const VISA_REFRESH_TOPIC: &str = "APK.audio/System/Protocols/visa/Device/Refresh";
 
-pub fn start_http_server(
-    state: Arc<Mutex<DiscoveryState>>,
-    launcher: Arc<Mutex<Launcher>>,
-    trigger_tx: Sender<()>,
-    port: u16,
-) {
-    let bind_addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = match TcpListener::bind(bind_addr) {
-        Ok(l) => {
-            println!("🌐 [HTTP-STATUS] Discovery Status Dashboard listening on http://0.0.0.0:{port}/");
-            l
-        }
-        Err(e) => {
-            eprintln!("⚠️ [HTTP-STATUS] Failed to bind HTTP server on 0.0.0.0:{port}: {e}");
-            return;
-        }
-    };
-
-    thread::Builder::new()
-        .name("discovery-http".to_string())
-        .spawn(move || {
-            for stream in listener.incoming() {
-                match stream {
-                    Ok(client) => {
-                        let state = Arc::clone(&state);
-                        let launcher = Arc::clone(&launcher);
-                        let trigger_tx = trigger_tx.clone();
-                        thread::spawn(move || {
-                            handle_client(client, state, launcher, trigger_tx);
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("⚠️ [HTTP-STATUS] Accept error: {e}");
-                    }
-                }
-            }
-        })
-        .expect("spawn discovery-http");
-}
-
-fn handle_client(
-    mut stream: TcpStream,
-    state: Arc<Mutex<DiscoveryState>>,
-    launcher: Arc<Mutex<Launcher>>,
-    trigger_tx: Sender<()>,
-) {
+fn handle_client(mut stream: TcpStream, ctx: Ctx) {
+    let Ctx { state, launcher, trigger_tx } = ctx;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
@@ -749,8 +707,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
         let port = listener.local_addr().unwrap().port();
 
-        let s_clone = Arc::clone(&state);
-        let t_clone = trigger_tx.clone();
         // A launcher the GET tests never reach into — the kick route is not
         // exercised here, so a bare supervisor with a dummy compose is enough.
         let launcher = Arc::new(Mutex::new(Launcher::with_grave(
@@ -758,18 +714,8 @@ mod tests {
             300,
             30,
         )));
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                if let Ok(client) = stream {
-                    let st = Arc::clone(&s_clone);
-                    let lc = Arc::clone(&launcher);
-                    let tt = t_clone.clone();
-                    thread::spawn(move || {
-                        handle_client(client, st, lc, tt);
-                    });
-                }
-            }
-        });
+        let ctx = Ctx { state: Arc::clone(&state), launcher, trigger_tx: trigger_tx.clone() };
+        thread::spawn(move || server::serve(listener, ctx));
 
         // 1. Test GET / (HTML)
         let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect GET /");
