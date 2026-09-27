@@ -16,64 +16,11 @@ use crate::sap::SapDiscovered;
 use crate::serial::{self, SerialPort, SerialScan, UsbDevice};
 use crate::scanner::{parse_arp_table, DiscoveredDevice, VERIFIED_TTL_SECS};
 
-pub fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
+mod clock;
+#[cfg(test)]
+mod test_support;
 
-pub fn iso_now() -> String {
-    let now = now_secs();
-    let secs_per_day = 86400;
-    let days = now / secs_per_day;
-    let rem_secs = now % secs_per_day;
-    let hours = rem_secs / 3600;
-    let minutes = (rem_secs % 3600) / 60;
-    let seconds = rem_secs % 60;
-
-    let mut year = 1970;
-    let mut d = days;
-    loop {
-        let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-        let days_in_year = if leap { 366 } else { 365 };
-        if d < days_in_year {
-            break;
-        }
-        d -= days_in_year;
-        year += 1;
-    }
-    let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-    let days_in_month = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut month = 1;
-    for &dim in &days_in_month {
-        if d < dim {
-            break;
-        }
-        d -= dim;
-        month += 1;
-    }
-    let day = d + 1;
-
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
-        year, month, day, hours, minutes, seconds
-    )
-}
-
+pub use clock::{now_secs, iso_now};
 
 /// Serialize an entry and stamp it with how close it is to being declared dead.
 /// `alive` is what the dashboard colours on; `expires_in_secs` is the countdown.
@@ -160,6 +107,73 @@ pub struct PtpClockEntry {
     pub sequence_id: u16,
     pub first_seen: u64,
     pub last_seen: u64,
+    /// WHAT KIND OF PTP, AND WHAT TIME IT SAYS — read off the packet on the
+    /// first of each message type and every 100th after (`record_ptp`). A
+    /// profile does not change packet to packet; checking now and then is
+    /// enough, and parsing all of every Sync at eight a second is not.
+    #[serde(default)]
+    pub detail: PtpClockDetail,
+}
+
+/// The accumulated reading of one clock's packets. See `PtpClockEntry::detail`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PtpClockDetail {
+    /// The profile this adds up to, e.g. "IEEE 1588 Default E2E profile".
+    pub profile: String,
+    /// "PTPv2 · IEEE 1588-2008", "PTPv1 · IEEE 1588-2002", …
+    pub version_label: String,
+    pub transport: String,
+    pub transport_specific: u8,
+    pub minor_version: u8,
+    pub subdomain: Option<String>,
+    /// "E2E" (Delay_Req/Resp) | "P2P" (Pdelay) | "".
+    pub delay_mechanism: String,
+    pub two_step: bool,
+    pub ptp_timescale: bool,
+    pub utc_offset_valid: bool,
+    pub sync_log_interval: Option<i8>,
+    pub announce_log_interval: Option<i8>,
+    /// Inside AES67's permitted ranges (UDP, Sync 2^-4..2^1, Announce 2^0..2^4).
+    pub aes67_compatible: Option<bool>,
+    pub announce: Option<crate::ptp::AnnounceDataset>,
+    pub v1_grandmaster: Option<crate::ptp::V1Grandmaster>,
+    /// The time the clock last said, and when (host ms) it said it — the page
+    /// ticks it forward from there.
+    pub time: Option<PtpTime>,
+    /// How many packets have been read in full, and when the last was.
+    pub checks: u64,
+    pub checked_at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PtpTime {
+    pub seconds: u64,
+    pub nanoseconds: u32,
+    pub received_at_ms: u64,
+    /// Which message it came from (Follow_Up, Sync, Announce).
+    pub from: String,
+}
+
+/// Name the profile from what the packets said. Inference, and the page says
+/// so; the evidence (version, SDO, domain, rates, delay mechanism) is beside it.
+pub fn ptp_profile(version: u8, domain: u8, d: &PtpClockDetail) -> String {
+    if version == 1 {
+        return "IEEE 1588-2002 (PTPv1)".to_string();
+    }
+    let base = if d.transport_specific == 1 {
+        "gPTP · IEEE 802.1AS".to_string()
+    } else if domain == 127 {
+        "SMPTE ST 2059-2 (domain 127)".to_string()
+    } else if domain == 0 && d.sync_log_interval == Some(-3) {
+        "AES67 media profile".to_string()
+    } else {
+        match d.delay_mechanism.as_str() {
+            "E2E" => "IEEE 1588 Default E2E profile".to_string(),
+            "P2P" => "IEEE 1588 Default P2P profile".to_string(),
+            _ => "IEEE 1588 Default profile".to_string(),
+        }
+    };
+    if d.minor_version == 1 { format!("{base} · v2.1 (1588-2019)") } else { base }
 }
 
 /// What changed when a PTP packet arrived — and therefore what, if anything,
@@ -502,6 +516,30 @@ pub struct SupervisedPluginTarget {
     pub trigger: String,
 }
 
+/// One RAVENNA / AES67 stream as Plugin-RAVENNA describes it (`ravenna_bus.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RavennaStreamEntry {
+    /// The sanitized topic segments, as the plugin files them.
+    pub host: String,
+    pub stream: String,
+    /// `format`, `destination`, `rtp_port`, `refclk`, … as last restated.
+    pub fields: BTreeMap<String, String>,
+    pub first_seen: u64,
+    pub last_seen: u64,
+}
+
+/// One MIDI port as Plugin-MIDI describes it on the bus (`midi_bus.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MidiPortEntry {
+    /// `{Input|Output}/Dev{n}` — the plugin's index, not an identity.
+    pub key: String,
+    pub direction: String,
+    pub name: String,
+    pub presence_topic: String,
+    pub first_seen: u64,
+    pub last_seen: u64,
+}
+
 /// A topic the engine SUBSCRIBES to — the fifth "wire", where a plugin that
 /// talks to devices tells the engine what it found.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -596,6 +634,27 @@ pub struct DiscoveryState {
     pub usb_devices: BTreeMap<String, UsbDeviceEntry>,
     pub serial_scans: u64,
     pub serial_last_scan: Option<u64>,
+    /// ── MIDI PORTS, READ OFF THE BUS (`midi_bus.rs`), keyed `{Input|Output}/Dev{n}`
+    /// — Plugin-MIDI's attribute topics, one leaf at a time.
+    pub midi_ports: BTreeMap<String, MidiPortEntry>,
+    /// Plugin-MIDI's presence documents, keyed by topic. They outlive the port.
+    pub midi_presence: BTreeMap<String, serde_json::Value>,
+    /// ── RAVENNA STREAMS, READ OFF THE BUS (`ravenna_bus.rs`), keyed `{host}/{stream}`.
+    /// Unretained and restated every 30 s: `last_seen` is the liveness.
+    pub ravenna_streams: BTreeMap<String, RavennaStreamEntry>,
+    /// Host segment → its presence topic.
+    pub ravenna_host_presence: BTreeMap<String, String>,
+    /// Plugin-RAVENNA's presence documents, keyed by topic.
+    pub ravenna_presence: BTreeMap<String, serde_json::Value>,
+    /// ── CLOCKS PLUGIN-PTP HEARD (`ptp_bus.rs`), keyed by topic segment: its
+    /// leaves as last said, plus when the engine last heard any of them.
+    pub ptp_plugin_clocks: BTreeMap<String, (BTreeMap<String, String>, u64)>,
+    /// ── EVERY PLUGIN'S DEVICE TREE, as the bus said it (`capture.rs`). The
+    /// capture points are derived from this on every request — nothing about
+    /// them is stored or hand-built.
+    pub capture_tree: BTreeMap<String, crate::capture::Leaf>,
+    /// A person's "check this point now": point id → (alive, when, how).
+    pub capture_checks: HashMap<String, (bool, u64, String)>,
     pub plugins: Vec<PluginStatusSnapshot>,
 
     pub events: Vec<DiscoveryEventEntry>,
@@ -676,6 +735,14 @@ impl DiscoveryState {
             usb_devices: BTreeMap::new(),
             serial_scans: 0,
             serial_last_scan: None,
+            midi_ports: BTreeMap::new(),
+            midi_presence: BTreeMap::new(),
+            ravenna_streams: BTreeMap::new(),
+            ravenna_host_presence: BTreeMap::new(),
+            ravenna_presence: BTreeMap::new(),
+            ptp_plugin_clocks: BTreeMap::new(),
+            capture_tree: BTreeMap::new(),
+            capture_checks: HashMap::new(),
             plugins: Vec::new(),
             events: Vec::new(),
             next_event_id: 1,
@@ -792,6 +859,7 @@ impl DiscoveryState {
             sequence_id: ptp.sequence_id,
             first_seen: now,
             last_seen: now,
+            detail: PtpClockDetail::default(),
         });
         entry.last_seen = now;
         entry.message_type = ptp.message_type.clone();
@@ -802,6 +870,64 @@ impl DiscoveryState {
         *entry.messages.entry(ptp.message_type.clone()).or_insert(0) += 1;
         if ptp.message_type == "Follow_Up" {
             entry.two_step = true;
+        }
+        // ── THE FULL READ, on the 1st, 101st, 201st… packet of each type.
+        let nth = entry.messages.get(&ptp.message_type).copied().unwrap_or(0);
+        if nth % 100 == 1 && !ptp.raw.is_empty() {
+            let pd = crate::ptp::parse_detail(&ptp.raw, ptp.version);
+            let d = &mut entry.detail;
+            d.checks += 1;
+            d.checked_at = now;
+            d.transport_specific = pd.transport_specific;
+            d.minor_version = pd.minor_version;
+            if pd.subdomain.is_some() {
+                d.subdomain = pd.subdomain.clone();
+            }
+            if matches!(ptp.message_type.as_str(), "Sync" | "Follow_Up") {
+                d.two_step |= pd.two_step || ptp.message_type == "Follow_Up";
+            }
+            if ptp.message_type == "Sync" && pd.log_interval.is_some() {
+                d.sync_log_interval = pd.log_interval;
+            }
+            if let Some(a) = pd.announce {
+                d.announce_log_interval = pd.log_interval;
+                d.ptp_timescale = pd.ptp_timescale;
+                d.utc_offset_valid = pd.utc_offset_valid;
+                d.announce = Some(a);
+            }
+            if let Some(g) = pd.v1_grandmaster {
+                d.sync_log_interval = Some(g.sync_interval);
+                d.v1_grandmaster = Some(g);
+            }
+            if let Some((seconds, nanoseconds)) = pd.timestamp {
+                // A Follow_Up is the precise one; a coarser source does not
+                // replace it.
+                let better = d.time.as_ref().map(|t| t.from != "Follow_Up" || ptp.message_type == "Follow_Up").unwrap_or(true);
+                if better {
+                    let ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|x| x.as_millis() as u64)
+                        .unwrap_or(0);
+                    d.time = Some(PtpTime { seconds, nanoseconds, received_at_ms: ms, from: ptp.message_type.clone() });
+                }
+            }
+        }
+        {
+            let seen = |k: &str| entry.messages.get(k).copied().unwrap_or(0) > 0;
+            let (e2e, p2p) = (seen("Delay_Req") || seen("Delay_Resp"), seen("Pdelay_Req") || seen("Pdelay_Resp"));
+            let d = &mut entry.detail;
+            d.version_label = match (ptp.version, d.minor_version) {
+                (1, _) => "PTPv1 · IEEE 1588-2002".to_string(),
+                (_, 1) => "PTPv2.1 · IEEE 1588-2019".to_string(),
+                _ => "PTPv2 · IEEE 1588-2008".to_string(),
+            };
+            d.transport = "UDP/IPv4 · 319/320".to_string();
+            d.delay_mechanism = if p2p { "P2P" } else if e2e { "E2E" } else { "" }.to_string();
+            d.aes67_compatible = (ptp.version == 2 && d.transport_specific == 0).then(|| {
+                d.sync_log_interval.is_none_or(|v| (-4..=1).contains(&v))
+                    && d.announce_log_interval.is_none_or(|v| (0..=4).contains(&v))
+            });
+            d.profile = ptp_profile(ptp.version, ptp.domain, d);
         }
         let was = std::mem::replace(&mut entry.role, ptp_role(&entry.messages).to_string());
         let role_changed = !is_new && was != entry.role;
@@ -836,6 +962,337 @@ impl DiscoveryState {
                 self.serial_instruments.remove(&topic);
             }
         }
+    }
+
+    pub fn record_midi_bus(&mut self, msg: crate::midi_bus::MidiBusMsg) {
+        use crate::midi_bus::MidiBusMsg;
+        let now = now_secs();
+        match msg {
+            // An empty `name` is Plugin-MIDI retracting the port at that index.
+            MidiBusMsg::Leaf { key, leaf, value } if leaf == "name" && value.is_empty() => {
+                if let Some(gone) = self.midi_ports.remove(&key) {
+                    self.add_event("midi", "midi", &format!("MIDI port gone: {}", gone.name),
+                        serde_json::json!({"action": "midi_port_gone", "port": gone.name, "direction": gone.direction}));
+                }
+            }
+            MidiBusMsg::Leaf { key, leaf, value } => {
+                let direction = if key.starts_with("Input/") { "input" } else { "output" };
+                let entry = self.midi_ports.entry(key.clone()).or_insert_with(|| MidiPortEntry {
+                    key,
+                    direction: direction.to_string(),
+                    name: String::new(),
+                    presence_topic: String::new(),
+                    first_seen: now,
+                    last_seen: now,
+                });
+                entry.last_seen = now;
+                match leaf.as_str() {
+                    "name" if entry.name != value => {
+                        let was_new = entry.name.is_empty();
+                        entry.name = value.clone();
+                        if was_new {
+                            let dir = entry.direction.clone();
+                            self.add_event("midi", "midi", &format!("MIDI {dir} port: {value}"),
+                                serde_json::json!({"action": "midi_port_seen", "port": value, "direction": dir}));
+                        }
+                    }
+                    "type" if matches!(value.as_str(), "input" | "output") => entry.direction = value,
+                    "presence_topic" => entry.presence_topic = value,
+                    _ => {}
+                }
+            }
+            MidiBusMsg::Presence { topic, doc: Some(doc) } => {
+                self.midi_presence.insert(topic, doc);
+            }
+            MidiBusMsg::Presence { topic, doc: None } => {
+                self.midi_presence.remove(&topic);
+            }
+        }
+    }
+
+    /// True while Plugin-MIDI describes a port that is not the kernel's
+    /// loopback — what keeps its idle timer honest (a touch, never a launch).
+    pub fn midi_hardware_present(&self) -> bool {
+        self.midi_ports.values().any(|p| !p.name.is_empty() && !crate::midi_bus::is_through(&p.name))
+    }
+
+    /// The MIDI tab: the ports Plugin-MIDI has attached, inputs first, each
+    /// with its presence document; then the presence documents no current port
+    /// claims — ports that were here and left.
+    pub fn midi_json(&self) -> serde_json::Value {
+        let mut ports: Vec<&MidiPortEntry> = self.midi_ports.values().filter(|p| !p.name.is_empty()).collect();
+        ports.sort_by(|a, b| (a.direction != "input", &a.key).cmp(&(b.direction != "input", &b.key)));
+        let claimed: std::collections::HashSet<&str> = ports.iter().map(|p| p.presence_topic.as_str()).collect();
+        let ports_json: Vec<serde_json::Value> = ports
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "key": p.key,
+                    "direction": p.direction,
+                    "name": p.name,
+                    "through": crate::midi_bus::is_through(&p.name),
+                    "presence_topic": p.presence_topic,
+                    "presence": self.midi_presence.get(&p.presence_topic),
+                    "first_seen": p.first_seen,
+                    "last_seen": p.last_seen,
+                })
+            })
+            .collect();
+        let departed: Vec<serde_json::Value> = self
+            .midi_presence
+            .iter()
+            .filter(|(t, _)| !claimed.contains(t.as_str()))
+            .map(|(t, doc)| serde_json::json!({"topic": t, "presence": doc}))
+            .collect();
+        serde_json::json!({ "ports": ports_json, "departed": departed })
+    }
+
+    pub fn record_ravenna_bus(&mut self, msg: crate::ravenna_bus::RavennaBusMsg) {
+        use crate::ravenna_bus::RavennaBusMsg;
+        let now = now_secs();
+        match msg {
+            RavennaBusMsg::Field { host, stream, key, value } => {
+                let id = format!("{host}/{stream}");
+                if !self.ravenna_streams.contains_key(&id) {
+                    self.add_event("ravenna", "ravenna", &format!("RAVENNA stream: {stream} on {host}"),
+                        serde_json::json!({"action": "ravenna_stream_seen", "host": host, "stream": stream}));
+                }
+                let entry = self.ravenna_streams.entry(id).or_insert_with(|| RavennaStreamEntry {
+                    host,
+                    stream,
+                    fields: BTreeMap::new(),
+                    first_seen: now,
+                    last_seen: now,
+                });
+                entry.last_seen = now;
+                entry.fields.insert(key, value);
+            }
+            RavennaBusMsg::HostPresence { host, topic } if topic.is_empty() => {
+                self.ravenna_host_presence.remove(&host);
+            }
+            RavennaBusMsg::HostPresence { host, topic } => {
+                self.ravenna_host_presence.insert(host, topic);
+            }
+            RavennaBusMsg::Presence { topic, doc: Some(doc) } => {
+                self.ravenna_presence.insert(topic, doc);
+            }
+            RavennaBusMsg::Presence { topic, doc: None } => {
+                self.ravenna_presence.remove(&topic);
+            }
+        }
+        // A stream unsaid for ten TTLs is not coming back as the same row.
+        self.ravenna_streams
+            .retain(|_, s| now.saturating_sub(s.last_seen) <= crate::ravenna_bus::STREAM_TTL_SECS * 10);
+    }
+
+    /// Streams restated inside the TTL — what the tab and the badge call live,
+    /// and what keeps Plugin-RAVENNA's idle timer honest.
+    pub fn ravenna_live_streams(&self, now: u64) -> usize {
+        self.ravenna_streams
+            .values()
+            .filter(|s| now.saturating_sub(s.last_seen) <= crate::ravenna_bus::STREAM_TTL_SECS)
+            .count()
+    }
+
+    /// The capture-point view: devices and points derived from the bus copy,
+    /// Plugin-PING's reachability, and any check a person asked for since.
+    pub fn capture_view(&self) -> crate::capture::View {
+        let now = now_secs();
+        let pinged = |ip: &str| {
+            self.ping_hosts.get(ip).map(|e| now.saturating_sub(e.last_seen) <= PING_TTL_SECS)
+        };
+        let mut v = crate::capture::derive(&self.capture_tree, now, &pinged);
+        for p in v.points.iter_mut() {
+            if let Some((alive, at, how)) = self.capture_checks.get(&p.id) {
+                // A check newer than anything the bus said wins.
+                if p.last_live.is_none_or(|l| *at >= l) {
+                    p.status = if *alive { "online" } else { "offline" }.to_string();
+                    p.verdict = how.clone();
+                }
+            }
+        }
+        v
+    }
+
+    /// The discovery sweep, as the capture-point panel draws it — the ENGINE's
+    /// sweep: its count, when it last finished and next runs, and what the
+    /// derived points add up to. The shape `SweepStatus.jsx` reads.
+    pub fn sweep_status_json(&self) -> serde_json::Value {
+        let now = now_secs();
+        let v = self.capture_view();
+        let count = |s: &str| v.points.iter().filter(|p| p.status == s).count();
+        let boxes: std::collections::BTreeSet<&str> =
+            v.devices.iter().filter_map(|d| d.address.as_deref()).collect();
+        // Of those addresses, the ones Plugin-PING has heard answer inside its TTL.
+        let checked = boxes
+            .iter()
+            .filter(|ip| self.ping_hosts.get(**ip).is_some_and(|e| now.saturating_sub(e.last_seen) <= PING_TTL_SECS))
+            .count();
+        let next_at = self.last_sweep_at.map(|t| t + self.circling_interval_secs);
+        serde_json::json!({
+            "by": "apk-discovery-engine",
+            "state": if self.sweep_in_progress { "validating" } else if self.sweep_count == 0 { "starting" } else { "idle" },
+            "sweep": self.sweep_count,
+            "interval_s": self.circling_interval_secs,
+            "finished_at": self.last_sweep_at,
+            "next_at": next_at,
+            "devices": v.devices.len(),
+            "points": v.points.len(),
+            "online": count("online"),
+            "offline": count("offline"),
+            "unasked": count("unknown") + count("stale"),
+            "boxes": boxes.len(),
+            "checked": checked,
+            "categories": v.categories.len(),
+            "topics": v.topics,
+            "changed": [],
+            "note": "",
+            "now": now,
+        })
+    }
+
+    pub fn record_ptp_bus(&mut self, leaf: crate::ptp_bus::PtpLeaf) {
+        let now = now_secs();
+        let entry = self.ptp_plugin_clocks.entry(leaf.seg).or_insert_with(|| (BTreeMap::new(), now));
+        entry.1 = now;
+        if leaf.value.is_empty() {
+            entry.0.remove(&leaf.leaf);
+        } else {
+            entry.0.insert(leaf.leaf, leaf.value);
+        }
+        self.ptp_plugin_clocks.retain(|_, (leaves, _)| leaves.contains_key("clock_id"));
+    }
+
+    /// Plugin-PTP's clocks in the shape the PTP table draws, minus any the
+    /// engine's own UDP sniffer already has. Live while the plugin says
+    /// `last_online = -1` (heard now), per `apkaudio_contracts::presence`.
+    pub fn ptp_plugin_rows(&self) -> Vec<serde_json::Value> {
+        let own: std::collections::HashSet<String> =
+            self.ptp_clocks.values().map(|c| crate::ptp_bus::norm_identity(&c.clock_identity)).collect();
+        self.ptp_plugin_clocks
+            .values()
+            .filter_map(|(l, last_seen)| {
+                let id = l.get("clock_id")?;
+                if own.contains(&crate::ptp_bus::norm_identity(id)) {
+                    return None;
+                }
+                let messages = crate::ptp_bus::parse_messages(l.get("messages").map(String::as_str).unwrap_or(""));
+                let alive = l.get("last_online").map(|v| v == "-1").unwrap_or(false);
+                Some(serde_json::json!({
+                    "clock_identity": id,
+                    "domain": l.get("domain").and_then(|d| d.parse::<u8>().ok()).unwrap_or(0),
+                    "role": ptp_role(&messages),
+                    "messages": messages,
+                    "source_ip": "L2 · Plugin-PTP",
+                    "port": l.get("port").and_then(|p| p.parse::<u16>().ok()),
+                    "last_seen": last_seen,
+                    "alive": alive, "dying": false, "untrusted": false,
+                    "expires_in_secs": 90u64.saturating_sub(now_secs().saturating_sub(*last_seen)),
+                    "via": "Plugin-PTP (Layer 2 / gPTP)",
+                    // Layer 2 with peer delay is gPTP's shape; the plugin does
+                    // not publish the SDO byte, so this is read from transport.
+                    "detail": {
+                        "profile": "gPTP · IEEE 802.1AS",
+                        "version_label": "PTPv2 · IEEE 1588-2008",
+                        "transport": "Ethernet L2 · 0x88F7 (01:80:C2:00:00:0E)",
+                        "delay_mechanism": if messages.contains_key("Pdelay_Req") || messages.contains_key("Pdelay_Resp") { "P2P" } else { "" },
+                        "two_step": messages.contains_key("Follow_Up"),
+                        "inferred_from": "Layer-2 transport (Plugin-PTP)",
+                    },
+                }))
+            })
+            .collect()
+    }
+
+    /// PTP clocks the streams NAME, read from each SDP's `a=ts-refclk`
+    /// (`ptp=IEEE1588-2008:00-07-F5-FF-FE-42-06-A2:44`): a grandmaster and a
+    /// domain per distinct pair, with the streams that follow it. Not heard —
+    /// described. The PTP tab shows them apart from the clocks the sniffer
+    /// heard, so a wire that carries no PTP to this host still says which
+    /// clock the audio on it is locked to.
+    pub fn sdp_clocks_json(&self, now: u64) -> Vec<serde_json::Value> {
+        let ttl = crate::ravenna_bus::STREAM_TTL_SECS;
+        let mut by: BTreeMap<(String, String, String), (Vec<String>, u64, bool)> = BTreeMap::new();
+        for s in self.ravenna_streams.values() {
+            let Some(refclk) = s.fields.get("refclk") else { continue };
+            let Some(rest) = refclk.strip_prefix("ptp=") else { continue };
+            let mut parts = rest.split(':');
+            let version = parts.next().unwrap_or("").to_string();
+            let identity = parts.next().unwrap_or("").to_string();
+            let domain = parts.next().unwrap_or("").to_string();
+            if identity.is_empty() {
+                continue;
+            }
+            let e = by.entry((identity, domain, version)).or_insert((Vec::new(), 0, false));
+            e.0.push(format!("{} / {}", s.host.replace("_local", ".local"), s.stream));
+            e.1 = e.1.max(s.last_seen);
+            e.2 |= now.saturating_sub(s.last_seen) <= ttl;
+        }
+        by.into_iter()
+            .map(|((identity, domain, version), (streams, last_seen, live))| {
+                serde_json::json!({
+                    "clock_identity": identity, "domain": domain, "version": version,
+                    "streams": streams, "last_seen": last_seen, "live": live,
+                    "heard": self.ptp_clocks.values().map(|c| c.clock_identity.clone())
+                        .chain(self.ptp_plugin_clocks.values().filter_map(|(l, _)| l.get("clock_id").cloned()))
+                        .any(|c| crate::ptp_bus::norm_identity(&c) == crate::ptp_bus::norm_identity(&identity)),
+                })
+            })
+            .collect()
+    }
+
+    /// AES67 sessions known from their SDP, fetched over RTSP by Plugin-RAVENNA
+    /// — what SAP would have announced. Shown on the SAP tab apart from the
+    /// announcements actually heard on 239.255.255.255:9875.
+    pub fn sdp_sessions_json(&self, now: u64) -> Vec<serde_json::Value> {
+        let ttl = crate::ravenna_bus::STREAM_TTL_SECS;
+        self.ravenna_streams
+            .values()
+            .map(|s| {
+                serde_json::json!({
+                    "session": s.fields.get("stream").cloned().unwrap_or_else(|| s.stream.clone()),
+                    "host": s.host.replace("_local", ".local"),
+                    "format": s.fields.get("format"),
+                    "destination": s.fields.get("destination"),
+                    "rtp_port": s.fields.get("rtp_port"),
+                    "clock": s.fields.get("clock_domain"),
+                    "via": "RTSP (RAVENNA)",
+                    "last_seen": s.last_seen,
+                    "live": now.saturating_sub(s.last_seen) <= ttl,
+                })
+            })
+            .collect()
+    }
+
+    /// The RAVENNA tab: every stream, live first, each with its host's presence.
+    pub fn ravenna_json(&self, now: u64) -> serde_json::Value {
+        let ttl = crate::ravenna_bus::STREAM_TTL_SECS;
+        let mut streams: Vec<&RavennaStreamEntry> = self.ravenna_streams.values().collect();
+        streams.sort_by_key(|s| (now.saturating_sub(s.last_seen) > ttl, s.host.clone(), s.stream.clone()));
+        let rows: Vec<serde_json::Value> = streams
+            .iter()
+            .map(|s| {
+                let presence = self
+                    .ravenna_host_presence
+                    .get(&s.host)
+                    .and_then(|t| self.ravenna_presence.get(t));
+                serde_json::json!({
+                    "host": s.host,
+                    "stream": s.stream,
+                    "fields": s.fields,
+                    "live": now.saturating_sub(s.last_seen) <= ttl,
+                    "first_seen": s.first_seen,
+                    "last_seen": s.last_seen,
+                    "presence": presence,
+                })
+            })
+            .collect();
+        let devices: Vec<serde_json::Value> = self
+            .ravenna_presence
+            .iter()
+            .map(|(t, doc)| serde_json::json!({"topic": t, "presence": doc}))
+            .collect();
+        serde_json::json!({ "streams": rows, "devices": devices, "ttl_secs": ttl })
     }
 
     pub fn record_ping(&mut self, host: PingSeen) {
@@ -1236,6 +1693,15 @@ impl DiscoveryState {
     pub fn service_has_live_source(&self, token: &str) -> bool {
         self.mdns_services.values().any(|e| e.plugin_token == token)
             || (token == "dante" && self.dante_devices.values().any(|d| d.online))
+            // The same veto for the plugins whose own output proves the source
+            // is still there. mDNS says a steady RAVENNA node once; its record
+            // lapsing executed Plugin-RAVENNA while both streams were live. A
+            // CRASHED plugin stops restating, so the veto lapses with it — this
+            // cannot keep a dead plugin alive, only a serving one.
+            || (token == "ravenna" && self.ravenna_live_streams(now_secs()) > 0)
+            // A USB keyboard is not on mDNS; an `_apple-midi` session ending
+            // must not take the bridge serving it down.
+            || (token == "midi" && self.midi_hardware_present())
     }
 
     /// The routing matrix: the controller's `Routing` topic when it has been
@@ -2494,6 +2960,30 @@ impl DiscoveryState {
                     source: "Dante controller (apkaudio-dante, Plugin-DANTE)".to_string(),
                     description: "One event per controller hook (device appeared/left/renamed, subscription changed, command completed, control error)".to_string(),
                 },
+                BusSubscriptionTarget {
+                    topic: crate::midi_bus::SUBSCRIPTIONS[0].to_string(),
+                    retained: true,
+                    source: "MIDI bridge (apk-midi, Plugin-MIDI)".to_string(),
+                    description: "One retained name/type/presence_topic per ALSA sequencer port the bridge attached, at {Input|Output}/Dev{n}; an empty name retracts the port".to_string(),
+                },
+                BusSubscriptionTarget {
+                    topic: crate::midi_bus::SUBSCRIPTIONS[1].to_string(),
+                    retained: true,
+                    source: "MIDI bridge (apk-midi, Plugin-MIDI)".to_string(),
+                    description: "One presence document per MIDI port name (lastOnline / lastOffline / lastDiscovered); outlives the port, so a departed port is still listed".to_string(),
+                },
+                BusSubscriptionTarget {
+                    topic: crate::ravenna_bus::SUBSCRIPTIONS[0].to_string(),
+                    retained: false,
+                    source: "RAVENNA browser (apk-ravenna, Plugin-RAVENNA)".to_string(),
+                    description: "One field per topic per stream at {host}/{stream}/{key} (format, destination, rtp_port, ptime_ms, clock_domain, refclk, …), from each stream's SDP; unretained and restated every 30s, so a stream unsaid for 90s is gone".to_string(),
+                },
+                BusSubscriptionTarget {
+                    topic: crate::ravenna_bus::SUBSCRIPTIONS[1].to_string(),
+                    retained: true,
+                    source: "RAVENNA browser (apk-ravenna, Plugin-RAVENNA)".to_string(),
+                    description: "One presence document per RAVENNA device (lastOnline / lastOffline / lastDiscovered)".to_string(),
+                },
             ],
         }
     }
@@ -2579,10 +3069,12 @@ impl DiscoveryState {
 
         let mut ptp_list: Vec<PtpClockEntry> = self.ptp_clocks.values().cloned().collect();
         ptp_list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-        let ptp_json: Vec<serde_json::Value> = ptp_list
+        let mut ptp_json: Vec<serde_json::Value> = ptp_list
             .iter()
             .map(|e| self.trusted_liveness(e, e.last_seen, ttl, now))
             .collect();
+        // What Plugin-PTP heard on Layer 2, which the UDP sniffer cannot.
+        ptp_json.extend(self.ptp_plugin_rows());
 
         let mut sap_list: Vec<SapSessionEntry> = self.sap_sessions.values().cloned().collect();
         sap_list.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
@@ -2633,7 +3125,7 @@ impl DiscoveryState {
                     "total_devices": self.devices.len(),
                     "online_devices": online_devices_count,
                     "mdns_services": self.mdns_services.len(),
-                    "ptp_clocks": self.ptp_clocks.len(),
+                    "ptp_clocks": self.ptp_clocks.len() + self.ptp_plugin_rows().len(),
                     "sap_sessions": self.sap_sessions.len(),
                     "ping_hosts": ping_live,
                     "serial_ports": self.serial_ports.len(),
@@ -2645,6 +3137,11 @@ impl DiscoveryState {
                     "dante_devices": self.dante_devices.len(),
                     "dante_subscriptions": dante::summarise(&self.dante_routing_view()).total,
                     "dante_flows": self.dante_devices.values().map(|d| d.flows.len()).sum::<usize>(),
+                    // Hardware only: Midi Through is the kernel's loopback, always there.
+                    "ravenna_streams": self.ravenna_live_streams(now),
+                    "ptp_known": self.sdp_clocks_json(now).len(),
+                    "sap_known": self.ravenna_live_streams(now),
+                    "midi_ports": self.midi_ports.values().filter(|p| !p.name.is_empty() && !crate::midi_bus::is_through(&p.name)).count(),
                 }
             },
             "what_looking_for": self.get_what_looking_for(),
@@ -2664,6 +3161,14 @@ impl DiscoveryState {
             "serial": serial_json,
             // What the Dante controller has told the bus — see `dante_json`.
             "dante": self.dante_json(now),
+            // What Plugin-MIDI has told the bus — see `midi_json`.
+            "midi": self.midi_json(),
+            // What Plugin-RAVENNA has told the bus — see `ravenna_json`.
+            "ravenna": self.ravenna_json(now),
+            // Clocks and sessions known from stream SDPs, not heard — see
+            // `sdp_clocks_json` / `sdp_sessions_json`.
+            "ptp_referenced": self.sdp_clocks_json(now),
+            "sdp_sessions": self.sdp_sessions_json(now),
             "plugins": self.plugins,
             "events": self.events,
             "deaths": self.deaths,
@@ -2674,6 +3179,7 @@ impl DiscoveryState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_support::*;
 
     #[test]
     fn test_discovery_counters() {
@@ -2713,18 +3219,6 @@ mod tests {
         assert_eq!(counters.online_devices, 1);
         assert_eq!(counters.offline_devices, 0);
         assert_eq!(counters.visa_instruments, 1);
-    }
-
-    fn test_state(ttl: u64) -> DiscoveryState {
-        DiscoveryState::new(
-            8120,
-            "127.0.0.1".to_string(),
-            1883,
-            30,
-            300,
-            ttl,
-            "docker-compose.yml".to_string(),
-        )
     }
 
     #[test]
@@ -2882,6 +3376,7 @@ mod tests {
             source_ip: "192.168.1.31".to_string(),
             port: 320,
             sequence_id: 7,
+            raw: Vec::new(),
         });
         // Push the PTP clock past half its TTL but not past the TTL itself.
         for e in state.ptp_clocks.values_mut() {
@@ -2950,6 +3445,7 @@ mod tests {
             source_ip: "44.44.44.168".to_string(),
             port: 319,
             sequence_id: 1,
+            raw: Vec::new(),
         };
 
         st.record_ptp(&packet("Delay_Req"));
@@ -2969,42 +3465,6 @@ mod tests {
     }
 
     // ── DANTE, READ BACK OFF THE BUS ────────────────────────────────────────
-
-    fn snapshot(online: bool, retained: bool) -> DanteMsg {
-        DanteMsg::Snapshot {
-            segment: "Stagebox".to_string(),
-            payload: Some(crate::dante::tests::stagebox_json(online)),
-            retained,
-        }
-    }
-
-    /// Drag every Dante device's bus evidence back by `secs`.
-    fn age_dante(st: &mut DiscoveryState, secs: u64) {
-        for e in st.dante_devices.values_mut() {
-            e.last_seen = now_secs() - secs;
-        }
-    }
-
-    fn gpib_instrument(id: &str, model: &str, resource: &str) -> DiscoveredDevice {
-        DiscoveredDevice {
-            id: id.to_string(),
-            ip: "44.44.44.222".to_string(),
-            port: 1024,
-            protocol: "visa".to_string(),
-            family: "Multimeter".to_string(),
-            make: "HEWLETT-PACKARD".to_string(),
-            model: model.to_string(),
-            serial: "0".to_string(),
-            firmware: "11-5-3".to_string(),
-            raw_idn: format!("HEWLETT-PACKARD,{model},0,11-5-3"),
-            resource: resource.to_string(),
-            status: "identified".to_string(),
-            is_online: true,
-            first_seen: now_secs(),
-            last_seen: now_secs(),
-            ..Default::default()
-        }
-    }
 
     /// A GPIB INSTRUMENT IS NOT A HOST. Two instruments on the E5810's bus
     /// share its address and must still be two rows, each showing it.
@@ -3140,6 +3600,7 @@ mod tests {
             source_ip: "192.168.1.40".to_string(),
             port: 319,
             sequence_id: 1,
+            raw: Vec::new(),
         });
         assert!(st.reap_dead().is_empty());
         assert_eq!(st.dante_devices.len(), 1);
@@ -3311,74 +3772,6 @@ mod tests {
         let snap = st.status_snapshot_json();
         assert_eq!(snap["engine"]["stats"]["dante_devices"], 1);
         assert_eq!(snap["dante"]["devices"][0]["name"], "Stagebox");
-    }
-
-    // ── IT SHOULD NOT TRUST ANYTHING: ONE BOX, ONE ROW, BY MAC ───────────────
-
-    const AGILENT_MAC: &str = "00:30:d3:0a:be:d9";
-    const DANTE_MAC: &str = "00:1d:c1:aa:bb:cc";
-
-    /// A state whose ARP view is exactly `arp` — nothing from this host's table.
-    fn state_with_arp(arp: &[(&str, &str)]) -> DiscoveryState {
-        let mut st = test_state(120);
-        st.arp_macs.clear();
-        st.arp_history.clear();
-        let macs = arp.iter().map(|(ip, mac)| (ip.to_string(), mac.to_string())).collect();
-        st.observe_arp(macs, 1);
-        st
-    }
-
-    fn agilent_at(ip: &str) -> DiscoveredDevice {
-        DiscoveredDevice {
-            id: "33210a-my48000299".to_string(),
-            ip: ip.to_string(),
-            port: 5025,
-            protocol: "visa".to_string(),
-            family: "Generator".to_string(),
-            make: "Agilent Technologies".to_string(),
-            model: "33210A".to_string(),
-            serial: "MY48000299".to_string(),
-            resource: format!("TCPIP0::{ip}::5025::SOCKET"),
-            status: "identified".to_string(),
-            is_online: true,
-            first_seen: now_secs(),
-            last_seen: now_secs(),
-            mac: AGILENT_MAC.to_string(),
-            identified_at: now_secs(),
-            ..Default::default()
-        }
-    }
-
-    fn metro16_snapshot(addresses: &[&str]) -> DanteMsg {
-        let mut v = crate::dante::tests::stagebox_json(true);
-        v["name"] = serde_json::json!("Metro16-DANTE2AVB");
-        v["mac"] = serde_json::json!(DANTE_MAC);
-        v["endpoints"]["addresses"] = serde_json::json!(addresses);
-        DanteMsg::Snapshot { segment: "Metro16-DANTE2AVB".to_string(), payload: Some(v), retained: false }
-    }
-
-    fn dante_mdns(st: &mut DiscoveryState, ip: &str, age: u64) {
-        st.record_mdns(&MdnsDiscovered {
-            service_type: "_netaudio-arc._sub._audinate._udp".to_string(),
-            plugin_token: "dante".to_string(),
-            device_name: "Metro16-DANTE2AVB".to_string(),
-            source_ip: ip.to_string(),
-        });
-        for e in st.mdns_services.values_mut().filter(|e| e.source_ip == ip) {
-            e.last_seen = now_secs() - age;
-        }
-    }
-
-    fn dante_clock(st: &mut DiscoveryState, ip: &str) {
-        st.record_ptp(&PtpDiscovered {
-            clock_identity: "00:1d:c1:ff:fe:aa:bb:cc".to_string(),
-            domain: 0,
-            message_type: "Sync".to_string(),
-            version: 2,
-            source_ip: ip.to_string(),
-            port: 319,
-            sequence_id: 1,
-        });
     }
 
     /// THE BENCH AFTER DHCP: the 33210A holds .152, the Metro16 moved to .164
