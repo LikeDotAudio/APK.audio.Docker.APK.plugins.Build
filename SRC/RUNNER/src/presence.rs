@@ -81,9 +81,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apkaudio_contracts::device_publish::{Publication, Sighting};
 use apkaudio_contracts::discovery_presence::{self, DiscoveryPresence};
-use apkaudio_contracts::time::iso_from_unix_ms;
 use rumqttc::{Client, Event, MqttOptions, Packet, QoS};
-use serde_json::Value;
+
+mod config;
+mod document;
+
+pub use config::{settings_from_config, KEY_INACTIVE_AFTER, KEY_PROTOCOLS};
+use document::{empty, publication, set};
 
 /// How often the one expiry thread wakes. The plan's floor is five seconds;
 /// nothing a person reads is sharper than that, and nothing expires faster.
@@ -100,13 +104,6 @@ pub const READBACK: Duration = Duration::from_secs(3);
 /// browse resolves everything answering within seconds of starting; two
 /// minutes is the margin for a slow responder, not a guess at a lease.
 pub const ADOPT_GRACE: Duration = Duration::from_secs(120);
-
-/// The `config.ini` key naming the `{protocol}` levels this plugin writes.
-pub const KEY_PROTOCOLS: &str = "presence_protocols";
-/// The `config.ini` key: seconds without a sighting before a device is offline.
-/// `0` (or absent) means this plugin's protocol announces departures itself
-/// and nothing expires on a clock.
-pub const KEY_INACTIVE_AFTER: &str = "presence_inactive_after_s";
 
 /// The leaf under a hunter's `Device/…` prefix that names its presence topic.
 pub const LINK_LEAF: &str = "presence_topic";
@@ -152,20 +149,6 @@ pub struct Tracker {
     /// Topics [`Tracker::retire`]d while a window was open: retracted when it
     /// closes, never adopted off the broker's replay.
     retired: BTreeSet<String>,
-}
-
-fn stamp(ms: i64) -> Option<String> {
-    Some(iso_from_unix_ms(ms))
-}
-
-fn set(field: &mut Option<impl std::str::FromStr>, ms: Option<i64>) {
-    if let Some(ms) = ms {
-        *field = stamp(ms).and_then(|s| s.parse().ok());
-    }
-}
-
-fn empty() -> DiscoveryPresence {
-    DiscoveryPresence { last_discovered: None, last_offline: None, last_online: None }
 }
 
 impl Tracker {
@@ -394,14 +377,6 @@ impl Tracker {
     }
 }
 
-fn publication(topic: &str, doc: &DiscoveryPresence) -> Publication {
-    Publication {
-        topic: topic.to_string(),
-        // Serialised with its nulls: the body is always all three keys.
-        payload: serde_json::to_string(doc).unwrap_or_default(),
-    }
-}
-
 // ── The process-wide handle ────────────────────────────────────────────────
 
 struct Shared {
@@ -565,34 +540,6 @@ pub fn unlink(detail_topic: &str) {
     say(client, out);
 }
 
-/// Read `presence_protocols` and `presence_inactive_after_s` out of a plugin's
-/// config section. `None` when the plugin declares no protocols — it reports
-/// no devices, and gets no session.
-pub fn settings_from_config(config: &Value, token: &str) -> Option<(Vec<String>, Option<Duration>)> {
-    let section = config
-        .as_object()?
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(token))
-        .map(|(_, s)| s)?;
-    let protocols: Vec<String> = section
-        .get(KEY_PROTOCOLS)?
-        .as_str()?
-        .split(',')
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect();
-    if protocols.is_empty() {
-        return None;
-    }
-    let after = section
-        .get(KEY_INACTIVE_AFTER)
-        .and_then(Value::as_str)
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .filter(|d| !d.is_zero());
-    Some((protocols, after))
-}
-
 /// Start the presence session and the one expiry tick for this process.
 ///
 /// Called by [`crate::serve_group`] for a plugin whose `config.ini` declares
@@ -702,6 +649,8 @@ pub fn start(token: &str, host: &str, port: u16, protocols: Vec<String>, inactiv
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apkaudio_contracts::time::iso_from_unix_ms;
+    use serde_json::Value;
 
     const T0: i64 = 1_789_000_000_000;
     const AFTER: Duration = Duration::from_secs(90);
@@ -997,16 +946,5 @@ mod tests {
         assert!(t.seen(&cast(), T0).unwrap().is_none());
         assert!(t.expire(T0 + 1_000_000).is_empty());
         assert_eq!(t.finish_readback(T0 + 1_000_001).len(), 1);
-    }
-
-    #[test]
-    fn presence_settings_come_from_the_plugin_section() {
-        let config = crate::ini_to_json("[dante]\npresence_protocols = dante\npresence_inactive_after_s = 360\n");
-        let (protocols, after) = settings_from_config(&config, "dante").unwrap();
-        assert_eq!(protocols, vec!["dante".to_string()]);
-        assert_eq!(after, Some(Duration::from_secs(360)));
-        let departures = crate::ini_to_json("[printers]\npresence_protocols = printers\npresence_inactive_after_s = 0\n");
-        assert_eq!(settings_from_config(&departures, "printers").unwrap().1, None);
-        assert!(settings_from_config(&crate::ini_to_json("[osc]\nenabled = true\n"), "osc").is_none());
     }
 }
