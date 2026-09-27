@@ -5,6 +5,18 @@
 //!
 //! Only `mod` and `use` lines.
 
+mod bus_records;
+mod context;
+mod dante;
+mod dispatch;
+mod mdns;
 mod msg;
+mod ptp;
+mod sap;
+mod scanner;
+mod serial;
+mod tick;
 
+pub(crate) use context::Ctx;
+pub(crate) use dispatch::run;
 pub use msg::DiscoveryMsg;
