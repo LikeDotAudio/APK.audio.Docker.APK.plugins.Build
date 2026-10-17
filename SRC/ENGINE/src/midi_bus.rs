@@ -7,7 +7,7 @@
 //! Must not: open a MIDI port. The sequencer is the plugin's; a second client
 //! here would be a second subscriber on every port it connects.
 //!
-//! THE TOPICS (PLUGIN:MIDI `mqtt_publish.rs`):
+//! THE TOPICS (PLUGIN.MIDI `mqtt_publish.rs`):
 //!   · `APK.audio/System/Protocols/midi/Device/{Input|Output}/Dev{n}/{leaf}` —
 //!     retained attributes, one per leaf: `name`, `type`, `presence_topic`,
 //!     and the `Read` / `Write` command pair. An empty retained `name` is the

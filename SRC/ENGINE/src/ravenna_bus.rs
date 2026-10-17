@@ -7,7 +7,7 @@
 //! Owns: the two branches the engine reads for the RAVENNA tab and their parse.
 //! Must not: send an RTSP DESCRIBE. One agent asking each node is enough.
 //!
-//! THE TOPICS (PLUGIN:RAVENNA `lib.rs`):
+//! THE TOPICS (PLUGIN.RAVENNA `lib.rs`):
 //!   · `APK.audio/System/Protocols/ravenna/Device/{host}/{stream}/{key}` — one
 //!     field per topic (`format`, `destination`, `refclk`, …), QoS 0 and NOT
 //!     retained, restated every 30 s. A stream leaves by no longer being said:

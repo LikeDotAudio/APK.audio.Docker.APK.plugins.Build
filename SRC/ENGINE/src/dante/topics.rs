@@ -22,7 +22,7 @@ pub const FLOWS_SUMMARY_TOPIC: &str = "APK.audio/Discovery/dante/_flows";
 pub const SUBSCRIPTIONS: [&str; 3] = [SNAPSHOT_FILTER, ROUTING_TOPIC, EVENT_TOPIC];
 
 /// The per-device leaves the Dante plugin keeps retained beside the snapshot
-/// (`PLUGIN:DANTE/SRC/src/lib.rs` `DEVICE_KEYS`). A death erases every one of
+/// (`PLUGIN.DANTE/SRC/src/lib.rs` `DEVICE_KEYS`). A death erases every one of
 /// them — the retained tree answers "what is on this network now".
 pub const DEVICE_LEAVES: [&str; 14] = [
     "device", "manufacturer", "model", "discovery", "services", "channels",

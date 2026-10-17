@@ -1,6 +1,6 @@
 # discovery — the discovery engine and plugin image, and every plugin container by node role.
-#     docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' --profile build build
-#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
+#     docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' --profile build build
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' up -d
 #     curl -s http://127.0.0.1:8120/status | jq .
 #     xdg-open http://127.0.0.1:8120/           # Visual discovery status & equipment dashboard
 #
@@ -17,7 +17,7 @@
 # present) and VISA (`apk-visa`, out of the orchestrator since PLAN-3316.01
 # step 6.6).
 #
-# PATHS: this file is four rungs below the repo root (PODS/POD:THICK/<stack>/
+# PATHS: this file is four rungs below the repo root (PODS/POD.THICK/<stack>/
 # Docker/). An included file resolves its OWN relative paths, which is why every
 # plugin is `include:`d rather than passed as another `-f`.
 
@@ -26,33 +26,33 @@ name: apk-audio
 
 # One file per container, one folder per file, at the pod root.
 include:
-  - path: "../../plugin/PLUGIN:DANTE/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:RAVENNA/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:SAP/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:DNSSD/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:PRINTERS/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:NMOS/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:NMOS_CONTROL/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:APPLETV/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:CHROMECAST/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:PLAYSTATION/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:MILAN/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:PING/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:PTP/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:SOUNDCARD_IN/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:SOUNDCARD_OUT/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:NETBOX/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:NETGEAR/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:TRENDNET/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:SNMP/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:OSC/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:MIDI/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:AES67/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:AES70/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:DESKTOP_MONITOR/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:SPACENAVIGATOR/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:SERIAL_COM/Docker/docker-compose.yml"
-  - path: "../../plugin/PLUGIN:VISA/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.DANTE/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.RAVENNA/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.SAP/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.DNSSD/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.PRINTERS/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.NMOS/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.NMOS_CONTROL/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.APPLETV/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.CHROMECAST/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.PLAYSTATION/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.MILAN/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.PING/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.PTP/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.SOUNDCARD_IN/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.SOUNDCARD_OUT/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.NETBOX/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.NETGEAR/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.TRENDNET/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.SNMP/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.OSC/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.MIDI/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.AES67/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.AES70/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.DESKTOP_MONITOR/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.SPACENAVIGATOR/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.SERIAL_COM/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.VISA/Docker/docker-compose.yml"
 
 services:
   # BUILD-ONLY entries, behind a profile nothing runs by role: they exist so
@@ -62,7 +62,7 @@ services:
   plugins-image:
     build:
       context: "../../../.."
-      dockerfile: "PODS/POD:THICK/discovery/Docker/Dockerfile"   # relative to the context
+      dockerfile: "PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile"   # relative to the context
       target: plugins
     image: apk-plugins:local
     profiles: [build]

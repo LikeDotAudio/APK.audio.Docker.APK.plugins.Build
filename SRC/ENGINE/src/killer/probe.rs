@@ -75,7 +75,7 @@ pub fn probe_host_liveness(ip: &str, port: Option<u16>, protocol: &str) -> bool 
     // `Command::new("ping")` one: the engine image has no ping binary, so in the
     // container it forked, failed to exec and answered "dead" on every probe
     // that reached it, and even with the binary a uid-1000 process cannot open
-    // an ICMP socket on this host (ping_group_range). ICMP is PLUGIN:PING's job
+    // an ICMP socket on this host (ping_group_range). ICMP is PLUGIN.PING's job
     // — the one container that holds NET_RAW for it.
 
     // All probes failed: target is confirmed DEAD

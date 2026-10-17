@@ -55,7 +55,7 @@ pub(super) fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
 /// against the session thread, which takes the lock to read back. And not a
 /// blocking `publish` here either, which is what this was: `seen`/`gone` are
 /// called from each plugin's own context, `tokio::spawn` tasks among them
-/// (PLUGIN:VISA's heartbeat daemon calls `seen` from one) — with the broker
+/// (PLUGIN.VISA's heartbeat daemon calls `seen` from one) — with the broker
 /// away long enough for the session's queue of 256 to fill, the next
 /// transition parked that runtime worker, and every other task on it with it.
 ///

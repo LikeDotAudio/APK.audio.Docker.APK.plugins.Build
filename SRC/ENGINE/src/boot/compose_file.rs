@@ -15,7 +15,7 @@ pub(crate) fn resolve_compose_file() -> PathBuf {
 
     if let Ok(mut cwd) = std::env::current_dir() {
         loop {
-            let target = cwd.join("PODS/POD:THICK/discovery/Docker/docker-compose.yml");
+            let target = cwd.join("PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml");
             if target.exists() {
                 return target;
             }
@@ -30,7 +30,7 @@ pub(crate) fn resolve_compose_file() -> PathBuf {
     }
 
     let candidates = [
-        "PODS/POD:THICK/discovery/Docker/docker-compose.yml",
+        "PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml",
         "APK:PODS/POD:APK_THICK/APK:discovery/Docker/docker-compose.yml",
         "../Docker/docker-compose.yml",
         "Docker/docker-compose.yml",
@@ -44,5 +44,5 @@ pub(crate) fn resolve_compose_file() -> PathBuf {
         }
     }
 
-    PathBuf::from("PODS/POD:THICK/discovery/Docker/docker-compose.yml")
+    PathBuf::from("PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml")
 }

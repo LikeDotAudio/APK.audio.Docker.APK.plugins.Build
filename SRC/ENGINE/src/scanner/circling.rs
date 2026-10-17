@@ -23,7 +23,7 @@ use super::store::Scanner;
 /// most `interval × every` to be found (2 min at the defaults), inside the
 /// bench's five-minute trust window, and "Sweep Network Now" still sweeps at
 /// once. Plug-in latency for the loud protocols is unchanged: mDNS, PTP, SAP,
-/// Dante and PLUGIN:PING are heard, not swept. `APK_DISCOVERY_UNKNOWN_EVERY=1`
+/// Dante and PLUGIN.PING are heard, not swept. `APK_DISCOVERY_UNKNOWN_EVERY=1`
 /// restores a full sweep on every pass.
 pub fn unknown_every() -> u64 {
     std::env::var("APK_DISCOVERY_UNKNOWN_EVERY")

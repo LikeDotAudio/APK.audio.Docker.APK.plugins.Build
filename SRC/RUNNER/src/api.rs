@@ -135,7 +135,7 @@ pub fn document(token: &str, context: &Context, config: &Value, live: &Liveness)
         // WHAT IT IS.
         "token": token,
         "kind": "plugin",
-        "pod": "POD:THICK",
+        "pod": "POD.THICK",
         "siblings": context.siblings,
 
         // WHAT IT WAS BUILT FROM. `image_rev` is stamped by the plugin image
