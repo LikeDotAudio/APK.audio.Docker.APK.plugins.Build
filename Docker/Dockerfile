@@ -11,14 +11,15 @@
 #    That is also why nothing below uses `RUN --mount` or a named context.
 #
 # ONE BUILDER, ONE RUNTIME, TWENTY-ODD SERVICES (audit §10.3, PLAN-3316.01).
-# Each plugin stack at the pod root (APK:plugin:DANTE, APK:plugin:MILAN, …) runs
+# Each plugin stack (PODS/POD.THICK/PLUGINS/PLUGIN.DANTE, PLUGIN.MILAN, …) runs
 # one binary out of the image built here; none of them has a Dockerfile of its
 # own, because twenty Rust builds of one lockfile is nineteen too many. Each
-# plugin's source is its own stack's SRC/ (APK:plugin:DANTE/SRC, …), the
-# libraries' are APK:lib:*/SRC, and the workspace manifest, lockfile and runner
-# are this stack's SRC/ — the orchestrator and oaRustCore build the same crates.
+# plugin's source is its own stack's SRC/ (PLUGINS/PLUGIN.DANTE/SRC, …), the
+# libraries' are LIBRARY/LIB.*/SRC, and the workspace manifest, lockfile and
+# runner are this stack's SRC/ — the orchestrator and oaRustCore build the same
+# crates.
 #
-# NOT BUILT FROM Core/. The plugin workspace is APK:discovery/SRC/Cargo.toml, and nothing
+# NOT BUILT FROM Core/. The plugin workspace is DISCOVERY.Engine/SRC/Cargo.toml, and nothing
 # in it turns on a `python` feature; only oaRustCore does. So pyo3 never links
 # here and the image needs no libpython.
 
@@ -42,7 +43,7 @@ COPY rust-toolchain.toml ./
 # THE DESTINATION MIRRORS THE CHECKOUT, so every relative path a plugin writes
 # resolves here as it does on disk. Plugins reach contracts as
 # `…/SRC/contracts/rust` — in a checkout that is a SYMLINK
-# (APK:BareMetal/SRC/contracts -> <repo>/contracts), and COPY carries a symlink
+# (NODE.BareMetal/SRC/contracts -> <repo>/contracts), and COPY carries a symlink
 # as a symlink that would point out of the image. So the two directories the
 # crate needs are copied as REAL paths to the place the link names, and no link
 # is involved. `tokens/` rides along because tokens.rs compiles brand.json in.
@@ -52,7 +53,7 @@ COPY ["contracts/tokens", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/tokens"
 # stack repos at the pod root, and cargo refuses a workspace with a member
 # missing, so each SRC/ lands at its checkout path. One COPY per folder because
 # a directory source copies its CONTENTS, never the folder itself.
-# apkaudio-visa's build.rs finds knownDevices.json in APK:data:INSTRUMENTS/SRC.
+# apkaudio-visa's build.rs finds knownDevices.json in INSTRUMENTS/_komand/.
 COPY ["PODS/POD.THICK/LIBRARY/LIB.MAC_LOOKUP/SRC",    "./PODS/POD.THICK/LIBRARY/LIB.MAC_LOOKUP/SRC"]
 COPY ["PODS/POD.THICK/LIBRARY/LIB.EMBER/SRC",         "./PODS/POD.THICK/LIBRARY/LIB.EMBER/SRC"]
 COPY ["PODS/POD.THICK/LIBRARY/LIB.MQTT/SRC",          "./PODS/POD.THICK/LIBRARY/LIB.MQTT/SRC"]
@@ -151,7 +152,7 @@ RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
 # plugin that resolves an OUI (audit §10.2, "library only"). Created here and
 # owned by 1000 so the volume is seeded writable: a fresh named volume copies
 # the image directory's ownership once, and never again.
-# aes67/ likewise for `aes67-state`, where APK:plugin:AES67 saves its settings.
+# aes67/ likewise for `aes67-state`, where PLUGIN.AES67 saves its settings.
 RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 && chown -R 1000:1000 /var/lib/apkaudio
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 

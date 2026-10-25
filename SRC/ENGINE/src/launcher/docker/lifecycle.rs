@@ -3,8 +3,8 @@
 //! The three state changes: start, polite stop, merciless execute.
 
 use std::path::Path;
-use std::process::Command;
 
+use super::cli;
 use super::inspect::{inspect_container, name_candidates};
 use super::keep::{recreate_from_snapshot, save_snapshot};
 use super::socket::{docker_socket_request, DOCKER_SOCKET};
@@ -20,9 +20,10 @@ pub(in crate::launcher) fn start_container(compose_file: &Path, service_name: &s
         }
     }
 
-    // 2. Use docker compose up -d
+    // 2. Use docker compose up -d — only where there is a CLI (cli.rs).
     let compose_str = compose_file.to_string_lossy().to_string();
-    let res = Command::new("docker")
+    let Some(mut compose) = cli::docker() else { return false };
+    let res = compose
         .args(["compose", "-f", &compose_str, "up", "-d", service_name])
         .status();
 
@@ -30,8 +31,8 @@ pub(in crate::launcher) fn start_container(compose_file: &Path, service_name: &s
         Ok(code) if code.success() => true,
         _ => {
             // 3. Last resort: docker start
-            let start_res = Command::new("docker").args(["start", container_name]).status();
-            matches!(start_res, Ok(c) if c.success())
+            let start_res = cli::docker().map(|mut c| c.args(["start", container_name]).status());
+            matches!(start_res, Some(Ok(c)) if c.success())
         }
     }
 }
@@ -49,10 +50,8 @@ pub(in crate::launcher) fn stop_container(container_name: &str) -> bool {
         }
     }
 
-    let res = Command::new("docker")
-        .args(["stop", "-t", "5", container_name])
-        .status();
-    matches!(res, Ok(c) if c.success())
+    let res = cli::docker().map(|mut c| c.args(["stop", "-t", "5", container_name]).status());
+    matches!(res, Some(Ok(c)) if c.success())
 }
 
 /// The merciless exit: SIGKILL, then force-remove with its anonymous volumes.
@@ -84,11 +83,13 @@ pub(in crate::launcher) fn execute_container(container_name: &str) -> bool {
         }
     }
 
-    for name in name_candidates(container_name) {
-        let _ = Command::new("docker").args(["kill", "-s", "KILL", &name]).status();
-        let res = Command::new("docker").args(["rm", "-f", "-v", &name]).status();
-        if matches!(res, Ok(c) if c.success()) {
-            return true;
+    if cli::docker().is_some() {
+        for name in name_candidates(container_name) {
+            let _ = cli::docker().map(|mut c| c.args(["kill", "-s", "KILL", &name]).status());
+            let res = cli::docker().map(|mut c| c.args(["rm", "-f", "-v", &name]).status());
+            if matches!(res, Some(Ok(c)) if c.success()) {
+                return true;
+            }
         }
     }
 

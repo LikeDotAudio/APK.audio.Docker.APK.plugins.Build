@@ -76,13 +76,16 @@ services:
     command: ["apk-discovery-engine"]
     # NOT ROOT. The image's uid 1000, plus the host's `docker` group so it can
     # open /var/run/docker.sock (root:docker 0660) — which is ALL it needs the
-    # socket for: GET /containers/<name>/json, POST start|stop|kill and DELETE
+    # socket for: GET /containers/<name>/json, POST start|stop|kill, DELETE, and
+    # POST /containers/create to raise an executed plugin from its kept config
     # (ENGINE/src/launcher/docker/, raw HTTP over the socket; no docker CLI in the
-    # image). ⚠️ The socket is still host-root-equivalent to whoever holds it;
-    # dropping root only stops this process owning the container's files and
-    # every capability in its bounding set by default. The real tightening is
-    # a socket proxy that allows those five calls and nothing else (loose end in
-    # PLAN-3316.01). Set APK_DOCKER_GID where the host's docker group is not 125.
+    # image, so the CLI fallbacks there are skipped — launcher/docker/cli.rs).
+    # ⚠️ The socket is still host-root-equivalent to whoever holds it — `create`
+    # with a body of its choosing most of all; dropping root only stops this
+    # process owning the container's files and every capability in its bounding
+    # set by default. The real tightening is a socket proxy that allows those
+    # six calls and nothing else (a loose end on the roadmap). Set
+    # APK_DOCKER_GID where the host's docker group is not 125.
     user: "1000:1000"
     group_add:
       - "${APK_DOCKER_GID:-125}"

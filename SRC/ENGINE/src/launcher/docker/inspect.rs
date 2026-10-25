@@ -4,8 +4,8 @@
 //! socket is not there — into `ContainerFacts`.
 
 use std::path::Path;
-use std::process::Command;
 
+use super::cli;
 use super::socket::{docker_socket_request, DOCKER_SOCKET};
 use crate::launcher::facts::ContainerFacts;
 
@@ -41,9 +41,14 @@ pub(in crate::launcher) fn inspect_container(container_name: &str) -> ContainerF
         }
     }
 
-    // 2. CLI fallback, only when the socket is missing or unreachable.
+    // 2. CLI fallback, only when the socket is missing or unreachable — and
+    //    only where there is a CLI (cli.rs; the image has none).
+    if cli::docker().is_none() {
+        return ContainerFacts::gone();
+    }
     for name in name_candidates(container_name) {
-        let out = Command::new("docker")
+        let Some(mut docker) = cli::docker() else { break };
+        let out = docker
             .args([
                 "inspect",
                 "-f",
