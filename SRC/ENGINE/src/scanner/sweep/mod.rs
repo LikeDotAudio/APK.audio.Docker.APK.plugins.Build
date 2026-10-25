@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::net_utils::{is_ignored_ip, list_host_ips, read_arp_macs};
 use crate::state::now_secs;
 
-use super::arp::{parse_arp_table, raw_arp_sweep, trigger_raw_arp_sweep};
+use super::arp::parse_arp_table;
 use super::device::ScannerEvent;
 use super::gpib::walk::enumerate_gpib_bus;
 use super::probe::tcp_idn::{probe_http_lxi, probe_scpi};
@@ -21,8 +21,12 @@ use super::vxi11::rpc::{check_vxi11_tcp, check_vxi11_udp};
 use ports::sweep_subnet_ports;
 
 impl Scanner {
-    /// Phase 2: Full scan on things it does not know
-    pub fn scan_unknown(&mut self) -> Vec<ScannerEvent> {
+    /// Phase 2: Full scan on things it does not know.
+    ///
+    /// `heard` is every address PLUGIN.PING has had an answer from within
+    /// PING_TTL_SECS (the engine's `ping_hosts`): the hosts that are up, as
+    /// found by the one container that holds NET_RAW for it (see arp.rs).
+    pub fn scan_unknown(&mut self, heard: &[String]) -> Vec<ScannerEvent> {
         let mut events = Vec::new();
         let now = now_secs();
 
@@ -46,23 +50,10 @@ impl Scanner {
             }
         }
 
-        // Standard instrument candidate subnets
-        for default_sub in [
-            "192.168.1.",
-            "192.168.0.",
-            "192.168.2.",
-            "192.168.10.",
-            "192.168.32.",
-            "44.44.44.",
-            "44.44.0.",
-            "44.44.1.",
-            "44.44.2.",
-            "10.0.0.",
-            "10.0.1.",
-        ] {
-            let s = default_sub.to_string();
-            if !prefixes.contains(&s) {
-                prefixes.push(s);
+        // The configured /24s beyond the host's own (config.ini [sweep]).
+        for p in super::subnets::configured() {
+            if !prefixes.contains(p) {
+                prefixes.push(p.clone());
             }
         }
 
@@ -95,31 +86,17 @@ impl Scanner {
             }
         }
 
-        // Active Raw IP Sweep across all candidate subnets using AF_PACKET raw ARP
-        let arp_responders = raw_arp_sweep(&prefixes);
-        for ip in arp_responders {
-            if !is_ignored_ip(&ip) && !candidate_ips.contains(&ip) {
-                candidate_ips.push(ip);
-            }
-        }
-
-        // Also trigger UDP discard probes across candidate subnets
-        for prefix in &prefixes {
-            trigger_raw_arp_sweep(prefix);
-        }
-        thread::sleep(Duration::from_millis(40));
-
-        // From /proc/net/arp (now actively populated by the raw IP sweep)
-        for (ip, _mac, _dev) in parse_arp_table() {
-            if !is_ignored_ip(&ip) && !candidate_ips.contains(&ip) {
-                candidate_ips.push(ip);
+        // Every host PLUGIN.PING has heard from (see the doc comment).
+        for ip in heard {
+            if !is_ignored_ip(ip) && !candidate_ips.contains(ip) {
+                candidate_ips.push(ip.clone());
             }
         }
 
         // Sweep instrument ports across all subnets (including VXI-11 portmapper 111).
         // ⚠️ ONE THREAD PER SUBNET, BECAUSE THIS LOOP USED TO BE SERIAL AND THAT
         //    IS WHY THE FIRST SWEEP NEVER FINISHED. The arithmetic, measured on
-        //    this bench: eleven prefixes × 254 addresses, and an address that
+        //    this bench: eleven prefixes (today's count) × 254 addresses, and an address that
         //    answers NOTHING costs the full set of timeouts — 200ms on the UDP
         //    portmapper, 300ms connect plus 500ms read on the TCP one, then six
         //    TCP ports at 80ms — about 1.5s. sweep_subnet_ports spreads 254
@@ -133,7 +110,8 @@ impl Scanner {
         // interface of this host, and that is deliberate — a bench is not only
         // what its NICs are numbered for, and 192.168.32. holds gear that
         // announces here. Narrowing the list would trade a cost problem for a
-        // coverage one. Widen it with APK_DISCOVERY_SUBNETS.
+        // coverage one. The list is config.ini's `[sweep] candidate_subnets`;
+        // widen it there, or with APK_DISCOVERY_SUBNETS at run time.
         // THREAD COUNT IS BOUNDED BY THE PREFIX LIST, which is a handful of
         // entries; each spawns the same 50 workers it always did, and every one
         // of them spends its life blocked on a socket timeout rather than

@@ -35,6 +35,13 @@ pub(crate) fn spawn(
                         println!("📡 [MQTT] connected; reading the Dante controller's branch back");
                     }
                     Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
+                        // Which tokens a hunter says presence for — the
+                        // reporter's own business, read here so no sighting
+                        // queued behind it on the coordinator can race it.
+                        if let Some(token) = crate::reporter::protocol_config_token(&p.topic) {
+                            bus_reporter.note_protocol_config(token, &p.payload);
+                            continue;
+                        }
                         route(&p, &bus_tx);
                     }
                     Ok(_) => {}

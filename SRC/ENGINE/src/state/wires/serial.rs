@@ -145,7 +145,9 @@ impl DiscoveryState {
                 iso_died: iso.clone(),
                 silent_secs: 0,
                 reason: "unplugged — its node left sysfs".to_string(),
-                topics: vec![format!("APK.audio/Discovery/{}/{}", serial::SERVICE, topic_segment(&key))],
+                // Nothing retained to erase: the engine says no presence for
+                // ports or USB devices (coordinator/serial.rs).
+                topics: Vec::new(),
                 orphaned_service: if ports_left { None } else { Some(serial::SERVICE.to_string()) },
             });
         }
@@ -164,7 +166,9 @@ impl DiscoveryState {
                 iso_died: iso.clone(),
                 silent_secs: 0,
                 reason: "unplugged — its node left sysfs".to_string(),
-                topics: vec![format!("APK.audio/Discovery/usb/{}", topic_segment(&key))],
+                // Nothing retained to erase: the engine says no presence for
+                // ports or USB devices (coordinator/serial.rs).
+                topics: Vec::new(),
                 orphaned_service: None,
             });
         }
@@ -274,7 +278,7 @@ mod tests {
         assert_eq!(c.deaths.len(), 2);
         let port_death = c.deaths.iter().find(|d| d.kind == "serial").unwrap();
         assert_eq!(port_death.orphaned_service.as_deref(), Some("serial_com"));
-        assert_eq!(port_death.topics, vec!["APK.audio/Discovery/serial_com/ttyUSB0|0403:6001:B2"]);
+        assert!(port_death.topics.is_empty(), "no presence document was ever written for it");
         assert!(st.serial_ports.is_empty() && st.usb_devices.is_empty());
         assert_eq!(st.deaths.len(), 3);
     }

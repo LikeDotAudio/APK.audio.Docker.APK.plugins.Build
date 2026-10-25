@@ -39,7 +39,13 @@ pub(crate) fn route(p: &rumqttc::Publish, bus_tx: &Sender<DiscoveryMsg>) {
         Some(msg) => {
             let _ = bus_tx.send(DiscoveryMsg::Dante(msg));
         }
-        None if p.topic.starts_with(dante::DANTE_ROOT) => {
+        // ONLY WHAT THE DANTE READER CLAIMS CAN BE UNREADABLE. The capture
+        // subscription (`System/Protocols/+/Device/#`) also delivers every
+        // per-device leaf the Dante plugin keeps beside its snapshot — model,
+        // mac, channels, presence_topic… — and capture has already taken those.
+        // Warning on each of them was ~420 lines in 30 minutes for messages
+        // that were read, just not by this arm.
+        None if dante::reads(&p.topic) => {
             eprintln!("⚠️ [DANTE] unreadable message on {} ({} bytes) — dropped", p.topic, p.payload.len());
         }
         None => {}
@@ -64,6 +70,16 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?}");
         assert!(matches!(got[0], DiscoveryMsg::Capture(..)));
         assert!(matches!(&got[1], DiscoveryMsg::Ping(h) if h.ip == "10.0.0.9"));
+    }
+
+    #[test]
+    fn a_dante_leaf_is_captured_and_not_called_unreadable() {
+        let t = "APK.audio/System/Protocols/dante/Device/Stagebox/model";
+        assert!(!dante::reads(t));
+        assert!(dante::reads("APK.audio/System/Protocols/dante/Device/Stagebox/snapshot"));
+        assert!(dante::reads(dante::ROUTING_TOPIC) && dante::reads(dante::EVENT_TOPIC));
+        let got = routed(t, b"DCM-Metro16");
+        assert!(got.iter().all(|m| matches!(m, DiscoveryMsg::Capture(..))), "{got:?}");
     }
 
     #[test]

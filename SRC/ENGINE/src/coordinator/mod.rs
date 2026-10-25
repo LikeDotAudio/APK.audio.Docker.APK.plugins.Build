@@ -15,6 +15,8 @@ mod ptp;
 mod sap;
 mod scanner;
 mod serial;
+#[cfg(test)]
+mod test_support;
 mod tick;
 
 pub(crate) use context::Ctx;

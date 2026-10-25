@@ -21,6 +21,18 @@ pub const FLOWS_SUMMARY_TOPIC: &str = "APK.audio/Discovery/dante/_flows";
 /// README and the connection thread cannot disagree.
 pub const SUBSCRIPTIONS: [&str; 3] = [SNAPSHOT_FILTER, ROUTING_TOPIC, EVENT_TOPIC];
 
+/// Is this one of the topics [`SUBSCRIPTIONS`] names — the ones `classify`
+/// is meant to read? Anything else under [`DANTE_ROOT`] reaches the engine
+/// through capture's wider subscription and is not this reader's business.
+pub fn reads(topic: &str) -> bool {
+    topic == ROUTING_TOPIC
+        || topic == EVENT_TOPIC
+        || topic
+            .strip_prefix("APK.audio/System/Protocols/dante/Device/")
+            .and_then(|rest| rest.strip_suffix("/snapshot"))
+            .is_some_and(|segment| !segment.is_empty() && !segment.contains('/'))
+}
+
 /// The per-device leaves the Dante plugin keeps retained beside the snapshot
 /// (`PLUGIN.DANTE/SRC/src/lib.rs` `DEVICE_KEYS`). A death erases every one of
 /// them — the retained tree answers "what is on this network now".

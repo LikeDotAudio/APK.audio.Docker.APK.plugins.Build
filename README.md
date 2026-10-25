@@ -1,14 +1,14 @@
-# APK:discovery
+# DISCOVERY.Engine
 
 The shared plugin image, and the one place every plugin container is started from by node role.
 
 | | |
 |---|---|
-| **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `APK:plugin:*` stack) |
+| **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `PLUGINS/PLUGIN.*` stack) |
 | **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest |
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml`, `SRC/Cargo.lock` and `SRC/RUNNER` (`apk-plugin-runner`); the members are each stack's own `SRC/`, plus `<repo>/contracts` |
 | **Build context** | repo root — trimmed by `<repo>/.dockerignore`, the only ignore file a repo-root context reads with the legacy builder this bench has |
-| **Capabilities** | file caps on `apk-milan` (net_raw, net_admin) and `apk-ptp` (net_raw, net_bind_service) and on nothing else |
+| **Capabilities** | file caps on `apk-milan` (net_raw), `apk-ptp` (net_raw, net_bind_service), `apk-ping` (net_raw), `apk-aes67` and `apk-discovery-engine` (net_bind_service), and on nothing else — see the Dockerfile |
 
 ## Node roles
 
@@ -86,7 +86,7 @@ curl -s -X POST http://127.0.0.1:8120/api/scan
   - MQTT broker connection status (`127.0.0.1:1883`).
   - Dynamic plugin supervisor status (`Plugin-PTP`, `Plugin-SAP`, `Plugin-DANTE`, etc.) with running/stopped/buried state, what **Docker itself** reports (status, healthcheck, restart count, exit code), death count with cause, traffic triggers, and auto-reap inactivity timers.
 - **What it is looking for:**
-  - **Active Circling:** Local `/24` subnets, ARP cache sweep (`/proc/net/arp`), probing TCP 5025 (SCPI `*IDN?`), TCP 111 (VXI-11 RPC), and TCP 80 (HTTP LXI).
+  - **Active Circling:** candidates from the hosts PLUGIN.PING heard (`ping_hosts`), the kernel ARP cache (`/proc/net/arp`) and a port sweep of the candidate `/24`s, probing TCP 5025 (SCPI `*IDN?`), TCP 111 (VXI-11 RPC), and TCP 80 (HTTP LXI). The engine sends no ARP of its own and holds no NET_RAW.
   - **Passive Wire Sniffers:** PTP IEEE 1588 (UDP 319/320), SAP/AES67 (UDP 9875), and mDNS/DNS-SD (UDP 5353).
   - **mDNS Service Types:** 13 registered media/audio services (`_airplay._tcp`, `_raop._tcp`, `_googlecast._tcp`, `_netaudio-arc._sub._audinate._udp`, `_audinate._udp`, `_ravenna._tcp`, `_nmos-node._tcp`, `_nmos-register._tcp`, `_oca._tcp`, `_ipp._tcp`, `_printer._tcp`, `_apple-midi._udp`, `_ndi._tcp`).
   - **Target Equipment Families:** Oscilloscopes, Arbitrary Waveform Generators, Digital Multimeters, Bench Power Supplies, LAN/GPIB Gateways.
@@ -170,6 +170,26 @@ still live it is then rebuilt from scratch; a crash loop or a failing healthchec
 is left buried for the grave period instead of being relaunched into the same
 loop. A container someone else started is adopted rather than fought over.
 
+**The Docker socket is the gate's (`APK-Docker-Gate`, `SRC/GATE`).** The engine
+holds no Docker socket and is not in the `docker` group. It talks to
+`apk-docker-gate` on `/run/apk-docker/docker.sock` (`APK_DOCKER_SOCKET`, on the
+shared `apk-docker-gate` volume). The gate has no network and no capabilities.
+It forwards `GET /containers/<n>/json`, `POST …/start`, `…/stop?t=`,
+`…/kill?signal=` and `DELETE /containers/<n>?force=&v=` for names matching
+`^(Plugin-|APK-|apk-)` (never its own), keeps a container's inspect on its own
+`apk-docker-gate-kept` volume just before it executes it, and raises it again on
+`POST /apk/recreate/<n>`. Everything else — any other path, query, name, or
+any request body — is a 403. The engine never sends a create body.
+
+**Tunables in `ENGINE/config.ini`** (compiled in; `APK_ENGINE_CONFIG` names a
+file to read instead): `[sweep] candidate_subnets`, the /24s the unknown-device
+sweep probes beyond the host's own interfaces' (which are derived, not listed).
+`APK_DISCOVERY_SUBNETS` adds more at run time.
+
+**No presence for serial ports or USB devices.** The Serial tab and
+`/api/status` list them; nothing is written under `Discovery/serial_com/` or
+`Discovery/usb/`, because nothing links to or reads those documents.
+
 **And the engine itself is watched.** The retained `_engine/status` topic used to
 say `online` for ever, including after the engine died. It now carries an MQTT
 last will, so the broker publishes `{"status":"dead"}` there the moment the
@@ -182,7 +202,7 @@ engine's keepalive lapses.
 | `APK.audio/Discovery/_engine/status` | Retained | Engine operational status, timestamp, and monitored protocols. Carries a last will, so the broker sets it to `dead` if the engine stops answering |
 | `APK.audio/Discovery/_engine/_Counter` | Ephemeral — sent when a value changes, and every 30 s regardless; stale retained copies are cleared at engine start | JSON document with discovery counter summary (`total_devices`, `online_devices`, `mdns_services`, `ptp_clocks`, `sap_sessions`, `visa_instruments`, `active_plugins`, `total_plugins`, `sweep_count`, `arp_hosts`, `events_count`, `dante_devices`, `dante_subscriptions`, `dante_flows`, `dante_flow_channels`) |
 | `APK.audio/Discovery/_engine/_Counter/<field>` | Ephemeral (as above) | Scalar leaf values for each metric (e.g. `.../_Counter/online_devices` -> `"2"`) |
-| `APK.audio/Discovery/{proto}/{device_id}` | Retained | Discovered device presence document (PLAN-3318.01 standard) |
+| `APK.audio/Discovery/{proto}/{device_id}` | Retained | Discovered device presence document (PLAN-3318.01 standard) — ONLY for a `{proto}` no hunter owns. A token whose runner's retained `System/Protocols/{proto}/incoming/api` declares `presence_protocols` (in its `config.value`) is the hunter's: the engine writes nothing under it, erases nothing under it, and retracts what it wrote there before the config arrived |
 | `APK.audio/Discovery/{proto}/_event` | Ephemeral | Live discovery event stream |
 | `APK.audio/Discovery/_lifecycle` | Ephemeral | Dynamic plugin container lifecycle: `launched`, `adopted`, `stopped` (idle), `died` (watchdog), `relaunched`, `executed` (source died) |
 | `APK.audio/Discovery/_death` | Ephemeral | A discovered thing stopped answering: what it was, how long it was silent, which retained topics were erased, which plugin it orphaned. `kind` is `mdns` \| `ptp` \| `sap` \| `device` \| `dante` |
@@ -202,6 +222,8 @@ an unknown field is ignored, a missing one blanks one column.
 | `APK.audio/System/Protocols/dante/Device/+/snapshot` | Retained | JSON `model::Device`. Upserts `dante_devices` (keyed by the topic segment) and folds it into the roster as `wire: "dante"` services under its primary address. Its `flows` (plus RX flows inferred from its `subscriptions`) become the `Discovery/dante/_flow/…` tree. `"online": false` → death on the next tick. Zero-length → retired |
 | `APK.audio/System/Protocols/dante/Routing` | Retained | JSON array of `model::Subscription` — the whole matrix. Preferred over the snapshots' own `subscriptions`; drives `dante_subscriptions` and the Dante tab's matrix. Zero-length → cleared |
 | `APK.audio/System/Protocols/dante/Event` | Ephemeral | One controller event `{kind, device, ts, …}`. Refreshes the named device, kept in a 50-entry ring for `/api/dante`; everything but metering and `device_updated` goes to the activity log |
+| `APK.audio/System/Protocols/+/incoming/api` | Retained | Each runner plugin's self-description. A `presence_protocols` in its `config.value` hands `Discovery/{token}/` to that hunter (see the presence row above). Not `…/{token}/config`: NODE.BareMetal overwrites several of those with its own manager document |
+| `APK.audio/System/Protocols/ping/Device/+` | Live | PLUGIN.PING's answering hosts (`ping_hosts`): the unknown-device sweep's candidates, in place of an ARP sweep of its own |
 
 ---
 

@@ -21,13 +21,14 @@ mod idn;
 mod probe;
 mod reconcile;
 mod store;
+mod subnets;
 mod sweep;
 #[cfg(test)]
 mod test_support;
 mod verify;
 mod vxi11;
 
-pub use arp::{parse_arp_table, raw_arp_sweep, trigger_raw_arp_sweep};
+pub use arp::parse_arp_table;
 pub use circling::{start_circling_loop, unknown_every, unknown_sweep_due};
 pub use device::{identity_matches, serial_is_usable, DiscoveredDevice, ScannerEvent, REIDENTIFY_SECS, VERIFIED_TTL_SECS};
 pub use gpib::gateway::{gateway_listeners, parse_listeners, GATEWAY_FIND_PATH};

@@ -78,9 +78,13 @@ impl DiscoveryState {
         entry.last_seen = now;
     }
 
-    pub fn record_mdns(&mut self, mdns: &MdnsDiscovered) {
+    /// Record one mDNS sighting; true when it is NEWS — a service, name or
+    /// source this engine was not already holding (first sighting, or back
+    /// after the patrol reaped it).
+    pub fn record_mdns(&mut self, mdns: &MdnsDiscovered) -> bool {
         let now = now_secs();
         let key = format!("{}:{}:{}", mdns.plugin_token, mdns.device_name, mdns.source_ip);
+        let news = !self.mdns_services.contains_key(&key);
         let entry = self.mdns_services.entry(key).or_insert_with(|| MdnsServiceEntry {
             service_type: mdns.service_type.clone(),
             plugin_token: mdns.plugin_token.clone(),
@@ -90,6 +94,7 @@ impl DiscoveryState {
             last_seen: now,
         });
         entry.last_seen = now;
+        news
     }
 
     pub fn record_device(&mut self, dev: DiscoveredDevice) {

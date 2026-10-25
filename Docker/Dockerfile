@@ -129,8 +129,9 @@ COPY --from=build /out/ /usr/local/bin/
 #              promiscuous — no net_admin)               -> net_raw
 #   apk-ptp    gPTP over raw Ethernet, PTPv1/v2 on UDP
 #              319/320 (below 1024)                      -> net_raw, net_bind_service
-#   apk-discovery-engine  AF_PACKET ARP sweep, and the PTP
-#              sniffer on UDP 319/320                    -> net_raw, net_bind_service
+#   apk-discovery-engine  the PTP sniffer on UDP 319/320
+#              (its ARP sweep is gone: candidates come
+#              from PLUGIN.PING — scanner/arp.rs)        -> net_bind_service
 #   apk-aes67  its PTPv2 slave on UDP 319/320            -> net_bind_service
 #   apk-ping   ICMP echo on a raw socket (ping_group_range
 #              forbids the unprivileged kind on this host)
@@ -142,7 +143,7 @@ COPY --from=build /out/ /usr/local/bin/
 #    gained at exec, which is exactly what that flag forbids.
 RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
  && setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/apk-ptp \
- && setcap cap_net_raw,cap_net_bind_service+eip /usr/local/bin/apk-discovery-engine \
+ && setcap cap_net_bind_service+eip /usr/local/bin/apk-discovery-engine \
  && setcap cap_net_bind_service+eip /usr/local/bin/apk-aes67 \
  && setcap cap_net_raw+eip /usr/local/bin/apk-ping \
  && apt-get purge -y libcap2-bin && apt-get autoremove -y \
@@ -153,7 +154,10 @@ RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
 # owned by 1000 so the volume is seeded writable: a fresh named volume copies
 # the image directory's ownership once, and never again.
 # aes67/ likewise for `aes67-state`, where PLUGIN.AES67 saves its settings.
-RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 && chown -R 1000:1000 /var/lib/apkaudio
+# gate/ and /run/apk-docker likewise for apk-docker-gate's two volumes: the
+# inspects it keeps, and the socket it shares with the engine.
+RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 /var/lib/apkaudio/gate /run/apk-docker \
+ && chown -R 1000:1000 /var/lib/apkaudio /run/apk-docker
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 
 # THE BENCH'S SHEETS AND VOCABULARY, NOT THE WHOLE LIBRARY: `apk-visa` reads

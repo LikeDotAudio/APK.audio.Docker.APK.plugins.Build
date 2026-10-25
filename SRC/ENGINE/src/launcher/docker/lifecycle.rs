@@ -6,16 +6,33 @@ use std::path::Path;
 
 use super::cli;
 use super::inspect::{inspect_container, name_candidates};
-use super::keep::{recreate_from_snapshot, save_snapshot};
-use super::socket::{docker_socket_request, DOCKER_SOCKET};
+use super::socket::{docker_socket, docker_socket_request};
+
+/// Ask the gate to raise an executed container from the inspect it kept.
+/// The daemon itself has no such call (a bare-host run answers 404 here and
+/// falls through to the CLI below).
+fn recreate(container_name: &str) -> bool {
+    match docker_socket_request("POST", &format!("/apk/recreate/{container_name}"), None) {
+        Some((204, _)) => {
+            println!("♻️  [LAUNCHER] the gate recreated {container_name} from its kept config");
+            true
+        }
+        Some((404, _)) | None => false,
+        Some((code, reply)) => {
+            eprintln!("⚠️ [LAUNCHER] the gate could not recreate {container_name} ({code}): {}", reply.trim());
+            false
+        }
+    }
+}
 
 pub(in crate::launcher) fn start_container(compose_file: &Path, service_name: &str, container_name: &str) -> bool {
     // 1. If container exists, try starting it over socket
-    if Path::new(DOCKER_SOCKET).exists() {
+    if Path::new(docker_socket()).exists() {
         match docker_socket_request("POST", &format!("/containers/{container_name}/start"), None) {
             Some((204 | 304, _)) => return true,
-            // Gone: executed earlier. Raise it from what was kept.
-            Some((404, _)) if recreate_from_snapshot(container_name) => return true,
+            // Gone: executed earlier. The gate kept its inspect when it was
+            // executed and raises it again — the engine sends no create body.
+            Some((404, _)) if recreate(container_name) => return true,
             _ => {}
         }
     }
@@ -40,7 +57,7 @@ pub(in crate::launcher) fn start_container(compose_file: &Path, service_name: &s
 /// The polite exit: SIGTERM, five seconds of grace, container kept on disk.
 /// Used for plugins that have merely gone quiet.
 pub(in crate::launcher) fn stop_container(container_name: &str) -> bool {
-    if Path::new(DOCKER_SOCKET).exists() {
+    if Path::new(docker_socket()).exists() {
         if let Some((status, _)) =
             docker_socket_request("POST", &format!("/containers/{container_name}/stop?t=5"), None)
         {
@@ -58,11 +75,9 @@ pub(in crate::launcher) fn stop_container(container_name: &str) -> bool {
 /// No grace period, no corpse in `docker ps -a`, no stale state to resurrect.
 /// Returns true once Docker no longer has the container at all.
 pub(in crate::launcher) fn execute_container(container_name: &str) -> bool {
-    // Kept first: removal is what makes a container unraisable from here.
-    if Path::new(DOCKER_SOCKET).exists() {
-        save_snapshot(container_name);
-    }
-    if Path::new(DOCKER_SOCKET).exists() {
+    // NOTHING KEPT HERE: the gate keeps the inspect itself, on the DELETE
+    // below, where only it can write it (SRC/GATE/src/keep.rs).
+    if Path::new(docker_socket()).exists() {
         for name in name_candidates(container_name) {
             // SIGKILL first — a running-but-broken container does not get to
             // negotiate its own shutdown. 409 simply means it was not running.

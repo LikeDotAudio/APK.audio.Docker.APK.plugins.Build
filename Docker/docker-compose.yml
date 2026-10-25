@@ -74,42 +74,39 @@ services:
       service: plugin-host
     container_name: APK-Discovery-Engine
     command: ["apk-discovery-engine"]
-    # NOT ROOT. The image's uid 1000, plus the host's `docker` group so it can
-    # open /var/run/docker.sock (root:docker 0660) — which is ALL it needs the
-    # socket for: GET /containers/<name>/json, POST start|stop|kill, DELETE, and
-    # POST /containers/create to raise an executed plugin from its kept config
-    # (ENGINE/src/launcher/docker/, raw HTTP over the socket; no docker CLI in the
-    # image, so the CLI fallbacks there are skipped — launcher/docker/cli.rs).
-    # ⚠️ The socket is still host-root-equivalent to whoever holds it — `create`
-    # with a body of its choosing most of all; dropping root only stops this
-    # process owning the container's files and every capability in its bounding
-    # set by default. The real tightening is a socket proxy that allows those
-    # six calls and nothing else (a loose end on the roadmap). Set
-    # APK_DOCKER_GID where the host's docker group is not 125.
+    # NOT ROOT, AND NO DOCKER SOCKET. The image's uid 1000, and NOT the host's
+    # `docker` group: the daemon's socket is root on the host to whoever holds
+    # it. The engine holds the GATE's socket instead (docker-gate below, on the
+    # shared `apk-docker-gate` volume), which forwards only what the launcher
+    # does — GET /containers/<name>/json, POST start|stop|kill, DELETE — for
+    # ^(Plugin-|APK-|apk-) names, raises an executed plugin on
+    # POST /apk/recreate/<name> from the inspect IT kept, and answers 403 to
+    # everything else (SRC/GATE). No docker CLI in the image either, so the CLI
+    # fallbacks in ENGINE/src/launcher/docker/ are skipped (cli.rs).
     user: "1000:1000"
-    group_add:
-      - "${APK_DOCKER_GID:-125}"
+    depends_on:
+      - docker-gate
     network_mode: host
-    # TWO CAPABILITIES, EACH FOR ONE LINE OF CODE, and both also carried as FILE
-    # caps on the binary (discovery's Dockerfile) — a non-root process gets a
+    # ONE CAPABILITY, FOR ONE LINE OF CODE, and also carried as a FILE cap on
+    # the binary (discovery's Dockerfile) — a non-root process gets a
     # capability only from the file, and only if it is left in this set:
-    #   NET_RAW           scanner/arp.rs raw_arp_sweep(): AF_PACKET ARP who-has on
-    #                     every up interface, each circling pass.
     #   NET_BIND_SERVICE  ptp.rs: the PTP sniffer binds UDP 319/320 (< 1024) —
     #                     the traffic that raises Plugin-PTP.
-    # NET_ADMIN is GONE: nothing in ENGINE/src sets an interface flag, a route
-    # or promiscuous mode, and the file caps never carried it.
+    # NET_RAW is GONE: it was for scanner/arp.rs's AF_PACKET who-has sweep,
+    # and the sweep now takes its candidates from PLUGIN.PING, the one
+    # container that holds NET_RAW for ICMP and ARP. NET_ADMIN is gone too:
+    # nothing in ENGINE/src sets an interface flag, a route or promiscuous mode.
     cap_add:
       - NET_BIND_SERVICE
-      - NET_RAW
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - apk-docker-gate:/run/apk-docker
       # THE SERIAL TAB READS /sys (the host's in any container); the host's /dev,
       # read-only and beside the container's own, is only for the stable
       # /dev/serial/by-id names. No port is ever opened.
       - /dev:/host-dev:ro
     environment:
       APK_DEV_ROOT: /host-dev
+      APK_DOCKER_SOCKET: /run/apk-docker/docker.sock
       APK_DISCOVERY_HTTP_PORT: ${APK_DISCOVERY_HTTP_PORT:-8120}
       # Where the OS API answers, for the VISA tab's Spec · Status · GUI links.
       # `{host}` is the browser's own host; the port is the portal's, the same
@@ -124,3 +121,45 @@ services:
       APK_PLUGIN_GRAVE_SECS: ${APK_PLUGIN_GRAVE_SECS:-60}
     profiles: [discovery]
 
+  # THE ONLY HOLDER OF THE DOCKER SOCKET IN THIS STACK (SRC/GATE,
+  # `apk-docker-gate`). No network at all — it answers on a unix socket in the
+  # `apk-docker-gate` volume, which only the engine also mounts — no
+  # capabilities, read-only root. uid 1000 plus the host's `docker` group, the
+  # one grant the socket (root:docker 0660) needs; set APK_DOCKER_GID where
+  # that group is not 125. The inspects it keeps for recreate live on
+  # `apk-docker-gate-kept`, which nothing else mounts: a create body is built
+  # only from what Docker itself said about a container the gate executed.
+  docker-gate:
+    image: apk-plugins:local
+    container_name: APK-Docker-Gate
+    command: ["apk-docker-gate"]
+    restart: unless-stopped
+    user: "1000:1000"
+    group_add:
+      - "${APK_DOCKER_GID:-125}"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - apk-docker-gate:/run/apk-docker
+      - apk-docker-gate-kept:/var/lib/apkaudio/gate
+    environment:
+      APK_DOCKER_UPSTREAM: /var/run/docker.sock
+      APK_DOCKER_GATE_SOCKET: /run/apk-docker/docker.sock
+      APK_GATE_SNAPSHOT_DIR: /var/lib/apkaudio/gate
+    healthcheck:
+      test: ["CMD", "apk-docker-gate", "--health"]
+      interval: 60s
+      start_period: 15s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+    profiles: [discovery]
+
+volumes:
+  apk-docker-gate:
+    name: apk-docker-gate
+  apk-docker-gate-kept:
+    name: apk-docker-gate-kept

@@ -1,36 +1,22 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! Keeping an executed container's inspect, and raising the container again from it.
+//! Keeping an executed container's inspect, and the create body that raises
+//! it again. Moved here from the engine (launcher/docker/keep.rs): the kept
+//! file is what a `create` is built from, so it lives where only the gate can
+//! write it — its own volume, never one the engine mounts. The engine asks
+//! for a recreate by name and never sends a body.
 
 use std::path::{Path, PathBuf};
 
-use super::socket::docker_socket_request;
-
-/// Where an executed container's `docker inspect` is kept, so it can be
-/// raised again. On the logs volume because it must outlive this engine's own
-/// container, which is recreated on every rebuild.
-fn snapshot_path(container_name: &str) -> PathBuf {
-    let dir = std::env::var("APK_CONTAINER_SNAPSHOT_DIR").unwrap_or_else(|_| "/logs/container-snapshots".to_string());
-    Path::new(&dir).join(format!("{container_name}.json"))
-}
-
-/// Keep what Docker knows about a container, just before it is removed.
-pub(super) fn save_snapshot(container_name: &str) {
-    if let Some((200, body)) = docker_socket_request("GET", &format!("/containers/{container_name}/json"), None) {
-        let path = snapshot_path(container_name);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(&path, body) {
-            eprintln!("⚠️ [LAUNCHER] could not keep {container_name}'s config at {}: {e}", path.display());
-        }
-    }
+/// Where `name`'s inspect is kept, under `dir`.
+pub fn snapshot_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.json"))
 }
 
 /// The body of a `POST /containers/create` that rebuilds a container from its
 /// inspect: the same image, command, env, labels, healthcheck, mounts,
 /// capabilities, devices and networks. `None` for anything not an inspect.
-pub(in crate::launcher) fn create_body_from_inspect(inspect: &serde_json::Value) -> Option<serde_json::Value> {
+pub fn create_body_from_inspect(inspect: &serde_json::Value) -> Option<serde_json::Value> {
     let mut body = inspect.get("Config")?.as_object()?.clone();
     let host = inspect.get("HostConfig")?.clone();
     let mode = host.get("NetworkMode").and_then(|m| m.as_str()).unwrap_or("").to_string();
@@ -51,31 +37,6 @@ pub(in crate::launcher) fn create_body_from_inspect(inspect: &serde_json::Value)
         }
     }
     Some(serde_json::Value::Object(body))
-}
-
-/// Raise an executed container from its kept inspect. The engine has neither
-/// a compose file nor a docker CLI in its image, so without this an executed
-/// plugin read "absent" for good and every kick of it failed.
-pub(super) fn recreate_from_snapshot(container_name: &str) -> bool {
-    let Ok(text) = std::fs::read_to_string(snapshot_path(container_name)) else { return false };
-    let Some(body) = serde_json::from_str::<serde_json::Value>(&text).ok().as_ref().and_then(create_body_from_inspect) else {
-        return false;
-    };
-    let body = body.to_string();
-    match docker_socket_request("POST", &format!("/containers/create?name={container_name}"), Some(&body)) {
-        Some((201, _)) => {
-            println!("♻️  [LAUNCHER] recreated {container_name} from its kept config");
-            matches!(
-                docker_socket_request("POST", &format!("/containers/{container_name}/start"), None),
-                Some((204 | 304, _))
-            )
-        }
-        Some((code, reply)) => {
-            eprintln!("⚠️ [LAUNCHER] could not recreate {container_name} ({code}): {}", reply.trim());
-            false
-        }
-        None => false,
-    }
 }
 
 #[cfg(test)]

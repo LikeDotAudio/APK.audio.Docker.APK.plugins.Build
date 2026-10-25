@@ -1,15 +1,15 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! `Killer::execute_death_for_service` — unspin a service's container through
-//! the launcher (or kill it directly when the launcher does not know it), kill
-//! its host processes, and record the event.
+//! the launcher (or kill it directly when the launcher does not know it), and
+//! record the event. No host processes: see the module doc of `killer`.
 
 use super::super::naming::container_name_for_service;
 use super::super::sentinel::Killer;
-use super::{blow_up_docker_container, shut_off_host_processes};
+use super::blow_up_docker_container;
 
 impl Killer {
-    /// Unspins and blows up Docker containers and shuts off host processes for a service.
+    /// Unspins and blows up a service's Docker container.
     pub fn execute_death_for_service(&self, service_name: &str, reason: &str) {
         let container_name = container_name_for_service(service_name);
         println!(
@@ -41,10 +41,7 @@ impl Killer {
             );
         }
 
-        // 2. Shut off any associated host processes mercilessly
-        shut_off_host_processes(service_name);
-
-        // 3. Record death event in state
+        // 2. Record death event in state
         let plugins = self.launcher.lock().unwrap().status_snapshot();
         {
             let mut st = self.state.lock().unwrap();

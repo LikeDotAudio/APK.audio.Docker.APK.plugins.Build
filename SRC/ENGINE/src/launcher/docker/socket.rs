@@ -1,15 +1,32 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! One raw HTTP/1.1 request over `/var/run/docker.sock`, its body dechunked.
+//! One raw HTTP/1.1 request over the Docker socket, its body dechunked.
+//!
+//! IN THE STACK THAT SOCKET IS THE GATE'S, NOT THE DAEMON'S:
+//! `APK_DOCKER_SOCKET=/run/apk-docker/docker.sock`, served by
+//! `apk-docker-gate` (SRC/GATE), which forwards inspect/start/stop/kill/delete
+//! for plugin names, raises an executed plugin on `POST /apk/recreate/<name>`
+//! and refuses everything else. Unset, it is the daemon's own socket — the
+//! engine run bare on a host.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-pub(super) const DOCKER_SOCKET: &str = "/var/run/docker.sock";
+/// `APK_DOCKER_SOCKET`, else `/var/run/docker.sock`.
+pub(super) fn docker_socket() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        std::env::var("APK_DOCKER_SOCKET")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| "/var/run/docker.sock".to_string())
+    })
+}
 
 pub(super) fn docker_socket_request(method: &str, path: &str, body: Option<&str>) -> Option<(u16, String)> {
-    let mut stream = UnixStream::connect(DOCKER_SOCKET).ok()?;
+    let mut stream = UnixStream::connect(docker_socket()).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
 

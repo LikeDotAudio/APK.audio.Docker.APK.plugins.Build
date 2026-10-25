@@ -12,12 +12,15 @@ pub(crate) fn on_serial(ctx: &Ctx, scan: SerialScan) {
     let port_names: Vec<String> = scan.ports.iter().map(|p| p.name.clone()).collect();
     let changes = state.lock().unwrap().record_serial(scan);
 
+    // NO PRESENCE DOCUMENT for a port or a USB device. The engine used to
+    // write `Discovery/serial_com/{port}` and `Discovery/usb/{key}`; nothing
+    // links to them (no hunter publishes an identity naming them) and nothing
+    // reads them by name, so they were fifteen standing orphans on this bench
+    // and fodder for NODE.BareMetal's launcher (apk-usb-* containers for root
+    // hubs). The engine's own Serial tab and /api/status still list both, and
+    // a port present still raises Plugin-SERIAL_COM below.
     for p in &changes.plugged_ports {
         println!("🔌 [SERIAL] port present: {}", state::serial_label(p));
-        reporter.report_presence(serial::SERVICE, &state::topic_segment(&state::serial_port_key(p)), None);
-    }
-    for d in &changes.plugged_usb {
-        reporter.report_presence("usb", &state::topic_segment(&d.key), None);
     }
     for rec in &changes.deaths {
         println!("🔌 [SERIAL] unplugged: {}", rec.label);
@@ -44,5 +47,40 @@ pub(crate) fn on_serial(ctx: &Ctx, scan: SerialScan) {
 
     if !changes.is_empty() {
         ctx.publish_counters();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinator::test_support::{ctx, discovery_writes};
+    use crate::serial::{SerialPort, UsbDevice};
+
+    fn scan() -> SerialScan {
+        SerialScan {
+            ports: vec![SerialPort {
+                name: "ttyUSB0".into(),
+                dev_path: "/dev/ttyUSB0".into(),
+                kind: "usb-serial".into(),
+                usb_key: Some("0403:6001:A1".into()),
+                ..Default::default()
+            }],
+            usb: vec![UsbDevice { key: "0403:6001:A1".into(), sysfs_id: "1-2".into(), vendor_id: "0403".into(), product_id: "6001".into(), ..Default::default() }],
+        }
+    }
+
+    /// A port and a USB device, plugged and then unplugged: listed by the
+    /// engine, never said under Discovery/ — neither written nor erased.
+    #[test]
+    fn serial_ports_and_usb_devices_publish_nothing_under_discovery() {
+        let (ctx, _conn) = ctx();
+        on_serial(&ctx, scan());
+        {
+            let st = ctx.state.lock().unwrap();
+            assert_eq!((st.serial_ports.len(), st.usb_devices.len()), (1, 1), "still recorded");
+        }
+        on_serial(&ctx, SerialScan::default());
+        assert_eq!(discovery_writes(&ctx), Vec::<String>::new());
+        assert_eq!(ctx.state.lock().unwrap().deaths.len(), 2, "the unplugs are still deaths");
     }
 }

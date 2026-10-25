@@ -5,7 +5,6 @@
 mod cli;
 pub(super) mod clock;
 mod inspect;
-mod keep;
 mod lifecycle;
 mod socket;
 

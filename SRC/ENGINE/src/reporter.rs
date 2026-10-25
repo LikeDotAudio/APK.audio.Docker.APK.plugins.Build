@@ -15,6 +15,48 @@ pub struct Reporter {
     /// Every presence topic this engine has said, as it said it — the memory
     /// that makes presence a STATUS and not a stream. See `set_presence`.
     presence: std::sync::Mutex<std::collections::HashMap<String, Presence>>,
+    /// Protocol tokens whose hunter says its OWN presence — see
+    /// `note_protocol_config`. The engine writes nothing under
+    /// `Discovery/{token}/` for these, and erases nothing there either.
+    hunter_owned: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Every retained topic this reporter wrote (or erased), for tests.
+    #[cfg(test)]
+    pub(crate) retained_sent: std::sync::Mutex<Vec<String>>,
+}
+
+/// The retained self-description every runner plugin keeps at
+/// `APK.audio/System/Protocols/{token}/incoming/api` (apk-plugin-runner's
+/// api.rs) — subscribed so the engine learns which tokens have a hunter that
+/// declares `presence_protocols`.
+///
+/// NOT `…/{token}/config`, which looks like the same thing and is not: the
+/// runner writes its config there, and then NODE.BareMetal's manager
+/// overwrites dante, nmos, ptp, sap, midi, avb, visa, aes70 and osc's with its
+/// own `{"manager": …, "source": "APK:BareMetal"}` document on every boot
+/// (measured 2026-10-25, once a minute while its orchestrator restarts). Read
+/// there, each overwrite handed the token back to the engine, which wrote
+/// presence into the hunter's namespace again. `incoming/api` is the runner's
+/// alone.
+pub const PROTOCOL_CONFIGS: &str = "APK.audio/System/Protocols/+/incoming/api";
+
+/// `{token}` of a `PROTOCOL_CONFIGS` topic.
+pub fn protocol_config_token(topic: &str) -> Option<&str> {
+    let token = topic.strip_prefix("APK.audio/System/Protocols/")?.strip_suffix("/incoming/api")?;
+    (!token.is_empty() && !token.contains('/')).then_some(token)
+}
+
+/// `{proto}` of an `APK.audio/Discovery/{proto}/{id}` topic.
+fn presence_token(topic: &str) -> Option<&str> {
+    topic.strip_prefix("APK.audio/Discovery/")?.split('/').next()
+}
+
+/// The `presence_protocols` a runner's api document declares, if any:
+/// `{"config": {"value": {"<section>": {"presence_protocols": "chromecast", …}}}, …}`.
+fn declared_presence_protocols(doc: &serde_json::Value) -> Option<String> {
+    doc.pointer("/config/value")?.as_object()?.values().find_map(|section| {
+        let p = section.get(apk_plugin_runner::presence::KEY_PROTOCOLS)?.as_str()?.trim();
+        (!p.is_empty()).then(|| p.to_string())
+    })
 }
 
 /// One device's status as last put on the bus. `online` is never published;
@@ -106,6 +148,9 @@ impl Reporter {
             client,
             last_counters: std::sync::Mutex::new(None),
             presence: std::sync::Mutex::new(std::collections::HashMap::new()),
+            hunter_owned: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            #[cfg(test)]
+            retained_sent: std::sync::Mutex::new(Vec::new()),
         };
         reporter.clear_retained_counters();
         (reporter, conn)
@@ -131,6 +176,76 @@ impl Reporter {
         self.set_presence(&format!("APK.audio/Discovery/{protocol}/{device_id}"), true);
     }
 
+    /// One retained publish (an empty payload is the erase).
+    fn retain(&self, topic: &str, payload: Vec<u8>) {
+        #[cfg(test)]
+        self.retained_sent.lock().unwrap().push(topic.to_string());
+        let _ = self.client.try_publish(topic, QoS::AtLeastOnce, true, payload);
+    }
+
+    /// Does a hunter own `Discovery/{token}/`?
+    pub fn hunter_owns(&self, token: &str) -> bool {
+        self.hunter_owned.lock().unwrap().contains(token)
+    }
+
+    /// One runner api document off the bus (`PROTOCOL_CONFIGS`).
+    ///
+    /// A HUNTER THAT SAYS ITS OWN PRESENCE OWNS THE NAMESPACE. A runner plugin
+    /// whose config.ini declares `presence_protocols` writes
+    /// `Discovery/{proto}/{id}` itself, beside an identity document whose
+    /// `presence_topic` names it. The engine used to write there too, from
+    /// what it sniffed — an mDNS instance name, a PTP clock id, a SAP source —
+    /// and nothing ever linked to those ids, so every reader of the join saw a
+    /// device with no identity (and NODE.BareMetal launched a container for
+    /// each and buried it 300 s later). From the moment the config says so,
+    /// the engine writes nothing under that token, and what it had already
+    /// written there in this run is retracted. The sniffing itself, the
+    /// state it feeds and the auto-launch are unchanged.
+    ///
+    /// STICKY ACROSS AN ERASE: an empty payload (the plugin stopped, or its
+    /// document was cleared) changes nothing — a hunter that is down is still
+    /// the one whose presence documents those are, and they carry their own
+    /// TTL. Nor does a document that is not a runner's (no `config` in it).
+    /// Only a runner api document without `presence_protocols` hands the
+    /// token back.
+    pub fn note_protocol_config(&self, token: &str, payload: &[u8]) {
+        let Ok(doc) = serde_json::from_slice::<serde_json::Value>(payload) else { return };
+        if doc.get("config").is_none() {
+            return;
+        }
+        let declared = declared_presence_protocols(&doc);
+        let newly = {
+            let mut owned = self.hunter_owned.lock().unwrap();
+            match &declared {
+                Some(_) => owned.insert(token.to_string()),
+                None => {
+                    owned.remove(token);
+                    false
+                }
+            }
+        };
+        if !newly {
+            return;
+        }
+        let mine: Vec<String> = {
+            let mut memo = self.presence.lock().unwrap();
+            let topics: Vec<String> =
+                memo.keys().filter(|t| presence_token(t) == Some(token)).cloned().collect();
+            for t in &topics {
+                memo.remove(t);
+            }
+            topics
+        };
+        for t in &mine {
+            self.retain(t, Vec::new());
+        }
+        println!(
+            "🤝 [PRESENCE] {token}: its hunter says its own presence (presence_protocols = {}) — the engine writes nothing under Discovery/{token}/{}",
+            declared.unwrap_or_default(),
+            if mine.is_empty() { String::new() } else { format!(" (retracted {} of its own)", mine.len()) }
+        );
+    }
+
     /// Say a device's status — ONLY WHEN IT CHANGES.
     ///
     /// The owner's rule (2026-09-24): the bus carries status, not sightings.
@@ -148,6 +263,9 @@ impl Reporter {
     /// each sighting — every SAP announcement, every mDNS resolve, every PTP
     /// role — and it is gone: a sighting that changes nothing is not news.
     fn set_presence(&self, topic: &str, online: bool) {
+        if presence_token(topic).is_some_and(|t| self.hunter_owns(t)) {
+            return; // the hunter's to say — see note_protocol_config
+        }
         let now = iso_now();
         let doc = {
             let mut memo = self.presence.lock().unwrap();
@@ -182,7 +300,7 @@ impl Reporter {
                 }
             }
         };
-        let _ = self.client.try_publish(topic, QoS::AtLeastOnce, true, doc);
+        self.retain(topic, doc.into_bytes());
     }
 
     /// After a reconnect the broker may have lost its retained store; every
@@ -263,13 +381,15 @@ impl Reporter {
         );
 
         // Zero-length retained publish is the MQTT erase. Forgotten here too,
-        // so a device that comes back is said online again.
-        let mut memo = self.presence.lock().unwrap();
+        // so a device that comes back is said online again. ONLY WHAT THE
+        // ENGINE STILL WRITES: a presence document under a hunter-owned token
+        // is the hunter's, and its own TTL says when that device is gone.
         for topic in &rec.topics {
-            memo.remove(topic);
-            let _ = self
-                .client
-                .try_publish(topic.as_str(), QoS::AtLeastOnce, true, Vec::<u8>::new());
+            self.presence.lock().unwrap().remove(topic);
+            if presence_token(topic).is_some_and(|t| self.hunter_owns(t)) {
+                continue;
+            }
+            self.retain(topic, Vec::new());
         }
     }
 

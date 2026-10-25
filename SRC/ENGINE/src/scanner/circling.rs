@@ -98,7 +98,18 @@ pub fn start_circling_loop(
                 // unknown_every(). A revoke is a forced sweep too: it just
                 // emptied the table, and only a sweep can refill it.
                 if unknown_sweep_due(pass, every, forced || revoke) {
-                    let scan_events = scanner.scan_unknown();
+                    // What PLUGIN.PING has heard answer lately — the hosts
+                    // that are up, without the engine sending a frame.
+                    let heard: Vec<String> = {
+                        let st = state.lock().unwrap();
+                        let now = now_secs();
+                        st.ping_hosts
+                            .iter()
+                            .filter(|(_, e)| now.saturating_sub(e.last_seen) <= crate::ping::PING_TTL_SECS)
+                            .map(|(ip, _)| ip.clone())
+                            .collect()
+                    };
+                    let scan_events = scanner.scan_unknown(&heard);
                     for ev in scan_events {
                         let _ = tx.send(DiscoveryMsg::Scanner(ev));
                     }

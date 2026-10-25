@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use super::cli;
-use super::socket::{docker_socket_request, DOCKER_SOCKET};
+use super::socket::{docker_socket, docker_socket_request};
 use crate::launcher::facts::ContainerFacts;
 
 pub(super) fn name_candidates(container_name: &str) -> [String; 2] {
@@ -17,7 +17,7 @@ pub(super) fn name_candidates(container_name: &str) -> [String; 2] {
 /// a container Docker has never heard of comes back as `ContainerFacts::gone()`.
 pub(in crate::launcher) fn inspect_container(container_name: &str) -> ContainerFacts {
     // 1. Docker Unix socket — the authoritative, no-fork path.
-    if Path::new(DOCKER_SOCKET).exists() {
+    if Path::new(docker_socket()).exists() {
         let mut socket_answered = false;
         for name in name_candidates(container_name) {
             if let Some((status, body)) =
