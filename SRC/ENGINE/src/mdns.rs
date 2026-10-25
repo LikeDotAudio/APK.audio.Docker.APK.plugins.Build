@@ -99,33 +99,90 @@ const MAPPINGS: &[ServiceMapping] = &[
     },
 ];
 
-/// Extract service instance name preceding the service pattern in mDNS payload.
-pub fn extract_instance_name(buf: &[u8], pattern: &str) -> Option<String> {
-    let pat_bytes = pattern.as_bytes();
-    if let Some(pos) = buf.windows(pat_bytes.len()).position(|w| w == pat_bytes) {
-        if pos >= 2 {
-            let mut end = pos - 1;
-            if end > 0 && (buf[end] == b'.' || buf[end] < 32) {
-                end -= 1;
+/// One DNS name at `at`, following compression pointers (RFC 1035 §4.1.4).
+/// Returns its labels and the offset just past the name where it STARTED — a
+/// pointer ends the name in place, wherever it jumps to.
+fn read_name(buf: &[u8], mut at: usize) -> Option<(Vec<String>, usize)> {
+    let mut labels = Vec::new();
+    let mut resume = None;
+    let mut hops = 0;
+    loop {
+        let len = *buf.get(at)? as usize;
+        match len & 0xC0 {
+            0x00 if len == 0 => return Some((labels, resume.unwrap_or(at + 1))),
+            0x00 => {
+                let label = buf.get(at + 1..at + 1 + len)?;
+                labels.push(String::from_utf8_lossy(label).into_owned());
+                at += 1 + len;
             }
-            let mut start = end;
-            while start > 0 && (buf[start] >= 32 && buf[start] <= 126 && buf[start] != b'.') {
-                start -= 1;
-            }
-            if buf[start] < 32 || buf[start] == b'.' {
-                start += 1;
-            }
-            if end >= start && (end - start + 1) >= 2 {
-                if let Ok(name) = std::str::from_utf8(&buf[start..=end]) {
-                    let trimmed = name.trim();
-                    if !trimmed.is_empty() && !trimmed.starts_with('_') {
-                        return Some(trimmed.to_string());
-                    }
+            0xC0 => {
+                let low = *buf.get(at + 1)? as usize;
+                resume.get_or_insert(at + 2);
+                hops += 1;
+                if hops > 32 {
+                    return None; // a pointer loop, not a name
                 }
+                at = ((len & 0x3F) << 8) | low;
             }
+            _ => return None, // 0x40 / 0x80: reserved label types
         }
     }
-    None
+}
+
+/// Every name the message carries where a service instance can appear: the
+/// question names, every record's owner (SRV and TXT are owned by the
+/// instance) and the data of every PTR (which points AT the instance).
+fn message_names(buf: &[u8]) -> Vec<Vec<String>> {
+    let mut names = Vec::new();
+    if buf.len() < 12 {
+        return names;
+    }
+    let count = |i: usize| u16::from_be_bytes([buf[i], buf[i + 1]]) as usize;
+    let questions = count(4);
+    let records = count(6) + count(8) + count(10);
+    let mut at = 12;
+    for _ in 0..questions {
+        let Some((labels, next)) = read_name(buf, at) else { return names };
+        names.push(labels);
+        at = next + 4; // QTYPE, QCLASS
+    }
+    for _ in 0..records {
+        let Some((labels, next)) = read_name(buf, at) else { return names };
+        names.push(labels);
+        // TYPE(2) CLASS(2) TTL(4) RDLENGTH(2), then RDATA.
+        let (Some(kind), Some(size)) = (buf.get(next..next + 2), buf.get(next + 8..next + 10)) else {
+            return names;
+        };
+        let rdata = next + 10;
+        if u16::from_be_bytes([kind[0], kind[1]]) == 12 {
+            if let Some((target, _)) = read_name(buf, rdata) {
+                names.push(target);
+            }
+        }
+        at = rdata + u16::from_be_bytes([size[0], size[1]]) as usize;
+    }
+    names
+}
+
+/// The service instance name in an mDNS message: the label just before the
+/// first `_service` label starting with `pattern`, in any name it carries.
+///
+/// PARSED, NOT SCANNED. This used to walk back from the pattern's bytes over
+/// "printable" ones, which swallowed the instance label's LENGTH BYTE whenever
+/// the label was 32..=126 bytes long, because that byte is then printable too:
+/// `Google-Cast-Group-<32 hex>-1` (52 = '4') was published as
+/// `4Google-Cast-Group-…-1`, `Google-Home-<32 hex>` (44 = ',') as
+/// `,Google-Home-…`. Each mangled name was a presence document nothing else
+/// links to, so the BareMetal launcher made a container for it that it could
+/// never re-verify (no MAC, no address) and buried it 300 s later — measured
+/// 2026-10-25: `apk-chromecast-4google-cast-group-6dd02…-1` destroyed and
+/// re-created 105 s apart, every few minutes, for every Cast group.
+pub fn extract_instance_name(buf: &[u8], pattern: &str) -> Option<String> {
+    message_names(buf).into_iter().find_map(|labels| {
+        let service = labels.iter().position(|l| l.starts_with(pattern))?;
+        let instance = labels.get(service.checked_sub(1)?)?.trim();
+        (!instance.is_empty() && !instance.starts_with('_')).then(|| instance.to_string())
+    })
 }
 
 pub fn inspect_mdns_payload(buf: &[u8], source_ip: &str) -> Vec<MdnsDiscovered> {
@@ -282,7 +339,7 @@ mod tests {
 
     #[test]
     fn test_inspect_mdns_services() {
-        let fake_payload = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x09Apple TV\x08_airplay\x04_tcp\x05local\x00";
+        let fake_payload = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x08Apple TV\x08_airplay\x04_tcp\x05local\x00";
         let matches = inspect_mdns_payload(fake_payload, "192.168.1.120");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].plugin_token, "appletv");
@@ -296,10 +353,46 @@ mod tests {
 
     #[test]
     fn test_inspect_dante_mdns() {
-        let fake_payload = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0cMyDanteDevice\x0d_netaudio-arc\x04_sub\x09_audinate\x04_udp\x05local\x00";
+        let fake_payload = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0dMyDanteDevice\x0d_netaudio-arc\x04_sub\x09_audinate\x04_udp\x05local\x00";
         let matches = inspect_mdns_payload(fake_payload, "192.168.1.150");
         assert!(!matches.is_empty());
         assert_eq!(matches[0].plugin_token, "dante");
         assert_eq!(matches[0].device_name, "MyDanteDevice");
+    }
+    /// A label 32..=126 bytes long has a PRINTABLE length byte, which the old
+    /// byte scan read as the name's first character (52 = '4').
+    #[test]
+    fn long_instance_label_keeps_its_length_byte_out() {
+        let instance = "Google-Cast-Group-6dd02efae3bb402794c16b75059a499e-1";
+        assert_eq!(instance.len(), 52);
+        let mut msg = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        // PTR _googlecast._tcp.local -> <instance>._googlecast._tcp.local,
+        // the target compressed onto the owner name at offset 12.
+        for label in ["_googlecast", "_tcp", "local"] {
+            msg.push(label.len() as u8);
+            msg.extend_from_slice(label.as_bytes());
+        }
+        msg.push(0);
+        msg.extend_from_slice(&[0, 12, 0, 1, 0, 0, 0, 120]);
+        let rdata = [&[instance.len() as u8][..], instance.as_bytes(), &[0xC0, 12]].concat();
+        msg.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        msg.extend_from_slice(&rdata);
+
+        let found = inspect_mdns_payload(&msg, "44.44.44.159");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].device_name, instance);
+    }
+
+    #[test]
+    fn a_bare_service_query_names_no_instance() {
+        assert_eq!(extract_instance_name(&make_services_query(), "_services"), None);
+        let q = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0b_googlecast\x04_tcp\x05local\x00\x00\x0c\x00\x01";
+        assert_eq!(extract_instance_name(q, "_googlecast"), None);
+    }
+
+    #[test]
+    fn a_pointer_loop_is_not_a_name() {
+        let msg = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\xC0\x0C";
+        assert_eq!(extract_instance_name(msg, "_googlecast"), None);
     }
 }
