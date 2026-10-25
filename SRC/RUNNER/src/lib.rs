@@ -46,7 +46,11 @@
 //! AND ONE THING BESIDE THE FIVE: [`presence`]. A plugin whose `config.ini`
 //! declares `presence_protocols` reports every sighting through
 //! [`presence::seen`], and the runner turns those into the retained
-//! active-since / inactive-since document per device (PLAN-3318.01).
+//! active-since / inactive-since document per device (PLAN-3318.01), the
+//! retained `presence_topic` link beside the device's own leaves, and the
+//! sighting's identity — manufacturer, model, device_class, name, serial,
+//! notes — retained beside that link, so the retained tree alone registers it
+//! (PLAN-3393.01).
 //!
 //! WHAT THE WATCHDOG CANNOT SEE, stated rather than implied: an agent that has
 //! never called [`tick`] and wedges inside its own loop without returning. The

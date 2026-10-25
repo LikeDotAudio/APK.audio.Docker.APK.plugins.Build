@@ -28,8 +28,9 @@
 //! it is still silent: it is stamped only inside a transition write. `active` /
 //! `inactive` lives in this file's memory and never on the wire; a reader
 //! derives it (online ⇔ `lastOnline` later than `lastOffline`), which is
-//! [`discovery_presence::is_online`](apkaudio_contracts::discovery_presence::is_online). Make, model, address and the rest stay on
-//! the hunter's own `System/Protocols/{proto}/Device/…` topics.
+//! [`discovery_presence::is_online`](apkaudio_contracts::discovery_presence::is_online). Make, model and the rest of the identity are
+//! not on this topic: the runner keeps them under the hunter's own
+//! `System/Protocols/{proto}/Device/…` prefix, beside the link (below).
 //!
 //! ONE TIMER PER PROCESS, NOT PER DEVICE. [`start`] spawns one thread that
 //! wakes every [`TICK`] (≥ 5 s) and walks the table. A bench with 150 devices
@@ -62,13 +63,21 @@
 //! [`crate::serve`] — starts it with the same one call, and a retained replay
 //! of a few hundred documents never sits in front of a `selftest_run`.
 //!
-//! THE JOIN FOR THE DISCOVERED MIRROR. A presence document has no identity, so
-//! nothing in it says which table row it is about. A hunter that still writes a
-//! `System/Protocols/{proto}/Device/…` subtree passes that prefix to [`seen`],
-//! and this file writes `{prefix}/presence_topic` = the Discovery topic once per
-//! device per process — under `Device/`, which the capture refuses, so the link
-//! costs the database nothing. The mirror reads status through it. A hunter
-//! that retracts a row calls [`unlink`] so the link does not outlive it.
+//! THE JOIN FOR THE DISCOVERED MIRROR, AND THE IDENTITY BESIDE IT. A presence
+//! document has no identity, so nothing in it says which table row it is
+//! about. A hunter that still writes a `System/Protocols/{proto}/Device/…`
+//! subtree passes that prefix to [`seen`], and the runner keeps it retained:
+//! `{prefix}/presence_topic` = the Discovery topic, and beside it the
+//! sighting's identity, one leaf each — [`IDENTITY_LEAVES`]. The runner keeps
+//! identity because most hunters write theirs unretained, restated on a
+//! clock, and a reader of the retained tree alone (NetBox's drain, the
+//! manager's `discover`) would otherwise find a link and nothing to register.
+//! Every leaf is written when it changes, never per sighting, and all of it
+//! is under `Device/`, which the capture refuses, so it costs the database
+//! nothing. Each connect's read-back window restates every row once when it
+//! closes, so a broker that came back without its retained store is refilled
+//! with the links as well as the documents. A hunter that retracts a row
+//! calls [`unlink`], which retracts the link and the identity with it.
 //!
 //! AN ID THAT WAS NEVER A DEVICE. A hunter keyed MAC-then-name says a box under
 //! its name until the neighbour cache answers, then under its MAC. The name id
@@ -107,3 +116,9 @@ pub const ADOPT_GRACE: Duration = Duration::from_secs(120);
 
 /// The leaf under a hunter's `Device/…` prefix that names its presence topic.
 pub const LINK_LEAF: &str = "presence_topic";
+
+/// The identity leaves written retained beside [`LINK_LEAF`], in the order
+/// `shared::identity_of` fills them: the sighting's make, model, class, the
+/// hunter's row name, serial and notes. The spellings are the ones
+/// `Baremetal:Manager/discovered.py` reads.
+pub const IDENTITY_LEAVES: [&str; 6] = ["manufacturer", "model", "device_class", "name", "serial", "notes"];

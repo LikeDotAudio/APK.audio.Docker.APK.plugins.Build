@@ -6,9 +6,10 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use apkaudio_contracts::device_publish::Publication;
 use rumqttc::{Client, Connection, Event, MqttOptions, Packet, QoS};
 
-use super::shared::{now_ms, say, unsaid_links, with};
+use super::shared::{forget_said, now_ms, say, unsaid, with, Shared};
 use super::{READBACK, TICK};
 
 /// Start the presence session and the one expiry tick for this process.
@@ -76,10 +77,7 @@ fn run_session(client: Client, mut connection: Connection, protocols: Vec<String
         };
         match event {
             Event::Incoming(Packet::ConnAck(_)) => {
-                with(|s| {
-                    s.tracker.begin_readback();
-                    s.connected_at = Some(Instant::now());
-                });
+                with(connected);
                 for f in &filters {
                     let _ = client.try_subscribe(f.clone(), QoS::AtLeastOnce);
                 }
@@ -94,35 +92,45 @@ fn run_session(client: Client, mut connection: Connection, protocols: Vec<String
     }
 }
 
+/// A ConnAck: open a read-back window, and forget what the last connection
+/// said under the hunters' prefixes so the window's close says it again.
+pub(super) fn connected(s: &mut Shared) {
+    s.tracker.begin_readback();
+    s.connected_at = Some(Instant::now());
+    forget_said(s);
+}
+
 /// One wake of the tick: close a read-back window that has run its course,
 /// then expire whatever is past its clock, and say it all outside the lock.
 fn tick_once() {
-    let (client, out) = with(|s| {
-        let now = now_ms();
-        let mut out = Vec::new();
-        if s.tracker.reading_back() && s.connected_at.is_some_and(|at| at.elapsed() >= READBACK) {
-            out = s.tracker.finish_readback(now);
-            if let Some(client) = &s.client {
-                for p in &s.protocols {
-                    if let Ok(f) = apkaudio_contracts::topics::discovery_wildcard(Some(p)) {
-                        let _ = client.try_unsubscribe(f);
-                    }
+    let (client, out) = with(|s| (s.client.clone(), ticked(s, now_ms())));
+    say(client, out);
+}
+
+/// [`tick_once`] without the lock or the bus.
+pub(super) fn ticked(s: &mut Shared, now: i64) -> Vec<Publication> {
+    let mut out = Vec::new();
+    if s.tracker.reading_back() && s.connected_at.is_some_and(|at| at.elapsed() >= READBACK) {
+        out = s.tracker.finish_readback(now);
+        if let Some(client) = &s.client {
+            for p in &s.protocols {
+                if let Ok(f) = apkaudio_contracts::topics::discovery_wildcard(Some(p)) {
+                    let _ = client.try_unsubscribe(f);
                 }
             }
-            let (online, offline) = s.tracker.counts();
-            println!(
-                "🛰️  [{}] presence read back: {online} online, {offline} offline; {} written",
-                s.token,
-                out.len()
-            );
-            out.extend(unsaid_links(s));
         }
-        let expired = s.tracker.expire(now);
-        for p in &expired {
-            println!("⚪ [{}] {} offline (not seen)", s.token, p.topic);
-        }
-        out.extend(expired);
-        (s.client.clone(), out)
-    });
-    say(client, out);
+        let (online, offline) = s.tracker.counts();
+        println!(
+            "🛰️  [{}] presence read back: {online} online, {offline} offline; {} written",
+            s.token,
+            out.len()
+        );
+        out.extend(unsaid(s));
+    }
+    let expired = s.tracker.expire(now);
+    for p in &expired {
+        println!("⚪ [{}] {} offline (not seen)", s.token, p.topic);
+    }
+    out.extend(expired);
+    out
 }

@@ -1,18 +1,34 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! The one process-wide handle: the tracker, the session's client and the
-//! link book-keeping behind one mutex, and publishing outside it — on a thread
-//! of its own, never the caller's.
+//! book of what stands under each hunter prefix, behind one mutex, and
+//! publishing outside it — on a thread of its own, never the caller's.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use apkaudio_contracts::device_publish::Publication;
+use apkaudio_contracts::device_publish::{Publication, Sighting};
 use rumqttc::{Client, QoS};
 
-use super::{Tracker, LINK_LEAF};
+use super::{Tracker, IDENTITY_LEAVES, LINK_LEAF};
+
+/// What this process keeps retained under one hunter `Device/…` prefix: the
+/// link and the identity leaves beside it. `want` is what the last sighting
+/// says; `said` is what the broker was last told on this connection.
+#[derive(Debug, Default)]
+pub(super) struct Row {
+    pub(super) want: BTreeMap<&'static str, String>,
+    pub(super) said: BTreeMap<&'static str, String>,
+}
+
+impl Row {
+    /// The presence topic this prefix links to.
+    pub(super) fn link(&self) -> Option<&String> {
+        self.want.get(LINK_LEAF)
+    }
+}
 
 pub(super) struct Shared {
     pub(super) tracker: Tracker,
@@ -20,27 +36,29 @@ pub(super) struct Shared {
     pub(super) protocols: Vec<String>,
     pub(super) connected_at: Option<Instant>,
     pub(super) token: String,
-    /// `{hunter detail prefix: presence topic}`, and which have been written.
-    pub(super) links: BTreeMap<String, String>,
-    pub(super) linked: BTreeSet<String>,
+    /// `{hunter detail prefix: its link and identity}`.
+    pub(super) rows: BTreeMap<String, Row>,
     pub(super) warned_unstarted: bool,
 }
 
-static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
-
-fn shared() -> &'static Mutex<Shared> {
-    SHARED.get_or_init(|| {
-        Mutex::new(Shared {
+impl Shared {
+    pub(super) fn new() -> Self {
+        Shared {
             tracker: Tracker::booting(None),
             client: None,
             protocols: Vec::new(),
             connected_at: None,
             token: String::new(),
-            links: BTreeMap::new(),
-            linked: BTreeSet::new(),
+            rows: BTreeMap::new(),
             warned_unstarted: false,
-        })
-    })
+        }
+    }
+}
+
+static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
+
+fn shared() -> &'static Mutex<Shared> {
+    SHARED.get_or_init(|| Mutex::new(Shared::new()))
 }
 
 pub(super) fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -95,18 +113,64 @@ fn speaker() -> &'static Sender<(Client, Vec<Publication>)> {
     })
 }
 
-/// The links not yet written, once the read-back is over.
-pub(super) fn unsaid_links(s: &mut Shared) -> Vec<Publication> {
+/// The identity a sighting carries, as the leaves written beside its link.
+/// `name` is the hunter's own row name — the last segment of its prefix —
+/// because a [`Sighting`] has no name field of its own. Empty is not said.
+pub(super) fn identity_of(sighting: &Sighting, detail: &str) -> BTreeMap<&'static str, String> {
+    let name = detail.rsplit('/').next().unwrap_or_default();
+    let values = [
+        sighting.make.as_str(),
+        sighting.model.as_str(),
+        sighting.device_class.as_str(),
+        name,
+        sighting.serial.as_deref().unwrap_or_default(),
+        sighting.notes.as_deref().unwrap_or_default(),
+    ];
+    IDENTITY_LEAVES
+        .iter()
+        .zip(values)
+        .filter_map(|(leaf, v)| {
+            let v = v.trim();
+            (!v.is_empty()).then(|| (*leaf, v.to_string()))
+        })
+        .collect()
+}
+
+/// Every leaf whose wanted value differs from what this connection has said,
+/// once the read-back is over: a changed or new leaf is written, a leaf no
+/// longer wanted is retracted. Nothing while a window is open — and nothing
+/// is marked said then either, so the close of the window says it all.
+pub(super) fn unsaid(s: &mut Shared) -> Vec<Publication> {
     if s.tracker.reading_back() {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for (detail, topic) in &s.links {
-        if s.linked.insert(detail.clone()) {
-            out.push(Publication { topic: format!("{detail}/{LINK_LEAF}"), payload: topic.clone() });
+    for (detail, row) in s.rows.iter_mut() {
+        let gone: Vec<&'static str> = row.said.keys().filter(|k| !row.want.contains_key(*k)).copied().collect();
+        for leaf in gone {
+            row.said.remove(leaf);
+            out.push(Publication { topic: format!("{detail}/{leaf}"), payload: String::new() });
+        }
+        for (leaf, value) in &row.want {
+            if row.said.get(leaf) != Some(value) {
+                row.said.insert(leaf, value.clone());
+                out.push(Publication { topic: format!("{detail}/{leaf}"), payload: value.clone() });
+            }
         }
     }
     out
+}
+
+/// A connect opened a read-back window. What this process said on the last
+/// connection is no longer known to stand: a broker that lost its retained
+/// store (a crash between saves, a recreated volume) holds none of it. So
+/// nothing counts as said, and the window's close restates every row — a
+/// broker that kept them receives the same values again, once per row per
+/// connect, under `Device/`, which the capture refuses.
+pub(super) fn forget_said(s: &mut Shared) {
+    for row in s.rows.values_mut() {
+        row.said.clear();
+    }
 }
 
 pub(super) fn now_ms() -> i64 {
