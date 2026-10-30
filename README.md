@@ -50,8 +50,17 @@ module, its self-description retained at `incoming/api`, and an exit (so Docker 
 thread returns or panics. `apk-osc`, `apk-midi` and `apk-aes70` also take `apk_plugin_runner::republish` — the
 counted, never-waiting publish their pumps carried in the orchestrator (PLAN-1120.01, PLAN-3317.01).
 `apkaudio-playstation`, `netbox-agent`, `netgear-agent` and `trendnet-agent` moved onto the runner in PLAN-3316.01
-step 7 and keep the base healthcheck; the three that are not on it — `soundcard-to-webrtc`, `webrtc-to-soundcard`
-and the one-shot `netbox-sync` — run with the healthcheck disabled.
+step 7 and keep the base healthcheck; `soundcard-to-webrtc` and `webrtc-to-soundcard` moved onto it in
+PLAN-3402.01 (their `--broker`/`--broker-port` still work: argv is written to `MQTT_HOST`/`MQTT_PORT` before
+the runner reads them). The one-shot `netbox-sync` is the one binary not on it.
+`incoming/api` names three versions — `build.runner_version`, the plugin crate's own `build.plugin_version`
+(stamped by `stamp!`, which `main!` calls) and `build.contract_version` (PLAN-3407.01). The Python plugins
+publish the same document through `RUNNER/python/apk_plugin_api.py`; `RUNNER/python/check-api-shape.py`
+fails when the two languages differ in top-level keys or in those two `build` keys.
+A plugin that names `panels = [family]` in `main!` (or calls `panel!`) has every device it publishes under
+`…/<token>/Device/<category>/<device>` presented retained at `APK.audio/System/Gui/Panels/<key>`, bound from
+its compiled-in `gui/manifest.json` + `gui/<family>/<family>.json`, and emptied when the device goes
+(`RUNNER/src/panels.rs`, PLAN-3413.01). CHROMECAST is the first.
 
 PLAN-3316.01.
 

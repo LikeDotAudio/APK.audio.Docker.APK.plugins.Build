@@ -62,6 +62,7 @@
 //! receive loop is the one-line change that closes the gap for that hunter.
 
 pub mod api;
+pub mod panels;
 pub mod presence;
 pub mod republish;
 
@@ -93,11 +94,31 @@ pub struct Plugin {
     pub self_test: fn(&str) -> String,
 }
 
+/// The plugin crate's `(CARGO_PKG_NAME, CARGO_PKG_VERSION)`, once stamped.
+static PLUGIN_BUILD: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
+
+/// Record which plugin crate this binary is (PLAN-3407.01). Call through
+/// [`stamp!`], which expands `env!` in the CALLER — calling `env!` here would
+/// name this crate, the mistake `runner_version` already is. The first stamp
+/// wins; a second is ignored.
+pub fn stamp_plugin_build(name: &'static str, version: &'static str) {
+    let _ = PLUGIN_BUILD.set((name, version));
+}
+
+/// What [`stamp_plugin_build`] recorded, if anything did.
+pub fn plugin_build() -> Option<(&'static str, &'static str)> {
+    PLUGIN_BUILD.get().copied()
+}
+
 /// One blocking entry point and the name it is reported under.
 pub type Agent = (&'static str, Box<dyn FnOnce(String, u16) + Send>);
 
 /// How often telemetry is published and the health file rewritten.
 const TICK: Duration = Duration::from_secs(15);
+
+/// The largest packet the session sends or accepts: room for a device panel
+/// (the bench's biggest instrument panel is about 2 MiB) with headroom.
+const MAX_PACKET: usize = 4 * 1024 * 1024;
 
 /// Exit codes, distinct so `docker ps -a` says which rule fired.
 const EXIT_AGENT_RETURNED: i32 = 70;
@@ -276,6 +297,11 @@ fn spawn_session(
     // MQTT drops the older session on a duplicate id, silently, forever.
     let mut options = MqttOptions::new(format!("apk-plugin-{token}-{}", std::process::id()), host, port);
     options.set_keep_alive(Duration::from_secs(30));
+    // A PANEL IS BIGGER THAN rumqttc's 10 KiB DEFAULT. The bound Chromecast
+    // console is ~11 KiB, and an over-size publish is not refused — it kills
+    // the session, which reconnects, restates the panel and dies again, a loop
+    // the broker logs as "disconnected due to out of memory" (PLAN-3413.01).
+    options.set_max_packet_size(MAX_PACKET, MAX_PACKET);
     if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
         options.set_credentials(username, password);
     }
@@ -292,13 +318,25 @@ fn spawn_session(
     let topic = module_topic(&config, token);
     let broker_is_ours = broker_is_local(host);
 
+    // DEVICE PANELS (PLAN-3413.01): only for a plugin that registered a gui/
+    // template; for every other plugin the book is inert and subscribes nothing.
+    let book = Arc::new(Mutex::new(panels::Book::new(
+        token,
+        panels::templates(),
+        panels::expire_after_from_config(&config, token),
+    )));
+
     // Telemetry and the health file, on their own thread so a slow broker
     // cannot hold the health file back — and try_publish, so a full queue
     // drops a sample instead of blocking the tick (PLAN-3317.01's defect).
     {
         let client = client.clone();
+        let book = book.clone();
         let started = Instant::now();
         std::thread::spawn(move || loop {
+            // A silent device's panel leaves on the tick (`panels_expire_after_s`).
+            let expired = book.lock().unwrap_or_else(|e| e.into_inner()).expire(Instant::now());
+            publish_panels(&client, expired);
             let last = LAST_TICK.load(Ordering::Relaxed);
             let sample = json!({
                 "uptime_s": started.elapsed().as_secs(),
@@ -345,9 +383,24 @@ fn spawn_session(
                             let _ = client.try_subscribe(inbox, QoS::AtLeastOnce);
                         }
                         let _ = client.try_subscribe(presence_filter.clone(), QoS::AtLeastOnce);
+                        let book = book.lock().unwrap_or_else(|e| e.into_inner());
+                        if book.is_active() {
+                            let _ = client.try_subscribe(book.filter(), QoS::AtLeastOnce);
+                            publish_panels(&client, book.restate());
+                        }
                     }
                     Event::Incoming(Packet::Publish(publish)) => {
                         let payload = String::from_utf8_lossy(&publish.payload).to_string();
+                        // Every device leaf feeds the panel book first; the
+                        // presence set below still sees its own `last_online`.
+                        {
+                            let mut book = book.lock().unwrap_or_else(|e| e.into_inner());
+                            if book.is_active() {
+                                let out = book.observe(&publish.topic, &payload, Instant::now());
+                                drop(book);
+                                publish_panels(&client, out);
+                            }
+                        }
                         if publish.topic.ends_with("/last_online") {
                             let mut set = presence.lock().unwrap_or_else(|e| e.into_inner());
                             if apkaudio_contracts::presence::is_online_now(&payload) {
@@ -406,6 +459,14 @@ fn publish_config(client: &Client, topic: &str, token: &str, config: &Value, bro
         }
     }
     println!("📡 [{token}] config published retained to {topic}/config (+ /status=online)");
+}
+
+/// Device panels, retained; an empty payload clears one. `try_publish`, for the
+/// reason the telemetry tick gives.
+fn publish_panels(client: &Client, out: Vec<panels::Publication>) {
+    for (topic, payload) in out {
+        let _ = client.try_publish(topic, QoS::AtLeastOnce, true, payload);
+    }
 }
 
 /// `<module>/incoming/api` — the whole self-description, retained.
@@ -632,8 +693,26 @@ fn unix_now() -> u64 {
 /// ```
 #[macro_export]
 macro_rules! main {
+    (token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?], panels = [$($family:ident),+ $(,)?] $(,)?) => {
+        fn main() {
+            $($crate::panel!($family);)+
+            $crate::__main_body!($token, $lib, [$($run),+]);
+        }
+    };
     (token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?] $(,)?) => {
         fn main() {
+            $crate::__main_body!($token, $lib, [$($run),+]);
+        }
+    };
+}
+
+/// The body both arms of [`main!`] share. Not for direct use.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __main_body {
+    ($token:literal, $lib:ident, [$($run:ident),+]) => {
+        {
+            $crate::stamp!();
             $crate::serve(
                 $crate::Plugin {
                     token: $token,
@@ -649,6 +728,38 @@ macro_rules! main {
                 ),+],
             )
         }
+    };
+}
+
+/// Register one `gui/` family's panel (PLAN-3413.01): compiles in
+/// `gui/manifest.json` and `gui/<family>/<family>.json` from the CALLING crate.
+/// [`main!`]'s `panels = [...]` does this; a hand-built `main` writes
+/// `apk_plugin_runner::panel!("family");` before [`serve`].
+#[macro_export]
+macro_rules! panel {
+    ($family:ident) => {
+        $crate::panel!(@ stringify!($family))
+    };
+    ($family:literal) => {
+        $crate::panel!(@ $family)
+    };
+    (@ $family:expr) => {
+        $crate::panels::register(
+            $family,
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/gui/manifest.json")),
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/gui/", $family, "/", $family, ".json")),
+        )
+    };
+}
+
+/// Stamp the CALLING crate's name and version into `incoming/api`
+/// (`build.plugin_crate` / `build.plugin_version`). [`main!`] does it for you;
+/// a binary that builds its [`Plugin`] by hand writes `apk_plugin_runner::stamp!();`
+/// as the first line of its `main`, before [`serve`].
+#[macro_export]
+macro_rules! stamp {
+    () => {
+        $crate::stamp_plugin_build(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
     };
 }
 

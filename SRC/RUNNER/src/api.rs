@@ -66,6 +66,12 @@ pub struct Context {
     pub tick_s: u64,
     /// When the process started, for `uptime_s`.
     pub started: Instant,
+    /// The PLUGIN crate's own `CARGO_PKG_NAME` / `CARGO_PKG_VERSION`
+    /// (PLAN-3407.01), stamped by [`stamp!`](crate::stamp) in the plugin's
+    /// `main`. `None` for a binary that has not stamped itself — published as
+    /// `null`, never as the runner's version wearing the plugin's name.
+    pub plugin_crate: Option<&'static str>,
+    pub plugin_version: Option<&'static str>,
 }
 
 impl Context {
@@ -89,6 +95,8 @@ impl Context {
             stall_after_s,
             tick_s: tick.as_secs(),
             started: Instant::now(),
+            plugin_crate: crate::plugin_build().map(|(name, _)| name),
+            plugin_version: crate::plugin_build().map(|(_, version)| version),
         }
     }
 }
@@ -141,8 +149,16 @@ pub fn document(token: &str, context: &Context, config: &Value, live: &Liveness)
         // WHAT IT WAS BUILT FROM. `image_rev` is stamped by the plugin image
         // build; `unstamped` is the honest answer on a hand-built container,
         // and plugin-base.yml passes the variable through for exactly this.
+        // THREE VERSIONS, because they move separately (PLAN-3407.01):
+        // `runner_version` expands HERE, in the runner crate, so it is only
+        // ever the runner's; `plugin_version` is the plugin crate's own,
+        // stamped from its `main`; `contract_version` is the topic set it was
+        // built against, which is what decides whether a reader can talk to it.
         "build": {
             "runner_version": env!("CARGO_PKG_VERSION"),
+            "plugin_crate": context.plugin_crate,
+            "plugin_version": context.plugin_version,
+            "contract_version": apkaudio_contracts::CONTRACT_VERSION,
             "image_rev": std::env::var("APK_IMAGE_REV").ok(),
             "node": std::env::var("APK_NODE").ok().filter(|n| !n.is_empty()),
         },
@@ -271,6 +287,26 @@ mod tests {
         assert_eq!(broker.keys().collect::<Vec<_>>(),
                    vec!["authenticated", "host", "ours", "port"]);
         assert!(broker["authenticated"].is_boolean());
+    }
+
+    /// THE THREE VERSIONS ARE THREE FIELDS (PLAN-3407.01). The contract
+    /// version is the contracts crate's, and the plugin version is whatever
+    /// the plugin stamped — `null` when it did not, never the runner's.
+    #[test]
+    fn build_names_plugin_and_contract_versions() {
+        let mut c = context();
+        c.plugin_crate = None;
+        c.plugin_version = None;
+        let doc = document("dante", &c, &json!({}), &liveness());
+        assert_eq!(doc["build"]["contract_version"], json!(apkaudio_contracts::CONTRACT_VERSION));
+        assert_eq!(doc["build"]["plugin_version"], json!(null));
+
+        c.plugin_crate = Some("apkaudio-dante");
+        c.plugin_version = Some("9.9.9");
+        let doc = document("dante", &c, &json!({}), &liveness());
+        assert_eq!(doc["build"]["plugin_crate"], json!("apkaudio-dante"));
+        assert_eq!(doc["build"]["plugin_version"], json!("9.9.9"));
+        assert_eq!(doc["build"]["runner_version"], json!(env!("CARGO_PKG_VERSION")));
     }
 
     /// A plugin that has never ticked is not stalled — it is one the watchdog

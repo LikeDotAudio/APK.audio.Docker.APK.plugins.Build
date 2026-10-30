@@ -406,6 +406,7 @@ version = "0.1.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-nmos",
  "rumqttc",
  "serde_json",
  "tungstenite",
@@ -562,6 +563,7 @@ name = "apkaudio-soundcard-to-webrtc"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "audiopus",
  "bytes",
@@ -623,6 +625,7 @@ name = "apkaudio-webrtc-to-soundcard"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "audiopus",
  "bytes",
