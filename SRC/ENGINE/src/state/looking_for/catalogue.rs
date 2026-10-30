@@ -229,7 +229,7 @@ impl DiscoveryState {
                 SupervisedPluginTarget {
                     service_name: "milan".to_string(),
                     container_name: "Plugin-MILAN".to_string(),
-                    trigger: "IEEE 802.1BA / AVB Milan streams on interface".to_string(),
+                    trigger: "Always on: AVDECC is Layer 2, so only apk-milan itself can hear the entity that would raise it (APK_ALWAYS_ON_PLUGINS)".to_string(),
                 },
                 SupervisedPluginTarget {
                     service_name: serial::SERVICE.to_string(),

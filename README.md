@@ -157,7 +157,9 @@ nothing on screen. It does now.
    container is **SIGKILLed and force-removed** (`kill -s KILL` then `rm -f -v`) —
    not stopped, not kept. It has nothing left to talk to. Idle is different: a
    plugin that has merely gone quiet past `APK_INACTIVITY_SECS` is still stopped
-   politely and kept on disk.
+   politely and kept on disk — except the listeners in `APK_ALWAYS_ON_PLUGINS`
+   (default `ptp,sap,osc,milan`, `coordinator/tick/always_on.rs`), which nothing on
+   the wire can raise again once stopped, so the reaper never takes them.
 
 **Dante is read back off the bus, and dies two ways.** The engine subscribes to
 the Dante controller's branch (topics below). A device dies when the controller
@@ -216,7 +218,7 @@ sweep probes beyond the host's own interfaces' (which are derived, not listed).
 
 **Environment** (`ENGINE/src/boot/config.rs`): `MQTT_HOST` (default `127.0.0.1`), `MQTT_PORT` (1883),
 `APK_DISCOVERY_HTTP_PORT` (8120), `APK_DISCOVERY_INTERVAL_SECS` (30, the circling interval),
-`APK_INACTIVITY_SECS` (300, the idle reaper), `APK_PRESENCE_TTL_SECS` (120), `APK_PLUGIN_GRAVE_SECS` (60).
+`APK_INACTIVITY_SECS` (300, the idle reaper), `APK_ALWAYS_ON_PLUGINS` (`ptp,sap,osc,milan`, never reaped), `APK_PRESENCE_TTL_SECS` (120), `APK_PLUGIN_GRAVE_SECS` (60).
 
 **No presence for serial ports or USB devices.** The Serial tab and
 `/api/status` list them; nothing is written under `Discovery/serial_com/` or
