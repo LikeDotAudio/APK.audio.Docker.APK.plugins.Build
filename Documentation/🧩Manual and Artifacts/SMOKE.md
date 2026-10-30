@@ -4,14 +4,14 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 33/33 checks, since 2026-10-30 14:35 EDT
+**✅ PASS** — 33/33 checks, since 2026-10-30 14:44 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
 | pushed | [APK.audio.Docker.APK.plugins.Build](https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) | ✅ | HEAD is on origin |
 | container | `Plugin-AES67` | ✅ | running, healthy |
 | container | `Plugin-AES67-Loopback` | ✅ | one-shot, exited 0 |
-| container | `Plugin-AES70` | ✅ | running, healthy |
+| container | `Plugin-AES70` | ✅ | on-demand, parked (exited 143) — raised by the engine when asked |
 | container | `Plugin-APPLETV` | ✅ | running, healthy |
 | container | `Plugin-CHROMECAST` | ✅ | running, healthy |
 | container | `Plugin-DANTE` | ✅ | running, healthy |
@@ -29,7 +29,7 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-NMOS_CONTROL` | ✅ | running, healthy |
 | container | `Plugin-OSC` | ✅ | running, healthy |
 | container | `Plugin-PING` | ✅ | running, healthy |
-| container | `Plugin-PLAYSTATION` | ✅ | running, healthy |
+| container | `Plugin-PLAYSTATION` | ✅ | on-demand, parked (exited 143) — raised by the engine when asked |
 | container | `Plugin-PRINTERS` | ✅ | running, healthy |
 | container | `Plugin-PTP` | ✅ | running, healthy |
 | container | `Plugin-RAVENNA` | ✅ | running, healthy |
@@ -44,4 +44,4 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/DISCOVERY.Engine`
 
-<!-- smoke:sig dcce2ead670e since 2026-10-30 14:35 EDT -->
+<!-- smoke:sig 7fb12c4fb297 since 2026-10-30 14:44 EDT -->
