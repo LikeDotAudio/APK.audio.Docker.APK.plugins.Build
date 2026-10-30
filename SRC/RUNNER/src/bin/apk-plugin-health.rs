@@ -21,9 +21,17 @@ fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
-    let stamp = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok());
+    let contents = std::fs::read_to_string(&path).ok();
+    // A STUB, NOT A STARTING PLUGIN. The image's stand-in for a binary whose
+    // crate did not compile (Dockerfile, PLAN-3398.01) writes "not built: …"
+    // here instead of a timestamp, so `docker ps` and DockTor say why.
+    if let Some(text) = contents.as_deref().map(str::trim) {
+        if text.starts_with("not built") {
+            eprintln!("{text}");
+            std::process::exit(1)
+        }
+    }
+    let stamp = contents.and_then(|s| s.trim().parse::<u64>().ok());
     match stamp {
         Some(then) if now.saturating_sub(then) <= max_age => std::process::exit(0),
         Some(then) => {

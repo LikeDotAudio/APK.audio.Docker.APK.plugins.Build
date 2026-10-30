@@ -77,10 +77,11 @@ COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC",                    "./PODS/POD.THIC
 #   /out/FAILED   the crates cargo could not compile, one per line (empty when
 #                 all built). It lands in the runtime image beside the binaries.
 #   stubs         every [[bin]] `cargo metadata` names that did NOT build gets a
-#                 two-line /bin/sh stand-in that says "not built" and sleeps, so
-#                 its container stays up and reads UNHEALTHY (no runner, so no
-#                 health stamp in /tmp) instead of restarting for ever on a
-#                 missing executable.
+#                 /bin/sh stand-in that says "not built", leaves "not built: …"
+#                 in the health file instead of a timestamp, and sleeps — so its
+#                 container stays up and reads UNHEALTHY with apk-plugin-health
+#                 saying "not built" (not "missing"), instead of restarting for
+#                 ever on a missing executable.
 # The build still FAILS when nothing real was built, or when cargo failed and
 # no binary is missing — a lockfile refusal or a broken build script is not a
 # broken plugin, and an image of stubs is not an image.
@@ -102,7 +103,7 @@ RUN status=0; \
  && for bin in $(cat /tmp/expected); do \
       [ -e "/out/$bin" ] && continue; \
       missing=$((missing + 1)); \
-      printf '#!/bin/sh\necho "%s: not built - its crate failed to compile in this image (see /usr/local/bin/FAILED)" >&2\nexec sleep infinity\n' "$bin" > "/out/$bin"; \
+      printf '#!/bin/sh\necho "%s: not built - its crate failed to compile in this image (see /usr/local/bin/FAILED)" >&2\necho "not built: %s - see /usr/local/bin/FAILED" > "${APK_PLUGIN_HEALTH_FILE:-/tmp/apk-plugin.alive}" 2>/dev/null\nexec sleep infinity\n' "$bin" "$bin" > "/out/$bin"; \
       chmod 755 "/out/$bin"; \
     done \
  && echo "built $built, stubbed $missing, cargo status $status" \
