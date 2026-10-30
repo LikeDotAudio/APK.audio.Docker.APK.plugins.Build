@@ -13,6 +13,7 @@
 //!    traffic is still live. Idle is not death — a quiet plugin is stopped
 //!    politely by `reap_idle`; a broken one is blown up by `watchdog`.
 
+mod always_on;
 mod docker;
 mod events;
 mod facts;
@@ -24,6 +25,7 @@ mod watchdog;
 #[cfg(test)]
 mod test_support;
 
+pub(crate) use always_on::always_on_services;
 pub use docker::Docker;
 pub use events::KickOutcome;
 // Named only by killer/'s tests (a MockDocker's `inspect` returns it).

@@ -12,6 +12,9 @@ pub struct PluginStatusSnapshot {
     pub service_name: String,
     pub container_name: String,
     pub is_active: bool,
+    /// Kept raised every tick (`APK_ALWAYS_ON_PLUGINS`). Exited and `true`
+    /// is down; exited and `false` may be an on-demand plugin parked idle.
+    pub always_on: bool,
     pub last_seen_secs_ago: Option<u64>,
     pub uptime_secs: Option<u64>,
     /// Docker's own word on the container, refreshed every watchdog pass.
@@ -29,6 +32,7 @@ pub struct PluginStatusSnapshot {
 impl Launcher {
     pub fn status_snapshot(&self) -> Vec<PluginStatusSnapshot> {
         let now = Instant::now();
+        let always_on = super::always_on_services();
         let mut list = Vec::new();
         for target in self.plugins.values() {
             let last_seen_secs_ago = target.last_seen.map(|t| now.duration_since(t).as_secs());
@@ -48,6 +52,7 @@ impl Launcher {
                 service_name: target.service_name.clone(),
                 container_name: target.container_name.clone(),
                 is_active: target.is_active,
+                always_on: always_on.iter().any(|s| *s == target.service_name),
                 last_seen_secs_ago,
                 uptime_secs,
                 docker_status: target.facts.status.clone(),
@@ -99,5 +104,18 @@ mod tests {
         assert_eq!(ptp.deaths, 2);
         assert!(ptp.last_death_reason.is_some());
         assert!(ptp.grave_secs_remaining.unwrap() <= 30);
+    }
+
+    /// The row says which plugins the tick keeps raised, so a reader (smoke.py)
+    /// can tell a parked on-demand plugin from a wrongly reaped always-on one.
+    #[test]
+    fn the_row_says_whether_the_plugin_is_always_on() {
+        let (launcher, _docker) = fake_launcher(300, 60);
+        let always = super::super::always_on_services();
+        for row in launcher.status_snapshot() {
+            assert_eq!(row.always_on, always.contains(&row.service_name), "{}", row.service_name);
+        }
+        let json = serde_json::to_value(launcher.status_snapshot()).unwrap();
+        assert!(json.as_array().unwrap().iter().all(|r| r.get("always_on").is_some()));
     }
 }

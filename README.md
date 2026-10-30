@@ -160,8 +160,11 @@ nothing on screen. It does now.
    not stopped, not kept. It has nothing left to talk to. Idle is different: a
    plugin that has merely gone quiet past `APK_INACTIVITY_SECS` is still stopped
    politely and kept on disk — except the listeners in `APK_ALWAYS_ON_PLUGINS`
-   (default `ptp,sap,osc,milan`, `coordinator/tick/always_on.rs`), which nothing on
-   the wire can raise again once stopped, so the reaper never takes them.
+   (default `ptp,sap,osc,milan`, `launcher/always_on.rs`, kept raised by
+   `coordinator/tick/always_on.rs`), which nothing on the wire can raise again once
+   stopped, so the reaper never takes them. Each `/api/status` `plugins[]` row says
+   `always_on`, so a reader (`.apk.scripts/smoke.py`) tells a parked on-demand plugin
+   from an always-on one that is down.
 
 **Dante is read back off the bus, and dies two ways.** The engine subscribes to
 the Dante controller's branch (topics below). A device dies when the controller
