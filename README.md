@@ -35,7 +35,7 @@ A terminal node declares its role, not its plugins:
 | `switches` | NETGEAR, TRENDNET, SNMP |
 | `netbox-sync` | NETBOX's one-shot `netbox-sync` writer |
 | `puck` | SPACENAVIGATOR (`/dev/input`) — opt-in, only where one is plugged in |
-| *(none)* | DESKTOP_MONITOR — every node |
+| `desktop` | DESKTOP_MONITOR — only a workstation with a screen (PLAN-3410.01); no plugin is profile-less |
 
 `PLUGINS/PLUGIN.BLUETOOTH`, `PLUGIN.NDI` and `PLUGIN.SQL` are not `include:`d here.
 
