@@ -7,7 +7,7 @@ The shared plugin image, and the one place every plugin container is started fro
 | | |
 |---|---|
 | **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `PLUGINS/PLUGIN.*` stack) |
-| **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest. Built `--keep-going`: a crate that does not compile is named in `/usr/local/bin/FAILED` and each of its binaries is a stub that logs "not built" and sleeps, so that one container stays up and reads unhealthy while the others ship (PLAN-3398.01). `--build-arg PLUGIN=<crate>` builds one crate for a development image |
+| **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest. Built `--keep-going`: a crate that does not compile is named in `/usr/local/bin/FAILED` and each of its binaries is a stub that logs "not built", leaves "not built: …" in the health file (so `apk-plugin-health` reports "not built") and sleeps, so that one container stays up and reads unhealthy while the others ship (PLAN-3398.01). `--build-arg PLUGIN=<crate>` builds one crate for a development image |
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml` and `SRC/Cargo.lock`, and three crates of its own: `SRC/ENGINE` (`apk-discovery-engine`), `SRC/GATE` (`apk-docker-gate`) and `SRC/RUNNER` (`apk-plugin-runner`, plus the `apk-plugin-health` binary); the other members are each `PLUGINS/PLUGIN.*` stack's own `SRC/` (not BLUETOOTH, which is Python, nor SNMP and SQL, which are their own workspaces — SQL since PLAN-3406.01, so the broker image builds it without the plugins) and the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, plus `apkaudio-contracts` from `NODE.BareMetal/SRC/contracts/rust` |
 | **Containers** | `APK-Discovery-Engine` (host network, uid 1000, `NET_BIND_SERVICE` only, serves `:8120`), `APK-Docker-Gate` (no network, `cap_drop: ALL`, read-only, the only one here that mounts `/var/run/docker.sock`) — both `profiles: [discovery]`; `plugins-image` (`profiles: [build]`) only builds the image |
 | **Build context** | repo root — trimmed by `<repo>/.dockerignore`, the only ignore file a repo-root context reads with the legacy builder this bench has |
@@ -57,6 +57,9 @@ the runner reads them). The one-shot `netbox-sync` is the one binary not on it.
 (stamped by `stamp!`, which `main!` calls) and `build.contract_version` (PLAN-3407.01). The Python plugins
 publish the same document through `RUNNER/python/apk_plugin_api.py`; `RUNNER/python/check-api-shape.py`
 fails when the two languages differ in top-level keys or in those two `build` keys.
+Its `kind` is `plugin` unless the binary says `main!(kind = "worker", …)`, and its `pod` is the `POD.*`
+folder on the crate's own source path (stamped by `stamp!`; an unstamped binary takes the runner's) — never
+a constant, so Worker-WIRELESS_CSV reads as a POD.THIN worker in GET /plugins.
 A plugin that names `panels = [family]` in `main!` (or calls `panel!`) has every device it publishes under
 `…/<token>/Device/<category>/<device>` presented retained at `APK.audio/System/Gui/Panels/<key>`, bound from
 its compiled-in `gui/manifest.json` + `gui/<family>/<family>.json`, and emptied when the device goes

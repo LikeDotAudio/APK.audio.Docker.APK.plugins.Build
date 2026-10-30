@@ -72,6 +72,12 @@ pub struct Context {
     /// `null`, never as the runner's version wearing the plugin's name.
     pub plugin_crate: Option<&'static str>,
     pub plugin_version: Option<&'static str>,
+    /// `plugin`, or what the binary declared through `main!(kind = …)` — a
+    /// worker on this runner is not a plugin, and GET /plugins must not say so.
+    pub kind: &'static str,
+    /// The `POD.*` folder the binary's crate lives in, off its source path —
+    /// never a constant, or every worker reads as a THICK plugin.
+    pub pod: Option<&'static str>,
 }
 
 impl Context {
@@ -97,6 +103,8 @@ impl Context {
             started: Instant::now(),
             plugin_crate: crate::plugin_build().map(|(name, _)| name),
             plugin_version: crate::plugin_build().map(|(_, version)| version),
+            kind: crate::plugin_kind(),
+            pod: crate::plugin_pod(),
         }
     }
 }
@@ -142,8 +150,8 @@ pub fn document(token: &str, context: &Context, config: &Value, live: &Liveness)
     json!({
         // WHAT IT IS.
         "token": token,
-        "kind": "plugin",
-        "pod": "POD.THICK",
+        "kind": context.kind,
+        "pod": context.pod,
         "siblings": context.siblings,
 
         // WHAT IT WAS BUILT FROM. `image_rev` is stamped by the plugin image
@@ -307,6 +315,22 @@ mod tests {
         assert_eq!(doc["build"]["plugin_crate"], json!("apkaudio-dante"));
         assert_eq!(doc["build"]["plugin_version"], json!("9.9.9"));
         assert_eq!(doc["build"]["runner_version"], json!(env!("CARGO_PKG_VERSION")));
+    }
+
+    /// KIND AND POD ARE THE BINARY'S, NOT CONSTANTS (LOOSE-runner-kind-pod):
+    /// a worker built on this runner in POD.THIN must not read as a THICK plugin.
+    #[test]
+    fn kind_and_pod_come_from_the_context() {
+        let doc = document("dante", &context(), &json!({}), &liveness());
+        assert_eq!(doc["kind"], json!("plugin"));
+        assert_eq!(doc["pod"], json!("POD.THICK"));
+
+        let mut worker = context();
+        worker.kind = "worker";
+        worker.pod = Some("POD.THIN");
+        let doc = document("wireless_csv", &worker, &json!({}), &liveness());
+        assert_eq!(doc["kind"], json!("worker"));
+        assert_eq!(doc["pod"], json!("POD.THIN"));
     }
 
     /// A plugin that has never ticked is not stalled — it is one the watchdog

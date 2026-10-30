@@ -110,6 +110,49 @@ pub fn plugin_build() -> Option<(&'static str, &'static str)> {
     PLUGIN_BUILD.get().copied()
 }
 
+/// The CALLING crate's `CARGO_MANIFEST_DIR`, once stamped — what the `pod` of
+/// `incoming/api` is read off (LOOSE-runner-kind-pod).
+static PLUGIN_HOME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// What the binary calls itself in `incoming/api`'s `kind`, when it is not a
+/// plugin. Set by [`main!`]'s `kind = "worker"`; unset means `plugin`.
+static PLUGIN_KIND: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Record where the plugin crate's source sits. Through [`stamp!`], for the
+/// same reason as [`stamp_plugin_build`]. The first stamp wins.
+pub fn stamp_plugin_home(manifest_dir: &'static str) {
+    let _ = PLUGIN_HOME.set(manifest_dir);
+}
+
+/// Record the binary's `kind` (`worker`, …). Through [`main!`]'s `kind =`.
+pub fn stamp_plugin_kind(kind: &'static str) {
+    let _ = PLUGIN_KIND.set(kind);
+}
+
+/// `plugin`, unless the binary said otherwise.
+pub fn plugin_kind() -> &'static str {
+    PLUGIN_KIND.get().copied().unwrap_or("plugin")
+}
+
+/// The pod the binary's crate lives in: the `POD.*` folder on its source path.
+///
+/// READ OFF THE PATH, NOT A CONSTANT. Both images build at the checkout's own
+/// paths (`/src/PODS/POD.THICK/…`, `/src/PODS/POD.THIN/…`), so the manifest dir
+/// names the pod in the image exactly as it does on disk. A binary that never
+/// stamped itself was built in the runner's own workspace, so it takes the
+/// runner's pod; `None` only if neither path carries a `POD.` folder.
+pub fn plugin_pod() -> Option<&'static str> {
+    PLUGIN_HOME
+        .get()
+        .copied()
+        .and_then(pod_of)
+        .or_else(|| pod_of(env!("CARGO_MANIFEST_DIR")))
+}
+
+fn pod_of(path: &str) -> Option<&str> {
+    path.split(['/', '\\']).find(|segment| segment.starts_with("POD."))
+}
+
 /// One blocking entry point and the name it is reported under.
 pub type Agent = (&'static str, Box<dyn FnOnce(String, u16) + Send>);
 
@@ -736,16 +779,22 @@ fn unix_now() -> u64 {
 /// apk_plugin_runner::main!(token = "appletv", lib = apkaudio_appletv,
 ///                          run = [run_browse_agent, run_control_agent]);
 /// ```
+///
+/// A binary that is not a plugin says so first — `kind = "worker", token = …` —
+/// and `incoming/api` publishes that `kind`; the `pod` is read off the crate's
+/// own path (LOOSE-runner-kind-pod).
 #[macro_export]
 macro_rules! main {
-    (token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?], panels = [$($family:ident),+ $(,)?] $(,)?) => {
+    ($(kind = $kind:literal,)? token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?], panels = [$($family:ident),+ $(,)?] $(,)?) => {
         fn main() {
+            $($crate::stamp_plugin_kind($kind);)?
             $($crate::panel!($family);)+
             $crate::__main_body!($token, $lib, [$($run),+]);
         }
     };
-    (token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?] $(,)?) => {
+    ($(kind = $kind:literal,)? token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?] $(,)?) => {
         fn main() {
+            $($crate::stamp_plugin_kind($kind);)?
             $crate::__main_body!($token, $lib, [$($run),+]);
         }
     };
@@ -817,9 +866,10 @@ macro_rules! panel {
 /// as the first line of its `main`, before [`serve`].
 #[macro_export]
 macro_rules! stamp {
-    () => {
-        $crate::stamp_plugin_build(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
-    };
+    () => {{
+        $crate::stamp_plugin_build(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        $crate::stamp_plugin_home(env!("CARGO_MANIFEST_DIR"));
+    }};
 }
 
 #[cfg(test)]
@@ -834,6 +884,15 @@ mod tests {
         assert_eq!(answer_arguments(vec!["-h".into()], &["nmos"], &["browse"]), Some(0));
         assert_eq!(answer_arguments(vec!["--version".into()], &["nmos"], &["browse"]), Some(0));
         assert_eq!(answer_arguments(vec!["--port=1".into()], &["nmos"], &["browse"]), Some(2));
+    }
+
+    #[test]
+    fn the_pod_is_the_pod_folder_on_the_path() {
+        assert_eq!(pod_of("/src/PODS/POD.THIN/Softapps/DATATYPE/DATATYPE.wireless.CSV/SRC"), Some("POD.THIN"));
+        assert_eq!(pod_of("/home/x/APK.audio/PODS/POD.THICK/PLUGINS/PLUGIN.DANTE/SRC"), Some("POD.THICK"));
+        assert_eq!(pod_of("/src/somewhere/else"), None);
+        // Unstamped, a binary takes the runner's own pod: this crate's.
+        assert_eq!(plugin_pod(), Some("POD.THICK"));
     }
 
     #[test]
