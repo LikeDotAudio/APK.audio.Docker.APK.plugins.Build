@@ -212,6 +212,8 @@ apkaudio-contracts = { path = "../../NODE.BareMetal/SRC/contracts/rust" }
 apkaudio-bench = { path = "members/LIB.BENCH" }
 [patch."https://github.com/LikeDotAudio/APK.plugin.discovery.RAVENNA"]
 apkaudio-ravenna = { path = "members/PLUGIN.RAVENNA" }
+[patch."https://github.com/LikeDotAudio/APK.plugin.instruments.VISA"]
+apkaudio-known-devices = { path = "../../INSTRUMENTS/_komand" }
 [patch."https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP"]
 apkaudio-maclookup = { path = "members/LIB.MAC_LOOKUP" }
 [patch."https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS"]

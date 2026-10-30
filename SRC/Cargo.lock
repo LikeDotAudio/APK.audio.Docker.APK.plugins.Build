@@ -297,6 +297,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-known-devices"
+version = "0.1.0"
+
+[[package]]
 name = "apkaudio-maclookup"
 version = "0.1.0"
 dependencies = [
@@ -609,6 +613,7 @@ dependencies = [
  "apk-plugin-runner",
  "apkaudio-bench",
  "apkaudio-contracts",
+ "apkaudio-known-devices",
  "futures",
  "libc",
  "mdns-sd",
