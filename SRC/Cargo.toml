@@ -9,7 +9,9 @@
 # one moved here and this manifest moved with it from `SRC/Cargo.toml`, because
 # cargo refuses a member that is not hierarchically below its root ("is not
 # hierarchically below the workspace root") — `../PLUGINS/…` from `SRC/` is not
-# expressible. The 15 crates that name their root say `workspace = ".."`.
+# expressible. The crates that name their root say `workspace = ".."` (or the
+# path to here); a PLUGIN or the two libraries plugins link cannot (PLAN-3397.01):
+# see `members/` below.
 # Contracts are reached as `…/SRC/contracts/rust`, the one spelling Core,
 # komand and DataMigration also use: cargo keys a path package by its LEXICAL
 # path, so reaching the same directory through `BareMetal/contracts` (a
@@ -56,9 +58,12 @@
 #                     still separates them: a self test is a floor, not a
 #                     test suite.
 #   6. Edition        was the sixth signal -- 11 crates on 2021, 12 on 2024 --
-#                     and it is now retired: every crate inherits 2024 from
-#                     `[workspace.package]` below, so this one cannot drift
-#                     again and a new crate does not get to choose.
+#                     and it is now retired: every crate here is on 2024 --
+#                     the engine's own crates and the stubs inherit it from
+#                     `[workspace.package]` below; a plugin writes it out,
+#                     because it must build from its own repository too
+#                     (PLAN-3397.01; `.apk.scripts/plugin_standalone.py`
+#                     writes the value read from below, so it cannot drift).
 #
 # `apkaudio-MacLookup` is counted as A above and matches none of it: it is a
 # pure OUI lookup library with 21 tests and no bus surface, so signals 1, 2
@@ -135,6 +140,19 @@
 [workspace.package]
 edition = "2024"
 
+# MEMBERS THROUGH `members/` (PLAN-3397.01). A plugin crate builds from its own
+# repository, so its manifest cannot name this root with `package.workspace`
+# (cloned alone, the path does not exist). Cargo then accepts it as a member
+# only if it is LEXICALLY below this directory — so each plugin, and each
+# LIBRARY crate a plugin links, is reached through a relative symlink
+# `members/<stack> -> ../../../<PLUGINS|LIBRARY>/<stack>/SRC[/<crate>]`.
+# A converted crate has no `../` path dependency left (runner and contracts
+# come from APK.plugin.SDK, siblings from their repositories, all patched back
+# here below), and the kernel resolves `..` inside it physically, so
+# include_str! and CARGO_MANIFEST_DIR joins still land in its own repository.
+# The image COPYs the checkout at its own paths, so the links resolve there too.
+# `.apk.scripts/plugin_standalone.py` writes the links, the spellings and the
+# [patch] block; `K8/plugin-includes.sh` compares members by real path.
 [workspace]
 resolver = "2"
 members = [
@@ -142,44 +160,60 @@ members = [
     "ENGINE",
     # The Docker socket, narrowed for the engine (apk-docker-gate).
     "GATE",
-    "../../PLUGINS/PLUGIN.AES67/SRC",
-    "../../PLUGINS/PLUGIN.AES70/SRC",
-    "../../PLUGINS/PLUGIN.DANTE/SRC",
-    "../../PLUGINS/PLUGIN.MILAN/SRC",
-    "../../PLUGINS/PLUGIN.PING/SRC",
-    "../../PLUGINS/PLUGIN.SOUNDCARD_IN/SRC",
-    "../../PLUGINS/PLUGIN.SOUNDCARD_OUT/SRC",
-    "../../PLUGINS/PLUGIN.PTP/SRC",
-    "../../PLUGINS/PLUGIN.DNSSD/SRC",
-    "../../PLUGINS/PLUGIN.PRINTERS/SRC",
-    "../../PLUGINS/PLUGIN.RAVENNA/SRC",
-    "../../PLUGINS/PLUGIN.SAP/SRC",
+    "members/PLUGIN.AES67",
+    "members/PLUGIN.AES70",
+    "members/PLUGIN.DANTE",
+    "members/PLUGIN.MILAN",
+    "members/PLUGIN.PING",
+    "members/PLUGIN.SOUNDCARD_IN",
+    "members/PLUGIN.SOUNDCARD_OUT",
+    "members/PLUGIN.PTP",
+    "members/PLUGIN.DNSSD",
+    "members/PLUGIN.PRINTERS",
+    "members/PLUGIN.RAVENNA",
+    "members/PLUGIN.SAP",
     "../../INSTRUMENTS/SRC",
     "../../DATA/DATA.ESP32/SRC",
     "../../DATA/DATA.NETWORK/SRC",
-    "../../PLUGINS/PLUGIN.APPLETV/SRC/Discovery:AppleTV",
-    "../../PLUGINS/PLUGIN.CHROMECAST/SRC/Discovery:ChromeCast",
-    "../../PLUGINS/PLUGIN.PLAYSTATION/SRC/Discovery:PlayStation",
-    "../../PLUGINS/PLUGIN.NETGEAR/SRC/apkaudio-netgear",
-    "../../PLUGINS/PLUGIN.TRENDNET/SRC/apkaudio-trendnet",
-    "../../PLUGINS/PLUGIN.NETBOX/SRC/apkaudio-netbox",
-    "../../LIBRARY/LIB.MAC_LOOKUP/SRC",
+    "members/PLUGIN.APPLETV",
+    "members/PLUGIN.CHROMECAST",
+    "members/PLUGIN.PLAYSTATION",
+    "members/PLUGIN.NETGEAR",
+    "members/PLUGIN.TRENDNET",
+    "members/PLUGIN.NETBOX",
+    "members/LIB.MAC_LOOKUP",
     "../../LIBRARY/LIB.EMBER/SRC",
-    "../../PLUGINS/PLUGIN.MIDI/SRC",
+    "members/PLUGIN.MIDI",
     # NDI: the standing watch apk-ndi, and its three tools (PLAN-3405.01).
-    "../../PLUGINS/PLUGIN.NDI/SRC",
+    "members/PLUGIN.NDI",
     "../../LIBRARY/LIB.MQTT/SRC",
     "../../LIBRARY/LIB.NCP/SRC",
-    "../../PLUGINS/PLUGIN.NMOS/SRC",
-    "../../PLUGINS/PLUGIN.NMOS_CONTROL/SRC",
-    "../../PLUGINS/PLUGIN.OSC/SRC",
+    "members/PLUGIN.NMOS",
+    "members/PLUGIN.NMOS_CONTROL",
+    "members/PLUGIN.OSC",
     "../../LIBRARY/LIB.SMPTE2138/SRC",
     "../../LIBRARY/LIB.SNMP/SRC",
-    "../../PLUGINS/PLUGIN.VISA/SRC",
-    "../../PLUGINS/PLUGIN.DESKTOP_MONITOR/SRC",
-    "../../PLUGINS/PLUGIN.SERIAL_COM/SRC",
-    "../../PLUGINS/PLUGIN.SPACENAVIGATOR/SRC",
+    "members/PLUGIN.VISA",
+    "members/PLUGIN.DESKTOP_MONITOR",
+    "members/PLUGIN.SERIAL_COM",
+    "members/PLUGIN.SPACENAVIGATOR",
     # The bench vocabulary the VISA plugin writes and the orchestrator's panel
     # builder reads (PLAN-3316.01 step 6.6).
-    "../../LIBRARY/LIB.BENCH/SRC",
+    "members/LIB.BENCH",
 ]
+
+# >>> generated by .apk.scripts/plugin_standalone.py — the SDK and siblings, local
+# Every name a standalone plugin takes from GitHub, pointed back here: the
+# monorepo builds the local sources and never fetches them (PLAN-3397.01).
+[patch."https://github.com/LikeDotAudio/APK.plugin.SDK"]
+apk-plugin-runner = { path = "RUNNER" }
+apkaudio-contracts = { path = "../../NODE.BareMetal/SRC/contracts/rust" }
+[patch."https://github.com/LikeDotAudio/APK.lib.BENCH"]
+apkaudio-bench = { path = "members/LIB.BENCH" }
+[patch."https://github.com/LikeDotAudio/APK.plugin.discovery.RAVENNA"]
+apkaudio-ravenna = { path = "members/PLUGIN.RAVENNA" }
+[patch."https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP"]
+apkaudio-maclookup = { path = "members/LIB.MAC_LOOKUP" }
+[patch."https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS"]
+apkaudio-nmos = { path = "members/PLUGIN.NMOS" }
+# <<< plugin_standalone.py
