@@ -45,6 +45,14 @@
 //! such key, silence alone never removes a panel — the tunable lives in the
 //! plugin's config, not here.
 //!
+//! A PANEL AN EARLIER PROCESS LEFT. The book also reads back
+//! `Gui/Panels/+` and adopts every retained panel whose `source` is this
+//! plugin's but which this process has not presented. If no device accounts
+//! for it within [`ADOPT_GRACE`](crate::presence::ADOPT_GRACE) — the window
+//! the presence tracker gives a retained device nobody has sighted — it is
+//! emptied, so a device that left while the plugin was down does not keep a
+//! tab for ever (LOOSE-panels-stale-after-restart).
+//!
 //! ONLY CHANGES ARE PUBLISHED. The payload text is the fingerprint, as in
 //! `present.rs`, so a device restated every thirty seconds costs nothing.
 
@@ -52,6 +60,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::presence::ADOPT_GRACE;
 use apkaudio_contracts::topics::{sanitize_segment, DEVICE_CONTROL_LEAF};
 use serde_json::{json, Map, Value};
 
@@ -130,6 +139,9 @@ pub struct Book {
     devices: BTreeMap<String, Device>,
     /// `{key: payload text}` for every panel this process has on the broker.
     ledger: BTreeMap<String, String>,
+    /// `{key: when first read back}` for every retained panel of this plugin's
+    /// that an earlier process left and no device here has claimed yet.
+    inherited: BTreeMap<String, Instant>,
 }
 
 /// What to put on the broker, always retained: `(topic, payload)`. An empty
@@ -138,7 +150,7 @@ pub type Publication = (String, String);
 
 impl Book {
     pub fn new(token: &str, templates: Vec<Template>, expire_after: Option<Duration>) -> Self {
-        Book { token: token.to_string(), templates, expire_after, devices: BTreeMap::new(), ledger: BTreeMap::new() }
+        Book { token: token.to_string(), templates, expire_after, devices: BTreeMap::new(), ledger: BTreeMap::new(), inherited: BTreeMap::new() }
     }
 
     /// Whether this module presents anything at all.
@@ -151,12 +163,22 @@ impl Book {
         format!("{}#", self.device_root())
     }
 
+    /// The panels this module may have left on the broker: `Gui/Panels/+`,
+    /// read back so a panel no device claims can be emptied.
+    pub fn panels_filter(&self) -> String {
+        format!("{PANELS_TOPIC_ROOT}/+")
+    }
+
     fn device_root(&self) -> String {
         format!("APK.audio/System/Protocols/{}/Device/", self.token)
     }
 
     /// One message off the device tree. Returns what must be published.
     pub fn observe(&mut self, topic: &str, payload: &str, now: Instant) -> Vec<Publication> {
+        if let Some(key) = topic.strip_prefix(PANELS_TOPIC_ROOT).and_then(|k| k.strip_prefix('/')) {
+            self.read_back(key, payload, now);
+            return Vec::new();
+        }
         let Some(rest) = topic.strip_prefix(&self.device_root()) else { return Vec::new() };
         let segments: Vec<&str> = rest.split('/').collect();
         // `<category>/<device>/<field…>`; a press on `Control/…` is the
@@ -182,16 +204,45 @@ impl Book {
         self.reconcile(&base)
     }
 
-    /// Clear every panel whose device has been silent past the window.
+    /// A retained panel on the broker. One of this plugin's that this process
+    /// did not present is an earlier process's, held until a device claims it
+    /// or [`ADOPT_GRACE`] passes. An empty payload is a clear, ours or not.
+    fn read_back(&mut self, key: &str, payload: &str, now: Instant) {
+        if payload.trim().is_empty() {
+            self.inherited.remove(key);
+            return;
+        }
+        if self.ledger.contains_key(key) {
+            return;
+        }
+        let source = serde_json::from_str::<Value>(payload)
+            .ok()
+            .and_then(|d| d.get("source").and_then(Value::as_str).map(str::to_string));
+        if source.as_deref() == Some(format!("plugin:{}", self.token).as_str()) {
+            self.inherited.entry(key.to_string()).or_insert(now);
+        }
+    }
+
+    /// Clear every panel whose device has been silent past the window, and
+    /// every inherited panel no device has claimed within [`ADOPT_GRACE`].
     pub fn expire(&mut self, now: Instant) -> Vec<Publication> {
-        let Some(after) = self.expire_after else { return Vec::new() };
+        let orphans: Vec<String> = self
+            .inherited
+            .iter()
+            .filter(|(_, since)| now.saturating_duration_since(**since) > ADOPT_GRACE)
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut out = Vec::new();
+        for key in orphans {
+            out.extend(self.clear(&key));
+        }
+        let Some(after) = self.expire_after else { return out };
         let gone: Vec<String> = self
             .devices
             .iter()
             .filter(|(_, d)| now.saturating_duration_since(d.seen) > after)
             .map(|(base, _)| base.clone())
             .collect();
-        let mut out = Vec::new();
         for base in gone {
             let device = self.devices.remove(&base).expect("listed above");
             out.extend(self.clear(&self.key_of(&device)));
@@ -213,7 +264,9 @@ impl Book {
     }
 
     fn clear(&mut self, key: &str) -> Vec<Publication> {
-        if self.ledger.remove(key).is_some() {
+        let ours = self.ledger.remove(key).is_some();
+        let inherited = self.inherited.remove(key).is_some();
+        if ours || inherited {
             vec![(format!("{PANELS_TOPIC_ROOT}/{key}"), String::new())]
         } else {
             Vec::new()
@@ -231,6 +284,7 @@ impl Book {
         if self.ledger.get(&key) == Some(&text) {
             return Vec::new();
         }
+        self.inherited.remove(&key);
         self.ledger.insert(key.clone(), text.clone());
         vec![(format!("{PANELS_TOPIC_ROOT}/{key}"), text)]
     }
@@ -400,6 +454,51 @@ mod tests {
         let out = b.expire(later);
         assert_eq!(out.len(), 1);
         assert!(out[0].1.is_empty());
+    }
+
+    fn left_behind(key: &str, token: &str) -> (String, String) {
+        (format!("{PANELS_TOPIC_ROOT}/{key}"), json!({"key": key, "source": format!("plugin:{token}")}).to_string())
+    }
+
+    #[test]
+    fn a_panel_an_earlier_process_left_is_emptied_when_no_device_claims_it() {
+        let mut b = book(None);
+        let now = Instant::now();
+        let (topic, text) = left_behind("cast-Speaker-Gone", "cast");
+        assert!(b.observe(&topic, &text, now).is_empty());
+        // Another plugin's panel is not ours to clear.
+        let (other, other_text) = left_behind("dnssd-Host-X", "dnssd");
+        b.observe(&other, &other_text, now);
+        assert!(b.expire(now + ADOPT_GRACE).is_empty(), "not before the grace");
+        let out = b.expire(now + ADOPT_GRACE + Duration::from_secs(1));
+        assert_eq!(out, vec![(topic, String::new())]);
+        assert!(b.expire(now + ADOPT_GRACE * 10).is_empty(), "said once");
+    }
+
+    #[test]
+    fn an_inherited_panel_a_device_claims_is_kept() {
+        let mut b = book(None);
+        let now = Instant::now();
+        let (topic, text) = left_behind("cast-Speaker-Garage", "cast");
+        b.observe(&topic, &text, now);
+        assert_eq!(b.observe(&format!("{BASE}/name"), "Garage", now).len(), 1);
+        // Our own echo of what we just presented is not an inheritance.
+        let (_, ours) = b.restate().remove(0);
+        b.observe(&topic, &ours, now);
+        assert!(b.expire(now + ADOPT_GRACE * 2).is_empty());
+    }
+
+    #[test]
+    fn an_inherited_panel_whose_device_reads_offline_is_emptied_at_once() {
+        let mut b = book(None);
+        let now = Instant::now();
+        let (topic, text) = left_behind("cast-Speaker-Garage", "cast");
+        b.observe(&topic, &text, now);
+        let out = b.observe(&format!("{BASE}/last_online"), "1761830000", now);
+        assert_eq!(out, vec![(topic.clone(), String::new())]);
+        // The broker's echo of that clear ends it.
+        b.observe(&topic, "", now);
+        assert!(b.expire(now + ADOPT_GRACE * 2).is_empty());
     }
 
     #[test]
