@@ -28,8 +28,9 @@ FROM rust:1.94-bookworm AS build
 
 # midir and cpal want ALSA headers; smpte2138's prost-build wants protoc;
 # audiopus (soundcard-in/out) links libopus rather than compiling it with cmake.
+# jq reads `cargo metadata` below, to know which binaries SHOULD have been built.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libasound2-dev pkg-config protobuf-compiler libopus-dev \
+        libasound2-dev pkg-config protobuf-compiler libopus-dev jq \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -69,10 +70,45 @@ COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC",                    "./PODS/POD.THIC
 # --bins over the workspace, --locked so the image is the lockfile's versions
 # and not today's. Every executable lands in /out by name; `find` rather than a
 # list, so a plugin that gains a binary does not also need a line here.
-RUN cargo build --release --locked --bins \
-      --manifest-path "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml" \
- && mkdir -p /out \
+#
+# ONE BROKEN CRATE DOES NOT STOP THE OTHERS SHIPPING (PLAN-3398.01).
+# `--keep-going` builds every binary that can be built and still exits non-zero
+# when one cannot, so the status is caught here instead of ending the RUN:
+#   /out/FAILED   the crates cargo could not compile, one per line (empty when
+#                 all built). It lands in the runtime image beside the binaries.
+#   stubs         every [[bin]] `cargo metadata` names that did NOT build gets a
+#                 two-line /bin/sh stand-in that says "not built" and sleeps, so
+#                 its container stays up and reads UNHEALTHY (no runner, so no
+#                 health stamp in /tmp) instead of restarting for ever on a
+#                 missing executable.
+# The build still FAILS when nothing real was built, or when cargo failed and
+# no binary is missing — a lockfile refusal or a broken build script is not a
+# broken plugin, and an image of stubs is not an image.
+# ARG PLUGIN=<crate> builds that one crate (`-p`); every other binary is then a
+# stub. For a quick single-plugin image during development, never for a release.
+ARG PLUGIN=
+RUN status=0; \
+    cargo build --release --locked --bins --keep-going ${PLUGIN:+-p "$PLUGIN"} \
+      --manifest-path "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml" 2> /tmp/cargo.err || status=$?; \
+    cat /tmp/cargo.err >&2; \
+    mkdir -p /out \
  && find /src/target/release -maxdepth 1 -type f -perm -u+x -exec cp {} /out/ \; \
+ && built=$(ls -1 /out | wc -l) \
+ && sed -n 's/^error: could not compile `\([^`]*\)`.*/\1/p' /tmp/cargo.err | sort -u > /out/FAILED \
+ && cargo metadata --no-deps --format-version 1 --offline \
+      --manifest-path "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml" \
+    | jq -r '.packages[].targets[] | select(.kind | index("bin")) | .name' | sort -u > /tmp/expected \
+ && missing=0 \
+ && for bin in $(cat /tmp/expected); do \
+      [ -e "/out/$bin" ] && continue; \
+      missing=$((missing + 1)); \
+      printf '#!/bin/sh\necho "%s: not built - its crate failed to compile in this image (see /usr/local/bin/FAILED)" >&2\nexec sleep infinity\n' "$bin" > "/out/$bin"; \
+      chmod 755 "/out/$bin"; \
+    done \
+ && echo "built $built, stubbed $missing, cargo status $status" \
+ && if [ -s /out/FAILED ]; then echo "FAILED:"; cat /out/FAILED; fi \
+ && [ "$built" -gt 0 ] \
+ && { [ "$status" -eq 0 ] || [ "$missing" -gt 0 ]; } \
  && ls -1 /out
 
 # ---------- bench: the instrument sheets apk-visa reads, and nothing else ----------
