@@ -7,12 +7,12 @@
 # A TERMINAL NODE DECLARES ITS ROLE, NOT ITS PLUGINS (audit §10.3). The roles:
 #   audio LAN listener  COMPOSE_PROFILES=discovery,l2
 #   instrument bench    COMPOSE_PROFILES=instruments,control
-#   the lot             COMPOSE_PROFILES=discovery,l2,sound,control,vendors,instruments
+#   the lot             COMPOSE_PROFILES=discovery,l2,sound,control,vendors,instruments,desktop
+#   desktop             desktop-monitor; a workstation with a screen (PLAN-3410.01)
 # plus three opt-in profiles that need a value before they do anything:
 #   switches            APK_NETGEAR_HOST / APK_TRENDNET_HOST, one container each
 #   netbox-sync         the one-shot writer; needs NETBOX_API_TOKEN_WRITE
 #   puck                the SpaceNavigator; needs the device plugged in
-# desktop-monitor carries NO profile and starts with every role.
 # `instruments` holds SERIAL_COM (the engine raises it when a serial port is
 # present) and VISA (`apk-visa`, out of the orchestrator since PLAN-3316.01
 # step 6.6).
