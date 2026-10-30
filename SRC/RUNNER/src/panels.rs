@@ -19,6 +19,11 @@
 //!                                 `device_state` and `device_control` markers
 //! ```
 //!
+//! A manifest entry may also say `"device_depth": 1` for a plugin whose
+//! devices sit one level under `Device/` (`…/Device/<device>/<field>`, the
+//! shape the PlayStation, NMOS and Dante hunters write) instead of the
+//! contract's two (`<category>/<device>`). One plugin's families share it.
+//!
 //! The manifest's `tree` names the placement (`7_Device_Consoles` →
 //! `Device_Consoles`, the value the OS "Device Consoles" display names in its
 //! `display.json` as `"panels"`). No `tree` means the Instruments display, the
@@ -74,6 +79,9 @@ pub struct Template {
     pub family: String,
     /// The placement: the display's `"panels"` name, e.g. `Device_Consoles`.
     pub at: String,
+    /// Segments under `Device/` that name one device: 2 (`<category>/<device>`,
+    /// the contract's shape and the default) or 1 (`<device>`).
+    pub depth: usize,
     pub body: Value,
 }
 
@@ -108,8 +116,16 @@ pub fn parse_template(family: &str, manifest: &str, template: &str) -> Result<Te
         .and_then(Value::as_str)
         .map(placement_of)
         .unwrap_or_else(|| "Instruments".to_string());
+    let depth = match entry.get("device_depth") {
+        None => 2,
+        Some(v) => match v.as_u64() {
+            Some(1) => 1,
+            Some(2) => 2,
+            _ => return Err(format!("gui/manifest.json `{family}.device_depth` is {v}; it is 1 or 2")),
+        },
+    };
     let body: Value = serde_json::from_str(template).map_err(|e| format!("gui/{family}/{family}.json: {e}"))?;
-    Ok(Template { family: family.to_string(), at, body })
+    Ok(Template { family: family.to_string(), at, depth, body })
 }
 
 /// `7_Device_Consoles` → `Device_Consoles`: the numeric prefix orders folders
@@ -135,6 +151,8 @@ struct Device {
 pub struct Book {
     token: String,
     templates: Vec<Template>,
+    /// From the first template: every family of one plugin reads one tree.
+    depth: usize,
     expire_after: Option<Duration>,
     devices: BTreeMap<String, Device>,
     /// `{key: payload text}` for every panel this process has on the broker.
@@ -150,7 +168,8 @@ pub type Publication = (String, String);
 
 impl Book {
     pub fn new(token: &str, templates: Vec<Template>, expire_after: Option<Duration>) -> Self {
-        Book { token: token.to_string(), templates, expire_after, devices: BTreeMap::new(), ledger: BTreeMap::new(), inherited: BTreeMap::new() }
+        let depth = templates.first().map(|t| t.depth).unwrap_or(2);
+        Book { token: token.to_string(), templates, depth, expire_after, devices: BTreeMap::new(), ledger: BTreeMap::new(), inherited: BTreeMap::new() }
     }
 
     /// Whether this module presents anything at all.
@@ -181,16 +200,18 @@ impl Book {
         }
         let Some(rest) = topic.strip_prefix(&self.device_root()) else { return Vec::new() };
         let segments: Vec<&str> = rest.split('/').collect();
-        // `<category>/<device>/<field…>`; a press on `Control/…` is the
-        // operator talking to the device, not the device describing itself.
-        if segments.len() < 3 || segments[2] == DEVICE_CONTROL_LEAF {
+        // `<category>/<device>/<field…>` (or `<device>/<field…>` at depth 1);
+        // a press on `Control/…` is the operator talking to the device, not
+        // the device describing itself.
+        let depth = self.depth;
+        if segments.len() <= depth || segments[depth] == DEVICE_CONTROL_LEAF || segments[..depth].iter().any(|s| s.is_empty()) {
             return Vec::new();
         }
-        let base = format!("{}{}/{}", self.device_root(), segments[0], segments[1]);
-        let field = segments[2..].join("/");
+        let base = format!("{}{}", self.device_root(), segments[..depth].join("/"));
+        let field = segments[depth..].join("/");
         let device = self.devices.entry(base.clone()).or_insert_with(|| Device {
-            category: segments[0].to_string(),
-            name: segments[1].to_string(),
+            category: if depth == 2 { segments[0].to_string() } else { String::new() },
+            name: segments[depth - 1].to_string(),
             fields: BTreeMap::new(),
             online: None,
             seen: now,
@@ -260,6 +281,9 @@ impl Book {
     }
 
     fn key_of(&self, device: &Device) -> String {
+        if device.category.is_empty() {
+            return sanitize_segment(&format!("{}-{}", self.token, device.name));
+        }
         sanitize_segment(&format!("{}-{}-{}", self.token, device.category, device.name))
     }
 
@@ -499,6 +523,27 @@ mod tests {
         // The broker's echo of that clear ends it.
         b.observe(&topic, "", now);
         assert!(b.expire(now + ADOPT_GRACE * 2).is_empty());
+    }
+
+    #[test]
+    fn a_flat_device_tree_is_read_at_depth_one() {
+        let manifest = r#"{"ps": {"tree": "7_Device_Consoles", "device_depth": 1}}"#;
+        let t = parse_template("ps", manifest, TEMPLATE).expect("parses");
+        assert_eq!(t.depth, 1);
+        let mut b = Book::new("playstation", vec![t], None);
+        let now = Instant::now();
+        let base = "APK.audio/System/Protocols/playstation/Device/B41F4D477C99";
+        let out = b.observe(&format!("{base}/model"), "PS5", now);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, "APK.audio/System/Gui/Panels/playstation-B41F4D477C99");
+        let doc: Value = serde_json::from_str(&out[0].1).unwrap();
+        let content = &doc["placements"][0]["frames"][0]["content"]["Console"];
+        assert_eq!(content["blocks"]["I"]["fields"]["model"]["topic"], format!("{base}/model"));
+        assert_eq!(content["blocks"]["I"]["fields"]["volume"]["topic"], format!("{base}/Control/Volume"));
+        // A deeper leaf belongs to the same device, a press is not a fact.
+        assert!(b.observe(&format!("{base}/Channel/Ch1/id"), "1", now).is_empty());
+        assert!(b.observe(&format!("{base}/Control/Wake"), "1", now).is_empty());
+        assert!(parse_template("ps", r#"{"ps": {"device_depth": 3}}"#, TEMPLATE).is_err());
     }
 
     #[test]
