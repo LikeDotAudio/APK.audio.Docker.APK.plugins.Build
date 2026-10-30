@@ -1,0 +1,53 @@
+# APK.audio — the PYTHON plugin image: python3, paho, the Python runner and
+# every plugin stack's source, for the plugins that are scripts and not runner
+# binaries (LOOSE-bluetooth-no-runtime, LOOSE-template-python-twin).
+#   docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' --profile build build plugins-python-image
+#   docker build -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile.python' -t apk-plugins-python:local .
+#
+# A FILE OF ITS OWN, NOT A STAGE OF Dockerfile. The old `plugins-python` target
+# was FROM the Rust runtime, so every Python plugin waited on — and was rebuilt
+# with — the thirty-binary cargo build it uses none of. Here nothing compiles:
+# a plugin edit is a COPY layer, seconds. Same context and same .dockerignore
+# as the Rust image (the repo root), same uid, same volume seeds, same
+# healthcheck NAME, so plugin-base.yml's `plugin-host-python` differs from
+# `plugin-host` only in the image.
+#
+# THE DESTINATION MIRRORS THE CHECKOUT (/src/<repo path>), as the Rust build
+# stage does, so the relative paths a plugin and the runner already use on the
+# bench resolve unchanged in the image: a plugin finds the runner at
+# ../../../DISCOVERY.Engine/SRC/RUNNER/python, and apk_plugin_api finds
+# contracts/python six levels up for `build.contract_version`. A plugin's
+# command is therefore `python3 /src/PODS/POD.THICK/PLUGINS/<stack>/SRC/<file>.py`.
+
+FROM debian:bookworm-slim AS plugins-python
+
+# python3-paho-mqtt is 1.6 on bookworm; apk_plugin_runner.mqtt_client speaks
+# both 1.x and 2.x. Nothing from pip: an image that resolves today's PyPI is
+# not the image that was tested.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-paho-mqtt ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY ["contracts/python",                                   "/src/contracts/python"]
+COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER/python",  "/src/PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER/python"]
+# The plugin's healthcheck, under the name plugin-base.yml calls — the twin of
+# RUNNER/src/bin/apk-plugin-health.rs, reading the file the runner's tick writes.
+COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER/python/apk_plugin_health.py", "/usr/local/bin/apk-plugin-health"]
+# PLUGINS/ WHOLE, as the Rust image copies it: a new Python plugin needs no
+# line here. <repo>/.dockerignore keeps each plugin's Documentation/, target/
+# and __pycache__ out.
+COPY ["PODS/POD.THICK/PLUGINS",                             "/src/PODS/POD.THICK/PLUGINS"]
+
+RUN chmod 755 /usr/local/bin/apk-plugin-health \
+ && mkdir -p /var/lib/apkaudio/mac \
+ && chown -R 1000:1000 /var/lib/apkaudio
+
+# The root is read-only in every plugin container (plugin-base.yml): no .pyc
+# is written, and output is unbuffered so `docker logs` is current.
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/src/PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER/python:/src/contracts/python \
+    APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
+
+USER 1000:1000
+WORKDIR /var/lib/apkaudio

@@ -6,6 +6,7 @@
 
 1. **The plugin image** `apk-plugins:local` — every binary of the Cargo workspace `SRC/Cargo.toml`: this repo's three crates plus each `PLUGINS/PLUGIN.*/SRC`, the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, and `apkaudio-contracts`.
 2. **The plugin compose root** `Docker/docker-compose.yml` — `include:`s every `PLUGINS/PLUGIN.*/Docker/docker-compose.yml` that declares `x-apk-plugin: true`; each plugin service `extends:` `Docker/plugin-base.yml`. A node picks plugins by `COMPOSE_PROFILES` (role table in the README).
+   Beside it, `apk-plugins-python:local` (`Docker/Dockerfile.python`) for the plugins that are Python scripts (BLUETOOTH): python3, paho and `RUNNER/python/apk_plugin_runner.py`, the Python twin of `apk-plugin-runner` — same config publish, last will, telemetry, self test, `incoming/api`, health file, stall watchdog and exit codes; `RUNNER/python/test_apk_plugin_runner.py` reads the Rust sources and fails when they disagree.
 3. **Two containers of its own** (`profiles: [discovery]`): `APK-Discovery-Engine` and `APK-Docker-Gate`.
 
 ## Crates

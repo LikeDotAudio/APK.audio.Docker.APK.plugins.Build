@@ -6,8 +6,8 @@ The shared plugin image, and the one place every plugin container is started fro
 
 | | |
 |---|---|
-| **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `PLUGINS/PLUGIN.*` stack) |
-| **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest. Built `--keep-going`: a crate that does not compile is named in `/usr/local/bin/FAILED` and each of its binaries is a stub that logs "not built", leaves "not built: …" in the health file (so `apk-plugin-health` reports "not built") and sleeps, so that one container stays up and reads unhealthy while the others ship (PLAN-3398.01). `--build-arg PLUGIN=<crate>` builds one crate for a development image |
+| **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/Dockerfile.python` (target `plugins-python`, the Python plugins' image), `Docker/plugin-base.yml` (the services every plugin stack `extends:` — `plugin-host`, `plugin-bridge`, `plugin-host-python`), `Docker/docker-compose.yml` (`include:`s every `PLUGINS/PLUGIN.*` stack) |
+| **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest; the one Python plugin (BLUETOOTH) runs on `apk-plugins-python:local` (`Dockerfile.python`: python3, paho, `RUNNER/python/apk_plugin_runner.py` — the Python twin of the runner — and an `apk-plugin-health` of the same name; no cargo). Built `--keep-going`: a crate that does not compile is named in `/usr/local/bin/FAILED` and each of its binaries is a stub that logs "not built", leaves "not built: …" in the health file (so `apk-plugin-health` reports "not built") and sleeps, so that one container stays up and reads unhealthy while the others ship (PLAN-3398.01). `--build-arg PLUGIN=<crate>` builds one crate for a development image |
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml` and `SRC/Cargo.lock`, and three crates of its own: `SRC/ENGINE` (`apk-discovery-engine`), `SRC/GATE` (`apk-docker-gate`) and `SRC/RUNNER` (`apk-plugin-runner`, plus the `apk-plugin-health` binary); the other members are each `PLUGINS/PLUGIN.*` stack's own `SRC/` (not BLUETOOTH, which is Python, nor SNMP and SQL, which are their own workspaces — SQL since PLAN-3406.01, so the broker image builds it without the plugins) and the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, plus `apkaudio-contracts` from `NODE.BareMetal/SRC/contracts/rust` |
 | **SDK** | `SDK/` — the public [APK.plugin.SDK](https://github.com/LikeDotAudio/APK.plugin.SDK)'s own files (root manifest, README, wiki, the reusable plugin CI `plugin-ci.yml`). The SDK repository is published from this monorepo by `.apk.scripts/publish_sdk.py` (runner + contracts, tagged `sdk-vX.Y`); plugins pin the tag, and `SRC/Cargo.toml`'s `[patch]` points it back here (PLAN-3397.01). Plugin members are listed through the `SRC/members/` links for the same reason |
 | **Containers** | `APK-Discovery-Engine` (host network, uid 1000, `NET_BIND_SERVICE` only, serves `:8120`), `APK-Docker-Gate` (no network, `cap_drop: ALL`, read-only, the only one here that mounts `/var/run/docker.sock`) — both `profiles: [discovery]`; `plugins-image` (`profiles: [build]`) only builds the image |
@@ -29,7 +29,7 @@ A terminal node declares its role, not its plugins:
 
 | Profile | Stacks |
 |---|---|
-| `discovery` | the engine and the gate, DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL, PING (`net_raw`) |
+| `discovery` | the engine and the gate, DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL, PING (`net_raw`), BLUETOOTH (Python, also under `baremetal`) |
 | `l2` | MILAN, PTP (`net_raw`) |
 | `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`), AES67 (also under its own `aes67` profile) |
 | `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX, NDI |
@@ -40,7 +40,7 @@ A terminal node declares its role, not its plugins:
 | `puck` | SPACENAVIGATOR (`/dev/input`) — opt-in, only where one is plugged in |
 | `desktop` | DESKTOP_MONITOR — only a workstation with a screen (PLAN-3410.01); no plugin is profile-less |
 
-Every `PLUGINS/*/Docker/docker-compose.yml` says at its top level whether it belongs on this list: `x-apk-plugin: true` (include me) or `x-apk-standalone: "<why not>"`. Compose has no glob `include:`, so the list is written by hand, and DockTor's `K8/plugin-includes.sh` (run by `K8/naming.sh`) fails when the list and the folder disagree, or when an included service has no profile (PLAN-3395.01). `PLUGIN.BLUETOOTH` is standalone: its command is a Python script and this image has no Python. `PLUGIN.SQL` has no compose file.
+Every `PLUGINS/*/Docker/docker-compose.yml` says at its top level whether it belongs on this list: `x-apk-plugin: true` (include me) or `x-apk-standalone: "<why not>"`. Compose has no glob `include:`, so the list is written by hand, and DockTor's `K8/plugin-includes.sh` (run by `K8/naming.sh`) fails when the list and the folder disagree, or when an included service has no profile (PLAN-3395.01). `PLUGIN.BLUETOOTH` is included and runs on `apk-plugins-python:local` (`plugin-host-python`). `PLUGIN.SQL` has no compose file.
 
 ## The runner
 
@@ -59,7 +59,12 @@ the runner reads them). The one-shot `netbox-sync` is the one binary not on it.
 `incoming/api` names three versions — `build.runner_version`, the plugin crate's own `build.plugin_version`
 (stamped by `stamp!`, which `main!` calls) and `build.contract_version` (PLAN-3407.01). The Python plugins
 publish the same document through `RUNNER/python/apk_plugin_api.py`; `RUNNER/python/check-api-shape.py`
-fails when the two languages differ in top-level keys or in those two `build` keys.
+fails when the two languages differ in top-level keys or in those two `build` keys. They run on
+`RUNNER/python/apk_plugin_runner.py` (`runner.main(token=…, config_ini=…, self_test=…, run=[…])`), the
+Python twin of `main!`: config, last will, telemetry, self test, `incoming/api`, health file, per-agent
+stall watchdog and the same exit codes; `RUNNER/python/test_apk_plugin_runner.py` checks it against
+`RUNNER/src/lib.rs` and `contracts/rust`. `PLUGINS/_template/python` is the template's Python twin
+(`new-plugin.sh NAME ROLE --python`).
 Its `kind` is `plugin` unless the binary says `main!(kind = "worker", …)`, and its `pod` is the `POD.*`
 folder on the crate's own source path (stamped by `stamp!`; an unstamped binary takes the runner's) — never
 a constant, so Worker-WIRELESS_CSV reads as a POD.THIN worker in GET /plugins.
