@@ -4,14 +4,14 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 ← [Wiki home](../README.md)
 
-**❌ FAIL** — 27/33 checks, since 2026-10-30 13:37 EDT
+**✅ PASS** — 33/33 checks, since 2026-10-30 14:35 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
 | pushed | [APK.audio.Docker.APK.plugins.Build](https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) | ✅ | HEAD is on origin |
 | container | `Plugin-AES67` | ✅ | running, healthy |
 | container | `Plugin-AES67-Loopback` | ✅ | one-shot, exited 0 |
-| container | `Plugin-AES70` | ❌ | exited, unhealthy |
+| container | `Plugin-AES70` | ✅ | running, healthy |
 | container | `Plugin-APPLETV` | ✅ | running, healthy |
 | container | `Plugin-CHROMECAST` | ✅ | running, healthy |
 | container | `Plugin-DANTE` | ✅ | running, healthy |
@@ -20,16 +20,16 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-DNSSD` | ✅ | running, healthy |
 | container | `APK-Docker-Gate` | ✅ | running, healthy |
 | container | `Plugin-MIDI` | ✅ | running, healthy |
-| container | `Plugin-MILAN` | ❌ | exited, unhealthy |
-| container | `Plugin-NDI` | ❌ | not on this machine |
+| container | `Plugin-MILAN` | ✅ | running, healthy |
+| container | `Plugin-NDI` | ✅ | running, healthy |
 | container | `Plugin-NETBOX` | ✅ | running, healthy |
-| container | `Plugin-NETBOX-Sync` | ❌ | one-shot, exited 1 |
+| container | `Plugin-NETBOX-Sync` | ✅ | one-shot, exited 0 |
 | container | `Plugin-NETGEAR` | ✅ | running, healthy |
 | container | `Plugin-NMOS` | ✅ | running, healthy |
 | container | `Plugin-NMOS_CONTROL` | ✅ | running, healthy |
-| container | `Plugin-OSC` | ❌ | exited, unhealthy |
+| container | `Plugin-OSC` | ✅ | running, healthy |
 | container | `Plugin-PING` | ✅ | running, healthy |
-| container | `Plugin-PLAYSTATION` | ❌ | exited, unhealthy |
+| container | `Plugin-PLAYSTATION` | ✅ | running, healthy |
 | container | `Plugin-PRINTERS` | ✅ | running, healthy |
 | container | `Plugin-PTP` | ✅ | running, healthy |
 | container | `Plugin-RAVENNA` | ✅ | running, healthy |
@@ -44,4 +44,4 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/DISCOVERY.Engine`
 
-<!-- smoke:sig 50f396ac6f7e since 2026-10-30 13:37 EDT -->
+<!-- smoke:sig dcce2ead670e since 2026-10-30 14:35 EDT -->
