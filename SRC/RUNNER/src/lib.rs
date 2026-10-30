@@ -209,17 +209,8 @@ pub fn serve(plugin: Plugin, agents: Vec<Agent>) -> ! {
 /// No binary groups them any more — APK:plugin:NMOS_CONTROL is its own
 /// container (`apk-nmos-control`) — but `serve` is still this with one plugin.
 pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
-    let names: Vec<&str> = plugins.iter().map(|p| p.token).collect();
-    // BEFORE THE BROKER IS TOUCHED. Every agent takes its settings from the
-    // environment and none takes an argument, so an argument is either a
-    // question (`--help`, `--version`) or a mistake -- and neither may start
-    // the agent: `apk-nmos --help` used to publish its config and a retained
-    // device row to whatever broker MQTT_HOST named. LOOSE-bin-runner-main.
-    let agent_names: Vec<&str> = agents.iter().map(|(n, _)| *n).collect();
-    if let Some(code) = answer_arguments(std::env::args().skip(1), &names, &agent_names) {
-        std::process::exit(code);
-    }
     let (host, port) = broker_address();
+    let names: Vec<&str> = plugins.iter().map(|p| p.token).collect();
     let token = names.join("+");
     let token = token.as_str();
     println!(
@@ -767,6 +758,20 @@ macro_rules! __main_body {
     ($token:literal, $lib:ident, [$($run:ident),+]) => {
         {
             $crate::stamp!();
+            // BEFORE THE BROKER IS TOUCHED, and only HERE: a `main!` binary
+            // takes its settings from the environment and no argument, so an
+            // argument is a question (`--help`, `--version`) or a mistake, and
+            // neither may start the agent -- `apk-nmos --help` used to publish
+            // its config and a retained device row (LOOSE-bin-runner-main). A
+            // hand-written main that parses its own argv (soundcard, VISA, …)
+            // calls `serve` directly and is not touched by this.
+            if let Some(code) = $crate::answer_arguments(
+                ::std::env::args().skip(1),
+                &[$token],
+                &[$(stringify!($run)),+],
+            ) {
+                ::std::process::exit(code);
+            }
             $crate::serve(
                 $crate::Plugin {
                     token: $token,
