@@ -102,9 +102,12 @@ services:
       retries: 3
       start_period: 20s
 
+# DECLARED FOR THIS FILE'S OWN PARSE ONLY. `extends:` carries a service, never
+# a top-level `volumes:` — what a running plugin gets is the block in its own
+# stack file, which every plugin repeats. Kept identical to that block (NOT
+# `external:`, PLAN-3399.01) so nobody reads a rule here that applies nowhere.
 volumes:
   apk-audio-logs:
     name: apk-audio-logs
-    external: true
   mac-lookup-cache:
     name: apk-audio-mac-lookup-cache
