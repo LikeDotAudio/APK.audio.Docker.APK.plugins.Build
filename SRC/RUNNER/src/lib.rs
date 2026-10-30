@@ -151,6 +151,51 @@ pub fn broker_address() -> (String, u16) {
     (host, port)
 }
 
+/// What the command line asks for, answered without a broker: `Some(exit code)`
+/// when the process must stop here (help, version, or an argument this runner
+/// does not take), `None` when there are no arguments and the agent may start.
+pub fn answer_arguments(
+    args: impl IntoIterator<Item = String>,
+    tokens: &[&str],
+    agents: &[&str],
+) -> Option<i32> {
+    let args: Vec<String> = args.into_iter().collect();
+    let first = args.first()?;
+    let exe = std::env::args().next().unwrap_or_else(|| "apk-plugin".into());
+    let exe = exe.rsplit('/').next().unwrap_or("apk-plugin").to_string();
+    let usage = format!(
+        "{exe} — APK.audio plugin runner for [{}] (agents: {})\n\n\
+         Usage: {exe}            run until stopped; settings come from the environment\n\
+         \x20      {exe} --help     this text, and exit (touches no broker)\n\
+         \x20      {exe} --version  the build, and exit\n\n\
+         Environment:\n\
+         \x20 MQTT_HOST              broker host (default 127.0.0.1)\n\
+         \x20 MQTT_PORT              broker port (default 1883)\n\
+         \x20 APK_PLUGIN_CONFIG      a config.ini to use instead of the compiled-in one\n\
+         \x20 APK_PLUGIN_STALL_SECS  seconds without a tick before the agent counts as stalled (default 120)\n",
+        tokens.join("+"),
+        agents.join(", "),
+    );
+    match first.as_str() {
+        "-h" | "--help" | "help" => {
+            print!("{usage}");
+            Some(0)
+        }
+        "-V" | "--version" => {
+            match plugin_build() {
+                Some((name, version)) => println!("{name} {version}"),
+                None => println!("{exe} (unstamped build)"),
+            }
+            Some(0)
+        }
+        other => {
+            eprintln!("{exe}: takes no arguments (got {other:?}); nothing was started.\n");
+            eprint!("{usage}");
+            Some(2)
+        }
+    }
+}
+
 /// Run the plugin until something says it must not keep running. Never returns.
 pub fn serve(plugin: Plugin, agents: Vec<Agent>) -> ! {
     serve_group(vec![plugin], agents)
@@ -164,8 +209,17 @@ pub fn serve(plugin: Plugin, agents: Vec<Agent>) -> ! {
 /// No binary groups them any more — APK:plugin:NMOS_CONTROL is its own
 /// container (`apk-nmos-control`) — but `serve` is still this with one plugin.
 pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
-    let (host, port) = broker_address();
     let names: Vec<&str> = plugins.iter().map(|p| p.token).collect();
+    // BEFORE THE BROKER IS TOUCHED. Every agent takes its settings from the
+    // environment and none takes an argument, so an argument is either a
+    // question (`--help`, `--version`) or a mistake -- and neither may start
+    // the agent: `apk-nmos --help` used to publish its config and a retained
+    // device row to whatever broker MQTT_HOST named. LOOSE-bin-runner-main.
+    let agent_names: Vec<&str> = agents.iter().map(|(n, _)| *n).collect();
+    if let Some(code) = answer_arguments(std::env::args().skip(1), &names, &agent_names) {
+        std::process::exit(code);
+    }
+    let (host, port) = broker_address();
     let token = names.join("+");
     let token = token.as_str();
     println!(
@@ -766,6 +820,16 @@ macro_rules! stamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_argument_starts_the_agent_and_any_argument_stops_it_first() {
+        let none: Vec<String> = vec![];
+        assert_eq!(answer_arguments(none, &["nmos"], &["browse"]), None);
+        assert_eq!(answer_arguments(vec!["--help".into()], &["nmos"], &["browse"]), Some(0));
+        assert_eq!(answer_arguments(vec!["-h".into()], &["nmos"], &["browse"]), Some(0));
+        assert_eq!(answer_arguments(vec!["--version".into()], &["nmos"], &["browse"]), Some(0));
+        assert_eq!(answer_arguments(vec!["--port=1".into()], &["nmos"], &["browse"]), Some(2));
+    }
 
     #[test]
     fn a_config_ini_becomes_sections_of_strings() {
