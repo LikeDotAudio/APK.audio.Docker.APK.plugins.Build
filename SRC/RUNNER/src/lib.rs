@@ -55,9 +55,11 @@
 //! (PLAN-3393.01).
 //!
 //! WHAT THE WATCHDOG CANNOT SEE, stated rather than implied: an agent that has
-//! never called [`tick`] and wedges inside its own loop without returning. The
-//! `run_*_agent` functions predate this crate and none of them ticks yet, so
-//! for those the watchdog catches exit and panic only. The container
+//! never called [`tick`] and wedges inside its own loop without returning.
+//! Most plugins' agents now tick from their receive loops (DANTE, PTP, AES67,
+//! AES70, APPLETV, CHROMECAST, VISA, TRENDNET, …); for an agent that does not
+//! (`grep -rL 'tick()'` over a plugin's `SRC/` names them), the watchdog
+//! catches exit and panic only. The container
 //! healthcheck (`apk-plugin-health`) reads the file the telemetry tick writes,
 //! which proves THIS process is scheduling threads — not that the browse loop
 //! inside it is finding anything. Teaching a hunter to call `tick()` from its
