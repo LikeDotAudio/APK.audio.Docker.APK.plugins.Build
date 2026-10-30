@@ -47,7 +47,9 @@ Every binary named `apk-*` is built on `SRC/RUNNER` (`apk-plugin-runner`): broke
 from the environment, its own `config.ini` published retained, a last will of `incoming/state = unavailable`,
 a telemetry tick that also feeds the `apk-plugin-health` healthcheck, `selftest_run` answered for its own
 module, its self-description retained at `incoming/api`, and an exit (so Docker restarts it) when an agent
-thread returns or panics. `apk-osc`, `apk-midi` and `apk-aes70` also take `apk_plugin_runner::republish` — the
+thread returns or panics, or when an agent that has called `tick()` stops calling it (one stall clock per
+agent, so a ticking sibling cannot hide a wedged one). SIGTERM/SIGINT exit 143 within a second, and
+`plugin-base.yml` adds `init: true`, so a `docker stop` is never a SIGKILL. `apk-osc`, `apk-midi` and `apk-aes70` also take `apk_plugin_runner::republish` — the
 counted, never-waiting publish their pumps carried in the orchestrator (PLAN-1120.01, PLAN-3317.01).
 `apkaudio-playstation`, `netbox-agent`, `netgear-agent` and `trendnet-agent` moved onto the runner in PLAN-3316.01
 step 7 and keep the base healthcheck; `soundcard-to-webrtc` and `webrtc-to-soundcard` moved onto it in

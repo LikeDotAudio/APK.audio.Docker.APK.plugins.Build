@@ -41,7 +41,9 @@
 //!   5. Watchdog every agent runs on its own thread. A thread that returns,
 //!               or panics, exits the process non-zero; an agent that has
 //!               called [`tick`] and then stops calling it is a stall and
-//!               exits too.
+//!               exits too — judged per agent, so a ticking sibling cannot
+//!               hide it. SIGTERM/SIGINT exit 143 within a second, so a
+//!               `docker stop` is a stop and not a SIGKILL.
 //!
 //! AND ONE THING BESIDE THE FIVE: [`presence`]. A plugin whose `config.ini`
 //! declares `presence_protocols` reports every sighting through
@@ -169,15 +171,83 @@ const EXIT_AGENT_PANICKED: i32 = 101;
 const EXIT_SESSION_DIED: i32 = 69;
 const EXIT_STALLED: i32 = 75;
 
-/// Seconds since the epoch of the last [`tick`], or 0 for never.
+/// Exit code for a SIGTERM/SIGINT stop: 128 + SIGTERM, what a shell reports
+/// for a process the signal ended, so `docker ps -a` reads "stopped" not "killed".
+const EXIT_TERMINATED: i32 = 143;
+
+/// Seconds since the epoch of the last [`tick`] made from a thread no agent
+/// owns (a pool thread, a tokio worker), or 0 for never.
 static LAST_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// ONE STALL CLOCK PER AGENT (LOOSE-discovery-engine-the-runners-stall). A
+/// single clock let a process with two agents — AppleTV browse + control,
+/// AES67 daemon + web — hide one wedged agent behind the other's ticks. Each
+/// agent thread is given its slot in [`AGENT_SLOT`] before it runs, so a
+/// `tick()` from that thread moves only its own clock; the watchdog judges the
+/// stalest armed clock. Indexed like the `agents` list `serve_group` was given.
+static AGENT_TICKS: std::sync::OnceLock<Vec<(&'static str, AtomicU64)>> = std::sync::OnceLock::new();
+
+thread_local! {
+    /// The index into [`AGENT_TICKS`] of the agent this thread runs, if any.
+    static AGENT_SLOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
 
 /// An agent says "still making progress". Cheap enough for a receive loop.
 ///
-/// Opting in is what arms stall detection: once a process has ticked, going
-/// `APK_PLUGIN_STALL_SECS` (default 120) without another is an exit.
+/// Opting in is what arms stall detection, PER AGENT: once an agent's thread
+/// has ticked, that agent going `APK_PLUGIN_STALL_SECS` (default 120) without
+/// another is an exit, whatever its siblings in the process are doing. A tick
+/// from a thread the agent spawned itself counts on the shared process clock,
+/// which is armed and judged the same way.
 pub fn tick() {
-    LAST_TICK.store(unix_now(), Ordering::Relaxed);
+    let now = unix_now();
+    let slot = AGENT_SLOT.with(std::cell::Cell::get);
+    match slot.and_then(|i| AGENT_TICKS.get()?.get(i)) {
+        Some((_, last)) => last.store(now, Ordering::Relaxed),
+        None => LAST_TICK.store(now, Ordering::Relaxed),
+    }
+}
+
+/// The armed clock that ticked longest ago, as `(agent, age_s)` — what the
+/// watchdog judges and what telemetry / `incoming/api` publish as
+/// `last_tick_age_s`. `None` while nothing has ticked.
+fn stalest_tick() -> Option<(&'static str, u64)> {
+    let agents = AGENT_TICKS.get().map(Vec::as_slice).unwrap_or_default();
+    let clocks = agents
+        .iter()
+        .map(|(name, last)| (*name, last.load(Ordering::Relaxed)))
+        .chain(std::iter::once(("process", LAST_TICK.load(Ordering::Relaxed))));
+    stalest(clocks, unix_now())
+}
+
+/// [`stalest_tick`] over given `(name, last_tick)` pairs; 0 means never ticked.
+fn stalest<'a>(clocks: impl Iterator<Item = (&'a str, u64)>, now: u64) -> Option<(&'a str, u64)> {
+    clocks
+        .filter(|(_, last)| *last != 0)
+        .map(|(name, last)| (name, now.saturating_sub(last)))
+        .max_by_key(|(_, age)| *age)
+}
+
+/// Set by the SIGTERM/SIGINT handler; the watchdog loop acts on it.
+static TERMINATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn on_terminate(_signal: libc::c_int) {
+    // Async-signal-safe: one atomic store, nothing else.
+    TERMINATE.store(true, Ordering::Relaxed);
+}
+
+/// SIGTERM and SIGINT end the process within a second (LOOSE-discovery-engine-
+/// plugin-containers-ignore). The binary is PID 1 in its container unless
+/// compose adds `init: true`, and PID 1 has NO default action for SIGTERM — so
+/// without a handler every `docker stop` waited out its grace and SIGKILLed
+/// (Exited 137). Exiting closes the broker socket without a DISCONNECT, so the
+/// broker still sends the last will and the bus reads `unavailable`.
+fn handle_termination() {
+    // SAFETY: installing a handler that only stores to an atomic.
+    unsafe {
+        libc::signal(libc::SIGTERM, on_terminate as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_terminate as *const () as libc::sighandler_t);
+    }
 }
 
 /// `MQTT_HOST` / `MQTT_PORT`, the two names every Rust agent in this repository
@@ -317,13 +387,19 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
         })
         .collect();
 
-    // 5: the agents, each on a named thread so a panic message names it.
+    // 5: the agents, each on a named thread so a panic message names it, and
+    // each with its own stall clock.
+    let _ = AGENT_TICKS.set(agents.iter().map(|(name, _)| (*name, AtomicU64::new(0))).collect());
+    handle_termination();
     let mut running: Vec<(&'static str, JoinHandle<()>)> = Vec::new();
-    for (name, agent) in agents {
+    for (slot, (name, agent)) in agents.into_iter().enumerate() {
         let (h, p) = (host.clone(), port);
         let handle = std::thread::Builder::new()
             .name(format!("{token}:{name}"))
-            .spawn(move || agent(h, p))
+            .spawn(move || {
+                AGENT_SLOT.with(|s| s.set(Some(slot)));
+                agent(h, p)
+            })
             .unwrap_or_else(|e| {
                 eprintln!("🛑 [{token}] could not start {name}: {e}");
                 std::process::exit(EXIT_AGENT_RETURNED)
@@ -333,6 +409,11 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
 
     loop {
         std::thread::sleep(Duration::from_secs(1));
+
+        if TERMINATE.load(Ordering::Relaxed) {
+            println!("👋 [{token}] stop requested (SIGTERM/SIGINT) — exiting; the broker sends the last will");
+            std::process::exit(EXIT_TERMINATED);
+        }
 
         if sessions.iter().any(JoinHandle::is_finished) {
             eprintln!("🛑 [{token}] the broker session thread ended; exiting so the container restarts");
@@ -357,12 +438,8 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
             }
         }
 
-        let last = LAST_TICK.load(Ordering::Relaxed);
-        if last != 0 && unix_now().saturating_sub(last) > stall_after {
-            eprintln!(
-                "🛑 [{token}] no tick for {}s (limit {stall_after}s) — stalled, exiting",
-                unix_now().saturating_sub(last)
-            );
+        if let Some((agent, age)) = stalest_tick().filter(|(_, age)| *age > stall_after) {
+            eprintln!("🛑 [{token}] {agent}: no tick for {age}s (limit {stall_after}s) — stalled, exiting");
             std::process::exit(EXIT_STALLED);
         }
     }
@@ -425,11 +502,10 @@ fn spawn_session(
             // A silent device's panel leaves on the tick (`panels_expire_after_s`).
             let expired = book.lock().unwrap_or_else(|e| e.into_inner()).expire(Instant::now());
             publish_panels(&client, expired);
-            let last = LAST_TICK.load(Ordering::Relaxed);
             let sample = json!({
                 "uptime_s": started.elapsed().as_secs(),
                 "pid": std::process::id(),
-                "last_tick_age_s": (last != 0).then(|| unix_now().saturating_sub(last)),
+                "last_tick_age_s": stalest_tick().map(|(_, age)| age),
                 "image_rev": std::env::var("APK_IMAGE_REV").ok(),
             });
             if let Ok((t, retain)) = baremetal_io::module_incoming(token, "telemetry") {
@@ -574,9 +650,8 @@ fn publish_api(
     register: &Mutex<Engagement>,
     presence: &Mutex<BTreeSet<String>>,
 ) {
-    let last = LAST_TICK.load(Ordering::Relaxed);
     let live = api::Liveness {
-        last_tick_age_s: (last != 0).then(|| unix_now().saturating_sub(last)),
+        last_tick_age_s: stalest_tick().map(|(_, age)| age),
         presence_online: presence.lock().unwrap_or_else(|e| e.into_inner()).len(),
         engaged: register.lock().unwrap_or_else(|e| e.into_inner()).is_engaged(token),
     };
@@ -910,6 +985,28 @@ mod tests {
         assert_eq!(module_topic(&declared, "ptp"), "APK.audio/System/Protocols/ptp");
         let bare = ini_to_json("[dante]\nenabled = true\n");
         assert_eq!(module_topic(&bare, "dante"), "APK.audio/System/Protocols/dante");
+    }
+
+    #[test]
+    fn the_stalest_armed_clock_is_judged_and_unarmed_ones_are_not() {
+        // control is wedged while browse keeps ticking: control is the answer.
+        let clocks = [("browse", 995), ("control", 800), ("idle", 0)];
+        assert_eq!(stalest(clocks.into_iter(), 1000), Some(("control", 200)));
+        assert_eq!(stalest([("idle", 0)].into_iter(), 1000), None);
+    }
+
+    #[test]
+    fn a_tick_moves_only_its_own_agents_clock() {
+        let _ = AGENT_TICKS.set(vec![("a", AtomicU64::new(0)), ("b", AtomicU64::new(0))]);
+        std::thread::spawn(|| {
+            AGENT_SLOT.with(|s| s.set(Some(1)));
+            tick();
+        })
+        .join()
+        .unwrap();
+        let ticks = AGENT_TICKS.get().unwrap();
+        assert_eq!(ticks[0].1.load(Ordering::Relaxed), 0);
+        assert_ne!(ticks[1].1.load(Ordering::Relaxed), 0);
     }
 
     #[test]

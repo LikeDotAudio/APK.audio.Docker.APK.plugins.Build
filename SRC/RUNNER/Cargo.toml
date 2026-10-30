@@ -23,3 +23,5 @@ edition.workspace = true
 apkaudio-contracts = { path = "../../../NODE.BareMetal/SRC/contracts/rust" }
 rumqttc = "0.24"
 serde_json = "1"
+# SIGTERM/SIGINT handler (PID 1 has no default action for them). Already in the lock.
+libc = "0.2"
