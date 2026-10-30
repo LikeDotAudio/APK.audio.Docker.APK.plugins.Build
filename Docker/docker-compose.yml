@@ -54,6 +54,7 @@ include:
   - path: "../../PLUGINS/PLUGIN.SERIAL_COM/Docker/docker-compose.yml"
   - path: "../../PLUGINS/PLUGIN.VISA/Docker/docker-compose.yml"
   - path: "../../PLUGINS/PLUGIN.NDI/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.MACHINE/Docker/docker-compose.yml"
 
 services:
   # BUILD-ONLY entries, behind a profile nothing runs by role: they exist so

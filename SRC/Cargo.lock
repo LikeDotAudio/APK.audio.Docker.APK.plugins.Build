@@ -301,6 +301,16 @@ name = "apkaudio-known-devices"
 version = "0.1.0"
 
 [[package]]
+name = "apkaudio-machine"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "rumqttc",
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-maclookup"
 version = "0.1.0"
 dependencies = [
