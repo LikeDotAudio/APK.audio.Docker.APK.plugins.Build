@@ -25,6 +25,13 @@ services:
       target: plugins
     image: apk-plugins:local
     restart: unless-stopped
+    # A REAL PID 1 (LOOSE-discovery-engine-plugin-containers-ignore). The kernel
+    # gives PID 1 no default action for SIGTERM, so a plugin binary that was
+    # PID 1 sat out every `docker stop` grace and was SIGKILLed (Exited 137).
+    # docker-init forwards the signal and reaps; the runner's own SIGTERM
+    # handler then exits 143 within a second. Both, so a binary not on the
+    # runner stops too.
+    init: true
     network_mode: host
     # NOTHING BUT WHAT A PLUGIN ASKS FOR. The orchestrator held NET_RAW,
     # NET_ADMIN and NET_BIND_SERVICE for all of them; here every plugin starts
@@ -73,6 +80,7 @@ services:
     build: *plugin-build
     image: apk-plugins:local
     restart: unless-stopped
+    init: true   # see plugin-host
     cap_drop: [ALL]
     read_only: true
     tmpfs:
@@ -105,9 +113,15 @@ services:
 # DECLARED FOR THIS FILE'S OWN PARSE ONLY. `extends:` carries a service, never
 # a top-level `volumes:` — what a running plugin gets is the block in its own
 # stack file, which every plugin repeats. Kept identical to that block (NOT
-# `external:`, PLAN-3399.01) so nobody reads a rule here that applies nowhere.
+# `external:`, PLAN-3399.01; the owner's bind, LOOSE-plugin-osc) so nobody
+# reads a rule here that applies nowhere.
 volumes:
   apk-audio-logs:
     name: apk-audio-logs
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: "${APKAUDIO_REPO:-${PWD}}/Documentation/LOGS"
   mac-lookup-cache:
     name: apk-audio-mac-lookup-cache
