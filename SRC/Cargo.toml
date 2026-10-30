@@ -69,13 +69,14 @@
 # pure OUI lookup library with 21 tests and no bus surface, so signals 1, 2
 # and 4 do not apply to it. It is off-axis, not behind.
 #
-# The lane that holds all of this is `./.apk.scripts/check.sh comprotocols`.
-# It runs --all-features on purpose: `apkaudio-visa` keeps 7 tests behind its
-# `python` feature, and without that flag they compile nowhere. Since
-# PLAN-459.01 it also runs `check_selftest_census.py` FIRST -- pure Python,
-# milliseconds -- which asserts every member below still declares a self test
-# and is still in the orchestrator's roster. There is no baseline behind it:
-# a module without one has an input on the bus that does nothing.
+# NO LANE HOLDS ALL OF THIS ANY MORE. The old `check.sh comprotocols` ran the
+# whole workspace with --all-features (`apkaudio-visa` keeps 7 tests behind its
+# `python` feature, and without that flag they compile nowhere) after
+# `check_selftest_census.py`, which asserted every member still declares a self
+# test and is in the orchestrator's roster. Both retired in 2240c51e5; the live
+# lane of that name runs only `cargo test -p apkaudio-aes70`. Run
+# `cargo test --workspace --all-features` here by hand; nothing checks the
+# self-test census now.
 #
 # ONE TARGET DIRECTORY, TWO LOCKFILES. This workspace and `Core/` share
 # `/target` (`.cargo/config.toml` says why) and each keeps its own `Cargo.lock`.

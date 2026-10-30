@@ -75,9 +75,10 @@ impl Scanner {
         //     44.44.0.0/16 (what enp12s0 carries); that address was a row from
         //     another segment, frozen into a compiled binary where no check
         //     could see it. bench.json carries the same instrument WITH a
-        //     `network` column, and `check.sh inventory-networks` refuses a row
-        //     whose address is outside the network beside it — which is what
-        //     that job looks like when it is done in the place that owns it.
+        //     `network` column, and the old `check.sh inventory-networks` lane
+        //     refused a row whose address is outside the network beside it —
+        //     which is what that job looks like when it is done in the place
+        //     that owns it. (That lane is retired; nothing checks it now.)
         //   · Both were born offline, so the patrol probed them, failed, and
         //     buried them — erasing six retained topics each — on a loop, for
         //     as long as the engine ran. The graveyard filled with two devices
