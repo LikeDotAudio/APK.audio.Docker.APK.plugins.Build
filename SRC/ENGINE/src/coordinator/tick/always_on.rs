@@ -5,13 +5,17 @@
 //!     a listener idled out cannot hear the packet that would
 //!     have raised it. Refreshed every tick like traffic, so the
 //!     reaper never takes them and a death still gets its grave.
+//!     OSC is the third for the same reason: apk-osc is a UDP
+//!     receiver and nothing on the wire touches "osc", so the
+//!     reaper stopped it 300s after every start and nothing ever
+//!     raised it again (Plugin-OSC Exited 137, 2026-10-27).
 
 use super::super::context::Ctx;
 use serde_json::json;
 
 pub(super) fn keep_raised(ctx: &Ctx) {
     for service in std::env::var("APK_ALWAYS_ON_PLUGINS")
-        .unwrap_or_else(|_| "ptp,sap".to_string())
+        .unwrap_or_else(|_| "ptp,sap,osc".to_string())
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())

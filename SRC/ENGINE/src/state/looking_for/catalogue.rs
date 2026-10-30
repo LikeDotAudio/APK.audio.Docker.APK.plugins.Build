@@ -219,7 +219,7 @@ impl DiscoveryState {
                 SupervisedPluginTarget {
                     service_name: "osc".to_string(),
                     container_name: "Plugin-OSC".to_string(),
-                    trigger: "OSC UDP packets or active configuration".to_string(),
+                    trigger: "Always on: a UDP listener cannot hear the packet that would raise it (APK_ALWAYS_ON_PLUGINS)".to_string(),
                 },
                 SupervisedPluginTarget {
                     service_name: "playstation".to_string(),
