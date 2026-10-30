@@ -1,5 +1,7 @@
 # DISCOVERY.Engine
 
+**Wiki:** [Documentation/README.md](Documentation/README.md) — principles, architecture, delivery.
+
 The shared plugin image, and the one place every plugin container is started from by node role.
 
 | | |
