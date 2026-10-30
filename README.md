@@ -37,7 +37,7 @@ A terminal node declares its role, not its plugins:
 | `puck` | SPACENAVIGATOR (`/dev/input`) — opt-in, only where one is plugged in |
 | `desktop` | DESKTOP_MONITOR — only a workstation with a screen (PLAN-3410.01); no plugin is profile-less |
 
-`PLUGINS/PLUGIN.BLUETOOTH`, `PLUGIN.NDI` and `PLUGIN.SQL` are not `include:`d here.
+Every `PLUGINS/*/Docker/docker-compose.yml` says at its top level whether it belongs on this list: `x-apk-plugin: true` (include me) or `x-apk-standalone: "<why not>"`. Compose has no glob `include:`, so the list is written by hand, and DockTor's `K8/plugin-includes.sh` (run by `K8/naming.sh`) fails when the list and the folder disagree, or when an included service has no profile (PLAN-3395.01). `PLUGIN.BLUETOOTH` is standalone: its command is a Python script and this image has no Python. `PLUGIN.SQL` has no compose file.
 
 ## The runner
 
