@@ -6,7 +6,8 @@ The shared plugin image, and the one place every plugin container is started fro
 |---|---|
 | **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/plugin-base.yml` (the service every plugin stack `extends:`), `Docker/docker-compose.yml` (`include:`s every `PLUGINS/PLUGIN.*` stack) |
 | **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml`, `SRC/Cargo.lock` and `SRC/RUNNER` (`apk-plugin-runner`); the members are each stack's own `SRC/`, plus `<repo>/contracts` |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml` and `SRC/Cargo.lock`, and three crates of its own: `SRC/ENGINE` (`apk-discovery-engine`), `SRC/GATE` (`apk-docker-gate`) and `SRC/RUNNER` (`apk-plugin-runner`, plus the `apk-plugin-health` binary); the other members are each `PLUGINS/PLUGIN.*` stack's own `SRC/` and the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, plus `apkaudio-contracts` from `NODE.BareMetal/SRC/contracts/rust` |
+| **Containers** | `APK-Discovery-Engine` (host network, uid 1000, `NET_BIND_SERVICE` only, serves `:8120`), `APK-Docker-Gate` (no network, `cap_drop: ALL`, read-only, the only one here that mounts `/var/run/docker.sock`) — both `profiles: [discovery]`; `plugins-image` (`profiles: [build]`) only builds the image |
 | **Build context** | repo root — trimmed by `<repo>/.dockerignore`, the only ignore file a repo-root context reads with the legacy builder this bench has |
 | **Capabilities** | file caps on `apk-milan` (net_raw), `apk-ptp` (net_raw, net_bind_service), `apk-ping` (net_raw), `apk-aes67` and `apk-discovery-engine` (net_bind_service), and on nothing else — see the Dockerfile |
 
@@ -25,25 +26,30 @@ A terminal node declares its role, not its plugins:
 
 | Profile | Stacks |
 |---|---|
-| `discovery` | DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL |
-| `l2` | MILAN, PTP — the only two that add a capability |
-| `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`) |
+| `discovery` | the engine and the gate, DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL, PING (`net_raw`) |
+| `l2` | MILAN, PTP (`net_raw`) |
+| `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`), AES67 (also under its own `aes67` profile) |
 | `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX |
 | `control` | OSC, MIDI (`/dev/snd`), AES70 |
-| `instruments` | SERIAL_COM (raised by the engine when a serial port is present) — VISA once it leaves the orchestrator |
+| `instruments` | SERIAL_COM (raised by the engine when a serial port is present), VISA (`apk-visa`, out of the orchestrator since PLAN-3316.01 step 6.6) |
+| `switches` | NETGEAR, TRENDNET, SNMP |
+| `netbox-sync` | NETBOX's one-shot `netbox-sync` writer |
 | `puck` | SPACENAVIGATOR (`/dev/input`) — opt-in, only where one is plugged in |
 | *(none)* | DESKTOP_MONITOR — every node |
+
+`PLUGINS/PLUGIN.BLUETOOTH`, `PLUGIN.NDI` and `PLUGIN.SQL` are not `include:`d here.
 
 ## The runner
 
 Every binary named `apk-*` is built on `SRC/RUNNER` (`apk-plugin-runner`): broker address and credentials
 from the environment, its own `config.ini` published retained, a last will of `incoming/state = unavailable`,
 a telemetry tick that also feeds the `apk-plugin-health` healthcheck, `selftest_run` answered for its own
-module, and an exit (so Docker restarts it) when an agent thread returns or panics. `apk-osc`, `apk-midi` and
-`apk-aes70` also take `apk_plugin_runner::republish` — the counted, never-waiting publish their pumps carried in
-the orchestrator (PLAN-1120.01, PLAN-3317.01). Binaries that predate the
-runner (`apkaudio-playstation`, `netbox-agent`, `netgear-agent`, `trendnet-agent`, `soundcard-to-webrtc`,
-`webrtc-to-soundcard`) run as they are, with the healthcheck disabled.
+module, its self-description retained at `incoming/api`, and an exit (so Docker restarts it) when an agent
+thread returns or panics. `apk-osc`, `apk-midi` and `apk-aes70` also take `apk_plugin_runner::republish` — the
+counted, never-waiting publish their pumps carried in the orchestrator (PLAN-1120.01, PLAN-3317.01).
+`apkaudio-playstation`, `netbox-agent`, `netgear-agent` and `trendnet-agent` moved onto the runner in PLAN-3316.01
+step 7 and keep the base healthcheck; the three that are not on it — `soundcard-to-webrtc`, `webrtc-to-soundcard`
+and the one-shot `netbox-sync` — run with the healthcheck disabled.
 
 PLAN-3316.01.
 
@@ -72,10 +78,17 @@ curl -s -X POST http://127.0.0.1:8120/api/scan
 | `/api/looking-for` | `GET` | JSON | Exact search profile: active circling ports (5025, 111, 80), subnets, multicast groups, mDNS service types, and the bus topics read back from the Dante controller (`bus_subscriptions`) |
 | `/api/dante` | `GET` | JSON | What the Dante controller (`apkaudio-dante`, `Plugin-DANTE`) has published: every device (make/model, MAC, address, tx/rx counts, sample rate, clock role, subscription summary, liveness), the routing matrix (rx channel ← tx channel@device, status) and where it came from, the tx side, every flow (`flows`, and per device `flows` / `flow_count` / `inferred_flow_count`), and recent controller events. Also the `dante` key of `/api/status` |
 | `/api/dante/flows` | `GET` | JSON | Every Dante flow, channels nested: device, `tx`/`rx`, id, multicast, address:port, rate/encoding/latency, peer, `origin` (`reported` by the device, or `inferred` from its subscriptions), and per channel its slot, number, resolved name and — RX — the `source` it subscribes to, or — TX — the `destinations` subscribed to it, each with status |
-| `/api/roster` | `GET` | JSON | The bench as devices: every address with the services heard from it — mDNS, PTP, SAP, VISA, ping and `dante` — folded into one row, with its stable `key` (`mac:…` / `res:…` / `addr:…`), `vendor` (MAC OUI, else Dante/`*IDN?` manufacturer), `hostname`, every `addresses` it was heard at, and each service's own `address` |
+| `/api/roster` (alias `/api/bench`) | `GET` | JSON | The bench as devices: every address with the services heard from it — mDNS, PTP, SAP, VISA, ping and `dante` — folded into one row, with its stable `key` (`mac:…` / `res:…` / `addr:…`), `vendor` (MAC OUI, else Dante/`*IDN?` manufacturer), `hostname`, every `addresses` it was heard at, and each service's own `address` |
 | `/api/events` | `GET` | JSON | Rolling buffer of recent discovery events |
-| `/api/deaths` | `GET` | JSON | The graveyard — the last 50 things that stopped answering, why, and what was executed for it |
-| `/api/scan` | `POST` | JSON | Triggers an immediate active network sweep across local subnets and ARP cache |
+| `/api/deaths` (alias `/api/graveyard`) | `GET` | JSON | The graveyard — the last 50 things that stopped answering, why, and what was executed for it |
+| `/api/scan` (alias `/api/sweep`) | `POST` | JSON | "Sweep Network Now": revokes all trust first — everything found is unverified at once, the VISA hunter is asked to rescan — then sweeps; only what answers as itself comes back |
+| `/api/discovery/sweep` | `GET` / `POST` | JSON | The capture-point panel's view of the engine's sweep, and a sweep now *without* revoking trust |
+| `/api/resurrect` | `POST` | JSON | Re-probe one graveyard row (`id` in the body or `?id=`); it comes back only if the probe answers |
+| `/api/resurrect-all` | `POST` | JSON | The same for every row, six probes at a time |
+| `/api/kick` | `POST` | JSON | Bring a supervised plugin up by hand, bypassing the traffic requirement and the grave |
+| `/api/visa/refresh` | `POST` | JSON | Refresh one VISA instrument: `*IDN?` from here for a LAN/GPIB one, or ask the VISA agent on the bus for a serial one; 503 if the engine has no bus |
+| `/api/capture-points` | `GET` | JSON | Capture points as the plugins' topic trees describe them (`?category=protocol/type`) |
+| `/api/capture-points/verify` | `POST` | JSON | Probe one capture point (`id`) from the engine now |
 
 ### What the status page shows
 
@@ -172,19 +185,24 @@ loop. A container someone else started is adopted rather than fought over.
 
 **The Docker socket is the gate's (`APK-Docker-Gate`, `SRC/GATE`).** The engine
 holds no Docker socket and is not in the `docker` group. It talks to
-`apk-docker-gate` on `/run/apk-docker/docker.sock` (`APK_DOCKER_SOCKET`, on the
-shared `apk-docker-gate` volume). The gate has no network and no capabilities.
+`apk-docker-gate` on `/run/apk-docker/docker.sock` (the engine's `APK_DOCKER_SOCKET`,
+the gate's `APK_DOCKER_GATE_SOCKET`, on the shared `apk-docker-gate` volume; the gate
+reaches the daemon at `APK_DOCKER_UPSTREAM`). The gate has no network and no capabilities.
 It forwards `GET /containers/<n>/json`, `POST …/start`, `…/stop?t=`,
 `…/kill?signal=` and `DELETE /containers/<n>?force=&v=` for names matching
 `^(Plugin-|APK-|apk-)` (never its own), keeps a container's inspect on its own
 `apk-docker-gate-kept` volume just before it executes it, and raises it again on
-`POST /apk/recreate/<n>`. Everything else — any other path, query, name, or
+`POST /apk/recreate/<n>`; `GET /apk/health` asks the daemon's `/_ping`. Everything else — any other path, query, name, or
 any request body — is a 403. The engine never sends a create body.
 
 **Tunables in `ENGINE/config.ini`** (compiled in; `APK_ENGINE_CONFIG` names a
 file to read instead): `[sweep] candidate_subnets`, the /24s the unknown-device
 sweep probes beyond the host's own interfaces' (which are derived, not listed).
 `APK_DISCOVERY_SUBNETS` adds more at run time.
+
+**Environment** (`ENGINE/src/boot/config.rs`): `MQTT_HOST` (default `127.0.0.1`), `MQTT_PORT` (1883),
+`APK_DISCOVERY_HTTP_PORT` (8120), `APK_DISCOVERY_INTERVAL_SECS` (30, the circling interval),
+`APK_INACTIVITY_SECS` (300, the idle reaper), `APK_PRESENCE_TTL_SECS` (120), `APK_PLUGIN_GRAVE_SECS` (60).
 
 **No presence for serial ports or USB devices.** The Serial tab and
 `/api/status` list them; nothing is written under `Discovery/serial_com/` or
@@ -224,6 +242,29 @@ an unknown field is ignored, a missing one blanks one column.
 | `APK.audio/System/Protocols/dante/Event` | Ephemeral | One controller event `{kind, device, ts, …}`. Refreshes the named device, kept in a 50-entry ring for `/api/dante`; everything but metering and `device_updated` goes to the activity log |
 | `APK.audio/System/Protocols/+/incoming/api` | Retained | Each runner plugin's self-description. A `presence_protocols` in its `config.value` hands `Discovery/{token}/` to that hunter (see the presence row above). Not `…/{token}/config`: NODE.BareMetal overwrites several of those with its own manager document |
 | `APK.audio/System/Protocols/ping/Device/+` | Live | PLUGIN.PING's answering hosts (`ping_hosts`): the unknown-device sweep's candidates, in place of an ARP sweep of its own |
+
+
+## Build and test
+
+```bash
+cd SRC
+cargo test --offline -p apk-discovery-engine -p apk-docker-gate -p apk-plugin-runner   # 129 + 5 + 36 pass, 2026-10-30
+docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' --profile build build   # from the repo root
+```
+
+## Philosophy
+
+- **Unreachable is dead.** Nothing is presumed alive: every entry has a TTL, a death erases its retained topics with zero-length publishes, and a replayed retained snapshot may create an entry but never refresh one (`ENGINE/src/state/graveyard/`, `ENGINE/src/state/trust.rs`, the Liveness section above).
+- **Identity is not an address.** The roster keys a device by a fixed resource identity, else its MAC, and only last by address (`res:…` / `mac:…` / `addr:…`, `ENGINE/src/state/roster/place.rs`); a MAC contradicted by the ARP table is not trusted.
+- **Least privilege, measured.** The engine is uid 1000 with only `NET_BIND_SERVICE` and no Docker socket; the socket sits behind a gate with no network, no capabilities and a name allow-list that refuses any request body (`SRC/GATE/src/main.rs`, `Docker/docker-compose.yml`); file capabilities go on five binaries and nothing else (`Docker/Dockerfile`, `setcap`).
+- **A node declares its role, not its plugins.** Plugins start by compose profile, and the engine raises one only when the wire asks for it (`Docker/docker-compose.yml` header; `ENGINE/src/launcher/`).
+- **One owner per topic family.** The engine writes presence under `Discovery/{proto}/` only where no hunter's `incoming/api` claims `presence_protocols` (`MQTT Discovery Engine Topics` above).
+- **The bus is the only coupling.** Dante is read back off the controller's retained topics, tolerantly — an unknown field is ignored, a missing one blanks a column; the engine does not link `apkaudio-dante`.
+- **No hard-coded discovery lists.** The candidate subnets are tunables in `ENGINE/config.ini`, the host's own /24s are derived each pass (`ENGINE/src/scanner/subnets.rs`).
+- **Say when you die.** `_engine/status` carries a last will of `{"status":"dead"}` (`ENGINE/src/reporter.rs`).
+- **A probe asks, it does not assume.** Resurrect, refresh and verify re-run the real probe and change nothing unless it answers (`ENGINE/src/http_server/routes/graveyard.rs`, `visa.rs`).
+
+Plans for this repo live in the house roadmap, `Documentation/🛣Roadmap/roadmap.htm` in APK.audio.
 
 ---
 
