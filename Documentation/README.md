@@ -14,5 +14,5 @@ The documentation for `DISCOVERY.Engine`, in the same lanes as the APK.audio mon
 <!-- /wiki:lanes -->
 
 <!-- wiki:smoke -->
-**Smoke test** — ❌ FAIL 33/34 since 2026-10-30 18:07 EDT — [results](%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
+**Smoke test** — ✅ PASS 34/34 since 2026-10-30 19:01 EDT — [results](%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
 <!-- /wiki:smoke -->
