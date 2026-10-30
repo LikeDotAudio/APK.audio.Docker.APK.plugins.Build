@@ -10,6 +10,7 @@
 use apkaudio_contracts::device_publish::{Publication, Sighting};
 
 use super::shared::{identity_of, now_ms, say, unsaid, with, Shared};
+use super::sweep;
 use super::{KEY_PROTOCOLS, LINK_LEAF};
 
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub(super) fn sighted(s: &mut Shared, sighting: &Sighting, detail_topic: Option<
         Err(e) => eprintln!("   ⚠️  [{}] {} not tracked for presence: {e}", s.token, sighting.address),
     }
     if let (Some(detail), Ok(topic)) = (detail_topic, sighting.topic()) {
+        s.orphans.remove(detail);
         let mut want = identity_of(sighting, detail);
         want.insert(LINK_LEAF, topic);
         if s.rows.get(detail).map(|r| &r.want) != Some(&want) {
@@ -71,11 +73,13 @@ pub(super) fn sighted(s: &mut Shared, sighting: &Sighting, detail_topic: Option<
 /// Never waits on the broker, like [`seen`].
 pub fn gone(device_id: &str) {
     let (client, out) = with(|s| {
-        let p = s.tracker.gone(device_id, now_ms());
-        if let Some(p) = &p {
+        let p: Vec<_> = s.tracker.gone(device_id, now_ms()).into_iter().collect();
+        for p in &p {
             println!("⚪ [{}] {} offline (departed)", s.token, p.topic);
         }
-        (s.client.clone(), p.into_iter().collect::<Vec<_>>())
+        let mut out = sweep::expired(s, &p);
+        out.extend(p);
+        (s.client.clone(), out)
     });
     say(client, out);
 }
@@ -101,6 +105,7 @@ pub(super) fn retired(s: &mut Shared, old_id: &str, by: &Sighting) -> Vec<Public
     let mut out = Vec::new();
     if let Some(p) = s.tracker.retire(old_id) {
         println!("♻️  [{}] {} retired — now {new_topic}", s.token, p.topic);
+        out.extend(sweep::expired(s, std::slice::from_ref(&p)));
         out.push(p);
     }
     let old_topic = apkaudio_contracts::topics::discovery(&by.protocol, old_id).ok();

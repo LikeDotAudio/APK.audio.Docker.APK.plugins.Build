@@ -38,6 +38,12 @@ pub(super) struct Shared {
     pub(super) token: String,
     /// `{hunter detail prefix: its link and identity}`.
     pub(super) rows: BTreeMap<String, Row>,
+    /// `{prefix: link}` — retained links an earlier process left, collected
+    /// while a read-back window is open. See `sweep.rs`.
+    pub(super) found: BTreeMap<String, String>,
+    /// `{prefix: link}` — those links kept because their document is online
+    /// but unsighted; retracted when it goes offline. See `sweep.rs`.
+    pub(super) orphans: BTreeMap<String, String>,
     pub(super) warned_unstarted: bool,
 }
 
@@ -50,6 +56,8 @@ impl Shared {
             connected_at: None,
             token: String::new(),
             rows: BTreeMap::new(),
+            found: BTreeMap::new(),
+            orphans: BTreeMap::new(),
             warned_unstarted: false,
         }
     }

@@ -79,6 +79,13 @@
 //! with the links as well as the documents. A hunter that retracts a row
 //! calls [`unlink`], which retracts the link and the identity with it.
 //!
+//! A LINK NOBODY HERE SET. The same window reads back every retained
+//! `presence_topic` an earlier process left under this plugin's protocols. One
+//! no sighting accounts for is retracted, link and identity, unless its
+//! document is online — then it goes when that document goes offline. A device
+//! that departed while the plugin was down no longer leaves a leaf-only ghost
+//! under `Device/+` for ever (`sweep.rs`).
+//!
 //! AN ID THAT WAS NEVER A DEVICE. A hunter keyed MAC-then-name says a box under
 //! its name until the neighbour cache answers, then under its MAC. The name id
 //! did not go offline — it was the same box — so [`retire`] retracts its
@@ -91,6 +98,7 @@ mod document;
 mod hunter;
 mod session;
 mod shared;
+mod sweep;
 mod tracker;
 
 pub use config::{settings_from_config, KEY_INACTIVE_AFTER, KEY_PROTOCOLS};

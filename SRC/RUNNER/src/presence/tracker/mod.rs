@@ -174,6 +174,12 @@ impl Tracker {
         self.entries.is_empty()
     }
 
+    /// Whether the document at `topic` is one this tracker holds as online —
+    /// sighted, or adopted off the broker and not yet expired.
+    pub fn is_online(&self, topic: &str) -> bool {
+        self.entries.values().any(|e| e.online && e.topic == topic)
+    }
+
     /// `(online, offline)` — what the tick prints when something moved.
     pub fn counts(&self) -> (usize, usize) {
         let online = self.entries.values().filter(|e| e.online).count();
