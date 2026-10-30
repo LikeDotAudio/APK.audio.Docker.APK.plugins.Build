@@ -31,7 +31,7 @@ A terminal node declares its role, not its plugins:
 | `discovery` | the engine and the gate, DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL, PING (`net_raw`) |
 | `l2` | MILAN, PTP (`net_raw`) |
 | `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`), AES67 (also under its own `aes67` profile) |
-| `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX |
+| `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX, NDI |
 | `control` | OSC, MIDI (`/dev/snd`), AES70 |
 | `instruments` | SERIAL_COM (raised by the engine when a serial port is present), VISA (`apk-visa`, out of the orchestrator since PLAN-3316.01 step 6.6) |
 | `switches` | NETGEAR, TRENDNET, SNMP |
