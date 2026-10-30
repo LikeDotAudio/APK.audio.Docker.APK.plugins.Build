@@ -4,7 +4,7 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 33/33 checks, since 2026-10-30 14:44 EDT
+**✅ PASS** — 33/33 checks, since 2026-10-30 18:01 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -36,12 +36,12 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-SAP` | ✅ | running, healthy |
 | container | `Plugin-SERIAL_COM` | ✅ | running, healthy |
 | container | `Plugin-SNMP` | ✅ | running |
-| container | `Plugin-SOUNDCARD_IN` | ✅ | running |
-| container | `Plugin-SOUNDCARD_OUT` | ✅ | running |
+| container | `Plugin-SOUNDCARD_IN` | ✅ | running, healthy |
+| container | `Plugin-SOUNDCARD_OUT` | ✅ | running, healthy |
 | container | `Plugin-SPACENAVIGATOR` | ✅ | running, healthy |
 | container | `Plugin-TRENDNET` | ✅ | running, healthy |
 | container | `Plugin-VISA` | ✅ | running, healthy |
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/DISCOVERY.Engine`
 
-<!-- smoke:sig 7fb12c4fb297 since 2026-10-30 14:44 EDT -->
+<!-- smoke:sig 3dfdd05401eb since 2026-10-30 18:01 EDT -->
