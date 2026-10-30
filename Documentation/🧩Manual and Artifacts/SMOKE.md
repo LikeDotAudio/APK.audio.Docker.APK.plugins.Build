@@ -4,7 +4,7 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 ← [Wiki home](../README.md)
 
-**❌ FAIL** — 27/32 checks, since 2026-10-30 12:51 EDT
+**❌ FAIL** — 27/33 checks, since 2026-10-30 13:37 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -21,6 +21,7 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `APK-Docker-Gate` | ✅ | running, healthy |
 | container | `Plugin-MIDI` | ✅ | running, healthy |
 | container | `Plugin-MILAN` | ❌ | exited, unhealthy |
+| container | `Plugin-NDI` | ❌ | not on this machine |
 | container | `Plugin-NETBOX` | ✅ | running, healthy |
 | container | `Plugin-NETBOX-Sync` | ❌ | one-shot, exited 1 |
 | container | `Plugin-NETGEAR` | ✅ | running, healthy |
@@ -43,4 +44,4 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/DISCOVERY.Engine`
 
-<!-- smoke:sig 3c13bb9a3414 since 2026-10-30 12:51 EDT -->
+<!-- smoke:sig 50f396ac6f7e since 2026-10-30 13:37 EDT -->
