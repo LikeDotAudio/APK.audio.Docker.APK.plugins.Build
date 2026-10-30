@@ -90,10 +90,13 @@
 # It is NOT true that nothing reads them. Two publishers serialize the WHOLE
 # file onto the bus, so every key in it becomes a public claim:
 #
-#   orchestrator/src/mqtt.rs   walks this directory, parses each config.ini,
-#     and publishes it RETAINED to `<topic>/config` -- plus `<topic>/status`
-#     and `<topic>/host`. It is the one reader of `topic`, via
-#     `sect.get("topic")`, defaulting to APK.audio/System/Protocols/<suffix>.
+#   apk-plugin-runner (RUNNER/src/lib.rs, `publish_config`)   every plugin
+#     publishes its OWN compiled-in config.ini RETAINED to `<topic>/config`
+#     -- plus `<topic>/status` and `<topic>/host` -- since PLAN-3316.01; it
+#     reads `topic` through `module_topic`, defaulting to
+#     APK.audio/System/Protocols/<token>. (The orchestrator,
+#     NODE.BareMetal/SRC/Core/ORCHESTRATOR:hunter:VISA/src/mqtt.rs, still
+#     does the same walk for the node's own module folders, not for these.)
 #   ProtocolConfigDisplay.jsx  fetches the same file over APK:OS/server.py's
 #     /api/config and republishes it RETAINED to APK.audio/System/Config/<proto>.
 #     server.py pins `parser.optionxform = str` for exactly this reason.
@@ -118,7 +121,7 @@
 # declare a key only where a named function loads it, and name that function
 # in the file beside the key. What survived the 2026-08-29 sweep:
 #
-#   topic          every crate that has one -- orchestrator/src/mqtt.rs reads it
+#   topic          every crate that has one -- the runner's `module_topic` reads it
 #   topic_publish  apkaudio-sql only -- agent.rs:89, used at agent.rs:421
 #   topic_listen   nowhere. Removed from all 14 crates that declared it.
 #   topic_ignore   nowhere. Removed from all 14.
