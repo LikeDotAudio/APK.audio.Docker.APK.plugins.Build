@@ -163,6 +163,8 @@ members = [
     "../../LIBRARY/LIB.MAC_LOOKUP/SRC",
     "../../LIBRARY/LIB.EMBER/SRC",
     "../../PLUGINS/PLUGIN.MIDI/SRC",
+    # NDI: the standing watch apk-ndi, and its three tools (PLAN-3405.01).
+    "../../PLUGINS/PLUGIN.NDI/SRC",
     "../../LIBRARY/LIB.MQTT/SRC",
     "../../LIBRARY/LIB.NCP/SRC",
     "../../PLUGINS/PLUGIN.NMOS/SRC",

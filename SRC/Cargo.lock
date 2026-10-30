@@ -352,6 +352,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-ndi"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "mdns-sd",
+ "rumqttc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-netbox"
 version = "0.1.0"
 dependencies = [
