@@ -31,9 +31,10 @@ module, so the bus cannot tell which language a plugin was written in:
 
 The exit codes, the topics, the vocabularies and the report's JSON are the
 Rust crate's and contracts/rust/src/self_test.rs's, SPELLED HERE rather than
-imported, for the reason apk_plugin_api.py gives: the APK.plugin.SDK carries
-runner/ and not contracts/python, so a plugin that builds from its own
-repository must not need the monorepo to start. `test_apk_plugin_runner.py`
+imported, for the reason apk_plugin_api.py gives: a plugin that builds from
+its own repository must not need the monorepo to start, and only SDK tags from
+sdk-v0.9 on carry contracts/python beside runner/ (a plugin pinned to an older
+tag gets the runner alone). `test_apk_plugin_runner.py`
 reads the Rust sources and fails when the two disagree.
 
     import apk_plugin_runner as runner

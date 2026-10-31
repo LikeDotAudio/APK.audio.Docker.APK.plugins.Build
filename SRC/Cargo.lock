@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-maclookup"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "apkaudio-contracts",
  "ureq",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-mqtt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "apkaudio-contracts",
  "serde_json",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-nmos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-ocabin"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "apkaudio-contracts",
  "serde_json",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-plugin-modules-esp32"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "apkaudio-ocabin",
 ]
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-snmp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "apkaudio-contracts",
  "pyo3",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-soundcard-to-webrtc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "apk-plugin-runner",
