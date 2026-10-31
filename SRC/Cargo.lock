@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-maclookup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apkaudio-contracts",
  "ureq",
@@ -318,6 +318,7 @@ version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-snmp 0.2.0 (git+https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP?tag=snmp-v0.2.0)",
  "rumqttc",
 ]
 
@@ -350,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-mqtt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apkaudio-contracts",
  "serde_json",
@@ -542,10 +543,18 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-snmp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apkaudio-contracts",
  "pyo3",
+]
+
+[[package]]
+name = "apkaudio-snmp"
+version = "0.2.0"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP?tag=snmp-v0.2.0#316a286c76d4f06954ebc4d52b426345d5ff7e97"
+dependencies = [
+ "apkaudio-contracts",
 ]
 
 [[package]]
@@ -586,6 +595,7 @@ version = "0.1.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-snmp 0.2.0 (git+https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP?tag=snmp-v0.2.0)",
  "clap",
  "rumqttc",
  "serde_json",
