@@ -7,8 +7,7 @@
 
 use super::super::probe::probe_host_liveness;
 use super::super::sentinel::Killer;
-use super::grave;
-use crate::state::{iso_now, DeathRecord};
+use crate::state::DeathRecord;
 
 /// What the patrol reads of one device, cloned under the state lock.
 struct DeviceRow {
@@ -18,7 +17,6 @@ struct DeviceRow {
     protocol: String,
     make: String,
     model: String,
-    first_seen: u64,
     last_seen: u64,
     was_online: bool,
 }
@@ -54,7 +52,7 @@ impl Killer {
             };
 
             if !is_alive {
-                confirmed_deaths.push(self.reap_device(now, row));
+                confirmed_deaths.extend(self.reap_device(now, row));
             } else if !row.was_online {
                 // ⚠️ NO REVIVAL HERE. A port answering is not the device
                 // answering AS ITSELF — after a DHCP move it is whoever holds
@@ -77,80 +75,31 @@ impl Killer {
                 protocol: d.protocol.clone(),
                 make: d.make.clone(),
                 model: d.model.clone(),
-                first_seen: d.first_seen,
                 last_seen: d.last_seen,
                 was_online: d.is_online,
             })
             .collect())
     }
 
-    /// Declare one device dead: log it, take it out of the live map into the
-    /// graveyard, erase its retained topics, and unspin its plugin when no
-    /// other online device uses the protocol.
-    fn reap_device(&self, now: u64, row: DeviceRow) -> DeathRecord {
-        let DeviceRow { id, ip, port, protocol, make, model, first_seen, last_seen, .. } = row;
-
-        // Device failed liveness check!
-        println!(
-            "💀 [KILLER] Device {} {} [{}:{}] is DEAD / unresponsive!",
-            make, model, ip, port
-        );
-
-        let silent = now.saturating_sub(last_seen);
-        // The VISA device tree is the hunter's; this engine no longer
-        // writes into it, so it has nothing there to erase.
-        let topics = vec![
-            crate::bus_topics::presence_topic(&protocol, &id),
-            crate::bus_topics::presence_topic(&protocol, &format!("{}:{}", protocol, id)),
-        ];
-
-        let death_record = DeathRecord {
-            id: id.clone(),
-            kind: "device".to_string(),
-            protocol: protocol.clone(),
-            label: format!("{} {}", make, model).trim().to_string(),
-            ip: ip.clone(),
-            first_seen,
-            last_seen,
-            died_at: now,
-            iso_died: iso_now(),
-            silent_secs: silent,
-            reason: format!("liveness probe failed at {}:{}; device powered off or unreachable", ip, port),
-            topics,
-            orphaned_service: None,
-        };
-
-        // Erase from live state
-        {
-            let mut st = self.state.lock().unwrap();
-            st.devices.remove(&id);
-            grave::bury(&mut st, &death_record);
-            st.add_event(
-                "death",
-                &protocol,
-                &format!("DEVICE DIED: {} {} [{}:{}] — container unspinning", make, model, ip, port),
-                serde_json::json!({
-                    "action": "death",
-                    "deviceId": id,
-                    "ip": ip,
-                    "port": port,
-                }),
-            );
-        }
-
-        // Erase retained topics immediately
-        self.reporter.report_death(&death_record);
+    /// Declare one device dead: off the live table into the graveyard, its
+    /// presence topic erased, and its plugin unspun when no other online
+    /// device speaks its protocol. (A device kind serves no plugin in the
+    /// lifecycle's sense — it is the scanner's — so this arm keeps its own
+    /// rule for the protocol's plugin.)
+    fn reap_device(&self, now: u64, row: DeviceRow) -> Option<DeathRecord> {
+        let DeviceRow { id, ip, port, protocol, make, model, .. } = row;
+        println!("💀 [KILLER] Device {} {} [{}:{}] is DEAD / unresponsive!", make, model, ip, port);
+        let reason = format!("liveness probe failed at {}:{}; device powered off or unreachable", ip, port);
+        let rec = self.bury_one(|st| st.devices.retract(&id, now, reason))?;
 
         // Unspin container & shut off process if no other live device uses this protocol
         let other_devices_live = {
             let st = self.state.lock().unwrap();
             st.devices.values().any(|d| d.protocol == protocol && d.is_online)
         };
-
         if !other_devices_live {
             self.execute_death_for_service(&protocol, &format!("all {} devices are dead", protocol));
         }
-
-        death_record
+        Some(rec)
     }
 }

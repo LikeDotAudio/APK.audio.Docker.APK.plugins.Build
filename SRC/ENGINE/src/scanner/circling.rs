@@ -60,7 +60,7 @@ pub fn start_circling_loop(
             // See live_devices() for why the filter is the whole fix.
             {
                 let mut st = state.lock().unwrap();
-                st.devices = scanner.live_devices();
+                st.sync_devices(scanner.live_devices());
             }
 
             let every = unknown_every();
@@ -82,7 +82,7 @@ pub fn start_circling_loop(
                 let revoked = if revoke {
                     let n = scanner.revoke_trust();
                     scanner.save();
-                    state.lock().unwrap().devices = scanner.live_devices();
+                    state.lock().unwrap().sync_devices(scanner.live_devices());
                     Some(n)
                 } else {
                     None
@@ -123,7 +123,7 @@ pub fn start_circling_loop(
                     // already in flight when "Sweep Network Now" was pressed
                     // must not put back what it verified BEFORE the press.
                     let epoch = st.trust_epoch;
-                    st.devices = scanner.live_devices().into_iter().filter(|(_, d)| d.last_seen >= epoch).collect();
+                    st.sync_devices(scanner.live_devices().into_iter().filter(|(_, d)| d.last_seen >= epoch).collect());
                     st.sweep_in_progress = false;
                     st.last_sweep_at = Some(now);
                     st.sweep_count += 1;

@@ -41,7 +41,7 @@ impl DiscoveryState {
         let now = now_secs();
         let key = format!("{}:{}", sap.source_ip, sap.session_name);
         let preview = sap.payload.lines().take(5).collect::<Vec<&str>>().join("\n");
-        let entry = self.sap_sessions.entry(key).or_insert_with(|| SapSessionEntry {
+        let (entry, seen) = self.sap_sessions.see_with(key, || SapSessionEntry {
             session_name: sap.session_name.clone(),
             source_ip: sap.source_ip.clone(),
             payload_preview: preview,
@@ -49,11 +49,14 @@ impl DiscoveryState {
             last_seen: now,
         });
         entry.last_seen = now;
+        self.note_seen(&seen, "announced again on SAP");
     }
 
+    /// One host Plugin-PING says answered its echo. A REPORTED thing: it dies
+    /// with Plugin-PING or after PING_TTL_SECS unsaid (`reap_reported`).
     pub fn record_ping(&mut self, host: PingSeen) {
         let now = now_secs();
-        let entry = self.ping_hosts.entry(host.ip.clone()).or_insert_with(|| PingHostEntry {
+        let (entry, seen) = self.ping_hosts.see_with(host.ip.clone(), || PingHostEntry {
             host: host.clone(),
             first_seen: now,
             last_seen: now,
@@ -65,16 +68,16 @@ impl DiscoveryState {
         }
         entry.host = host;
         entry.last_seen = now;
+        self.note_seen(&seen, "Plugin-PING says it answers its echo again");
     }
 
     /// Record one mDNS sighting; true when it is NEWS — a service, name or
     /// source this engine was not already holding (first sighting, or back
-    /// after the patrol reaped it).
+    /// after it died).
     pub fn record_mdns(&mut self, mdns: &MdnsDiscovered) -> bool {
         let now = now_secs();
         let key = format!("{}:{}:{}", mdns.plugin_token, mdns.device_name, mdns.source_ip);
-        let news = !self.mdns_services.contains_key(&key);
-        let entry = self.mdns_services.entry(key).or_insert_with(|| MdnsServiceEntry {
+        let (entry, seen) = self.mdns_services.see_with(key, || MdnsServiceEntry {
             service_type: mdns.service_type.clone(),
             plugin_token: mdns.plugin_token.clone(),
             device_name: mdns.device_name.clone(),
@@ -83,10 +86,28 @@ impl DiscoveryState {
             last_seen: now,
         });
         entry.last_seen = now;
-        news
+        self.note_seen(&seen, "announced again on mDNS");
+        seen.news
     }
 
     pub fn record_device(&mut self, dev: DiscoveredDevice) {
-        self.devices.insert(dev.id.clone(), dev);
+        let seen = self.devices.see(dev.id.clone(), dev);
+        self.note_seen(&seen, "answered the scanner as itself");
+    }
+
+    /// ── THE SCANNER'S PASS, folded in. Every device it verifies is seen.
+    /// One it no longer verifies is NOT dropped (that was a death with no
+    /// grave): it is shown offline and dies by `device_ttl` unless it answers
+    /// as itself again — the same rule as an agent's `stale` before a rescan.
+    pub fn sync_devices(&mut self, verified: std::collections::HashMap<String, DiscoveredDevice>) {
+        for (key, row) in self.devices.iter_mut() {
+            if !verified.contains_key(key) {
+                row.is_online = false;
+            }
+        }
+        for (key, dev) in verified {
+            let seen = self.devices.see(key, dev);
+            self.note_seen(&seen, "answered the scanner as itself");
+        }
     }
 }

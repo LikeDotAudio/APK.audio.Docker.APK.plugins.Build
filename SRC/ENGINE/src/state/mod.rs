@@ -14,6 +14,7 @@ mod capture_points;
 mod wires;
 mod roster;
 mod graveyard;
+pub(crate) mod lifecycle;
 mod looking_for;
 mod report;
 #[cfg(test)]
@@ -34,3 +35,4 @@ pub use wires::dante::record::DanteOutcome;
 pub use roster::place::is_gateway_bus_resource;
 pub use report::counters::DiscoveryCounters;
 pub use store::DiscoveryState;
+pub use lifecycle::{Death, Discovered, KnownBy, LiveTable, Seen, SerialInstrument, PluginPtpClock};

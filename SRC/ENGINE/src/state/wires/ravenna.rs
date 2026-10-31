@@ -20,42 +20,38 @@ pub struct RavennaStreamEntry {
 }
 
 impl DiscoveryState {
+    /// Fold one Plugin-RAVENNA word in. A stream is a REPORTED thing with no
+    /// retraction: it dies when Plugin-RAVENNA stops restating it for
+    /// STREAM_TTL_SECS, or with the agent (`reap_reported`) — into the
+    /// graveyard, never silently off the table.
     pub fn record_ravenna_bus(&mut self, msg: crate::ravenna_bus::RavennaBusMsg) {
         use crate::ravenna_bus::RavennaBusMsg;
         let now = now_secs();
         match msg {
             RavennaBusMsg::Field { host, stream, key, value } => {
                 let id = format!("{host}/{stream}");
-                if !self.ravenna_streams.contains_key(&id) {
-                    self.add_event("ravenna", "ravenna", &format!("RAVENNA stream: {stream} on {host}"),
-                        serde_json::json!({"action": "ravenna_stream_seen", "host": host, "stream": stream}));
-                }
-                let entry = self.ravenna_streams.entry(id).or_insert_with(|| RavennaStreamEntry {
-                    host,
-                    stream,
+                let (entry, seen) = self.ravenna_streams.see_with(id, || RavennaStreamEntry {
+                    host: host.clone(),
+                    stream: stream.clone(),
                     fields: BTreeMap::new(),
                     first_seen: now,
                     last_seen: now,
                 });
                 entry.last_seen = now;
                 entry.fields.insert(key, value);
-            }
-            RavennaBusMsg::HostPresence { host, topic } if topic.is_empty() => {
-                self.ravenna_host_presence.remove(&host);
+                if seen.news {
+                    self.add_event("ravenna", "ravenna", &format!("RAVENNA stream: {stream} on {host}"),
+                        serde_json::json!({"action": "ravenna_stream_seen", "host": host, "stream": stream}));
+                }
+                self.note_seen(&seen, "Plugin-RAVENNA restates it again");
             }
             RavennaBusMsg::HostPresence { host, topic } => {
-                self.ravenna_host_presence.insert(host, topic);
+                self.ravenna_host_presence.said(host, (!topic.is_empty()).then_some(topic));
             }
-            RavennaBusMsg::Presence { topic, doc: Some(doc) } => {
-                self.ravenna_presence.insert(topic, doc);
-            }
-            RavennaBusMsg::Presence { topic, doc: None } => {
-                self.ravenna_presence.remove(&topic);
+            RavennaBusMsg::Presence { topic, doc } => {
+                self.ravenna_presence.said(topic, doc);
             }
         }
-        // A stream unsaid for ten TTLs is not coming back as the same row.
-        self.ravenna_streams
-            .retain(|_, s| now.saturating_sub(s.last_seen) <= crate::ravenna_bus::STREAM_TTL_SECS * 10);
     }
 
     /// Streams restated inside the TTL — what the tab and the badge call live,

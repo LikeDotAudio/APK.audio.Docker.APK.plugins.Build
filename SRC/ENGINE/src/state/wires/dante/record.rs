@@ -14,6 +14,9 @@ pub struct DanteOutcome {
     pub evidence: bool,
     /// Something worth putting on the engine's own `_event` stream.
     pub announce: Option<serde_json::Value>,
+    /// The retirement a cleared snapshot caused, already in the graveyard;
+    /// the caller reports it.
+    pub death: Option<crate::state::DeathRecord>,
 }
 
 impl DiscoveryState {
@@ -28,9 +31,12 @@ impl DiscoveryState {
     /// REFRESHES one. Anything no wire confirms in that window dies and is
     /// erased, which is how the ghosts of a dead controller leave the tree.
     ///
-    /// A ZERO-LENGTH SNAPSHOT IS A RETIREMENT, NOT A DEATH: the controller
-    /// clears the old name on a rename, and the engine's own erasure after a
-    /// death echoes back the same way. Either way the entry simply goes.
+    /// A ZERO-LENGTH SNAPSHOT IS A RETIREMENT: the controller clears the old
+    /// name on a rename, and the engine's own erasure after a death echoes
+    /// back the same way (then the table no longer holds it, and nothing
+    /// happens). A retirement still goes to the graveyard — no thing leaves a
+    /// table any other way — worded as what it is, and it never orphans
+    /// Plugin-DANTE: the controller that said it is plainly running.
     ///
     /// `online:false` IS A DEPARTURE. It is kept on the map until the next
     /// reap, which turns it into a death record — one path for every death.
@@ -38,19 +44,19 @@ impl DiscoveryState {
         let now = now_secs();
         match msg {
             DanteMsg::Snapshot { segment, payload: None, .. } => {
-                match self.dante_devices.remove(&segment) {
-                    Some(gone) => {
-                        self.add_event(
-                            "dante",
-                            "dante",
-                            &format!("Dante device '{}' retired from the bus (snapshot cleared)", gone.name),
-                            serde_json::json!({"device": gone.name, "action": "cleared"}),
-                        );
+                let reason = "retired from the bus by the Dante controller (snapshot cleared: a rename, or the device was removed)".to_string();
+                match self.dante_devices.retract(&segment, now, reason) {
+                    Some(mut gone) => {
+                        gone.may_orphan = false;
+                        let name = gone.record.label.clone();
+                        self.forget_dante_flows(&gone.record.topics);
+                        let death = self.bury(vec![gone]).pop();
                         DanteOutcome {
                             evidence: false,
                             announce: Some(serde_json::json!({
-                                "protocol": "dante", "action": "dante_device_cleared", "device": gone.name,
+                                "protocol": "dante", "action": "dante_device_cleared", "device": name,
                             })),
+                            death,
                         }
                     }
                     None => DanteOutcome::default(),
@@ -105,14 +111,17 @@ impl DiscoveryState {
                     _ => (String::new(), None),
                 };
                 let evidence = !retained && entry.online;
-                self.dante_devices.insert(segment, entry);
+                let seen = self.dante_devices.see(segment, entry);
+                if entry_online_now(&seen, evidence) {
+                    self.note_seen(&seen, "the Dante controller describes it live again");
+                }
                 let announce = action.map(|a| {
                     self.add_event("dante", "dante", &summary, details.clone());
                     let mut d = details;
                     d["action"] = serde_json::json!(a);
                     d
                 });
-                DanteOutcome { evidence, announce }
+                DanteOutcome { evidence, announce, death: None }
             }
 
             DanteMsg::Routing { routes, retained } => {
@@ -123,7 +132,7 @@ impl DiscoveryState {
                         self.dante_routing_at = Some(now);
                     }
                     None => {
-                        self.dante_routing.clear();
+                        self.dante_routing = Vec::new();
                         self.dante_routing_at = None;
                     }
                 }
@@ -147,7 +156,7 @@ impl DiscoveryState {
                         serde_json::json!({"subscriptions": after, "replayed": retained}),
                     );
                 }
-                DanteOutcome { evidence: !retained && !self.dante_routing.is_empty(), announce: None }
+                DanteOutcome { evidence: !retained && !self.dante_routing.is_empty(), announce: None, death: None }
             }
 
             DanteMsg::Event { event, retained } => {
@@ -176,7 +185,7 @@ impl DiscoveryState {
                     let on = if device.is_empty() { String::new() } else { format!(" on '{device}'") };
                     self.add_event("dante", "dante", &format!("Dante {kind}{on}{detail}"), event);
                 }
-                DanteOutcome { evidence, announce: None }
+                DanteOutcome { evidence, announce: None, death: None }
             }
         }
     }
@@ -201,4 +210,10 @@ impl DiscoveryState {
         }
         self.dante_devices.iter().find(|(_, e)| e.name == name).map(|(k, _)| k.clone())
     }
+}
+
+/// A Dante box leaves the graveyard only on a LIVE word that it is online —
+/// never on a broker replay of a dead controller's retained snapshot.
+fn entry_online_now(seen: &crate::state::Seen, evidence: bool) -> bool {
+    seen.news && evidence
 }

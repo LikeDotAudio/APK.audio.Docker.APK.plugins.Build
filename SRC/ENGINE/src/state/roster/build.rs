@@ -97,7 +97,7 @@ impl DiscoveryState {
         //    A SERIAL INSTRUMENT IS NOT A HOST EITHER: its address is its port
         //    (`/dev/ttyUSB0`), which ARP has never heard of, and it is keyed on
         //    its resource the same way.
-        for dev in self.devices.values().chain(self.serial_instruments.values()) {
+        for dev in self.devices.values().chain(self.serial_instruments.values().map(|s| &s.0)) {
             let fixed = (is_gateway_bus_resource(&dev.resource) || dev.resource.starts_with("ASRL"))
                 .then_some(dev.resource.as_str());
             let mac = (!dev.mac.is_empty()).then_some(dev.mac.as_str());

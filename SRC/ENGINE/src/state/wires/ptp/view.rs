@@ -15,7 +15,8 @@ impl DiscoveryState {
             self.ptp_clocks.values().map(|c| crate::ptp_bus::norm_identity(&c.clock_identity)).collect();
         self.ptp_plugin_clocks
             .values()
-            .filter_map(|(l, last_seen)| {
+            .filter_map(|c| {
+                let (l, last_seen) = (&c.leaves, &c.last_seen);
                 let id = l.get("clock_id")?;
                 if own.contains(&crate::ptp_bus::norm_identity(id)) {
                     return None;
@@ -78,7 +79,7 @@ impl DiscoveryState {
                     "clock_identity": identity, "domain": domain, "version": version,
                     "streams": streams, "last_seen": last_seen, "live": live,
                     "heard": self.ptp_clocks.values().map(|c| c.clock_identity.clone())
-                        .chain(self.ptp_plugin_clocks.values().filter_map(|(l, _)| l.get("clock_id").cloned()))
+                        .chain(self.ptp_plugin_clocks.values().filter_map(|c| c.leaves.get("clock_id").cloned()))
                         .any(|c| crate::ptp_bus::norm_identity(&c) == crate::ptp_bus::norm_identity(&identity)),
                 })
             })

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::serial::{self, SerialPort, SerialScan, UsbDevice};
-use crate::state::{iso_now, now_secs, DeathRecord, DiscoveryState};
+use crate::state::{now_secs, DeathRecord, DiscoveryState};
 
 /// A serial port as the engine has held it: the sysfs reading plus when.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,78 +100,45 @@ impl DiscoveryState {
         for port in scan.ports {
             let key = serial_port_key(&port);
             seen_ports.insert(key.clone());
-            match self.serial_ports.get_mut(&key) {
-                Some(e) => {
-                    e.port = port;
-                    e.last_seen = now;
-                }
-                None => {
-                    changes.plugged_ports.push(port.clone());
-                    self.serial_ports.insert(key, SerialPortEntry { port, first_seen: now, last_seen: now });
-                }
+            let (e, seen) = self.serial_ports.see_with(key, || SerialPortEntry { port: port.clone(), first_seen: now, last_seen: now });
+            e.port = port.clone();
+            e.last_seen = now;
+            if seen.news {
+                changes.plugged_ports.push(port);
             }
+            self.note_seen(&seen, "plugged in again");
         }
         let mut seen_usb = std::collections::BTreeSet::new();
         for dev in scan.usb {
             let key = dev.key.clone();
             seen_usb.insert(key.clone());
-            match self.usb_devices.get_mut(&key) {
-                Some(e) => {
-                    e.device = dev;
-                    e.last_seen = now;
-                }
-                None => {
-                    changes.plugged_usb.push(dev.clone());
-                    self.usb_devices.insert(key, UsbDeviceEntry { device: dev, first_seen: now, last_seen: now });
-                }
+            let (e, seen) = self.usb_devices.see_with(key, || UsbDeviceEntry { device: dev.clone(), first_seen: now, last_seen: now });
+            e.device = dev.clone();
+            e.last_seen = now;
+            if seen.news {
+                changes.plugged_usb.push(dev);
             }
+            self.note_seen(&seen, "plugged in again");
         }
 
+        // UNPLUGGED: the kernel removed its node, so absence is proof and there
+        // is no TTL to wait out — and no silence: `silent_secs` is 0.
+        // Nothing retained to erase either: the engine says no presence for
+        // ports or USB devices (coordinator/serial.rs).
         let gone_ports: Vec<String> = self.serial_ports.keys().filter(|k| !seen_ports.contains(*k)).cloned().collect();
         let gone_usb: Vec<String> = self.usb_devices.keys().filter(|k| !seen_usb.contains(*k)).cloned().collect();
-        let ports_left = !self.serial_ports.is_empty() && gone_ports.len() < self.serial_ports.len();
-        let iso = iso_now();
+        let unplugged = || "unplugged — its node left sysfs".to_string();
+        let mut deaths = Vec::new();
         for key in gone_ports {
-            let e = self.serial_ports.remove(&key).unwrap();
-            changes.deaths.push(DeathRecord {
-                id: key.clone(),
-                kind: "serial".to_string(),
-                protocol: serial::SERVICE.to_string(),
-                label: serial_label(&e.port),
-                ip: "—".to_string(),
-                first_seen: e.first_seen,
-                last_seen: e.last_seen,
-                died_at: now,
-                iso_died: iso.clone(),
-                silent_secs: 0,
-                reason: "unplugged — its node left sysfs".to_string(),
-                // Nothing retained to erase: the engine says no presence for
-                // ports or USB devices (coordinator/serial.rs).
-                topics: Vec::new(),
-                orphaned_service: if ports_left { None } else { Some(serial::SERVICE.to_string()) },
-            });
+            deaths.extend(self.serial_ports.retract(&key, now, unplugged()));
         }
         for key in gone_usb {
-            let e = self.usb_devices.remove(&key).unwrap();
-            let d = &e.device;
-            changes.deaths.push(DeathRecord {
-                id: key.clone(),
-                kind: "usb".to_string(),
-                protocol: "usb".to_string(),
-                label: format!("{} (USB {}:{} at {})", usb_label(d), d.vendor_id, d.product_id, d.sysfs_id),
-                ip: "—".to_string(),
-                first_seen: e.first_seen,
-                last_seen: e.last_seen,
-                died_at: now,
-                iso_died: iso.clone(),
-                silent_secs: 0,
-                reason: "unplugged — its node left sysfs".to_string(),
-                // Nothing retained to erase: the engine says no presence for
-                // ports or USB devices (coordinator/serial.rs).
-                topics: Vec::new(),
-                orphaned_service: None,
-            });
+            deaths.extend(self.usb_devices.retract(&key, now, unplugged()));
         }
+        for d in deaths.iter_mut() {
+            d.record.silent_secs = 0;
+        }
+        changes.deaths = self.bury(deaths);
 
         // THE FIRST SCAN IS AN INVENTORY, NOT A HOTPLUG STORM: one line for
         // what was already there, then one line per plug or unplug.
@@ -200,20 +167,6 @@ impl DiscoveryState {
                     serde_json::json!({"action": "plugged", "usb": d.key}),
                 );
             }
-        }
-        for rec in &changes.deaths {
-            self.deaths_total += 1;
-            self.add_event(
-                "death",
-                &rec.protocol,
-                &format!("UNPLUGGED: {}", rec.label),
-                serde_json::json!({"action": "death", "kind": rec.kind, "id": rec.id,
-                                   "orphaned_service": rec.orphaned_service}),
-            );
-            self.deaths.insert(0, rec.clone());
-        }
-        if self.deaths.len() > 50 {
-            self.deaths.truncate(50);
         }
         changes
     }

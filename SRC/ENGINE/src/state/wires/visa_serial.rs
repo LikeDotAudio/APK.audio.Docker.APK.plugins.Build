@@ -35,7 +35,8 @@
 //! The Resurrect button cannot help — a tty is not a TCP port to probe.
 
 use crate::scanner::{DiscoveredDevice, VERIFIED_TTL_SECS};
-use crate::state::{iso_now, now_secs, DeathRecord, DiscoveryState};
+use crate::state::lifecycle::SerialInstrument;
+use crate::state::{now_secs, DeathRecord, DiscoveryState};
 use crate::visa_bus::VisaBusMsg;
 
 /// The graveyard `kind` of a serial / USB instrument the VISA agent reported.
@@ -59,15 +60,18 @@ impl DiscoveryState {
                             dev.first_seen = prev.first_seen.min(dev.first_seen.max(1));
                         }
                     }
-                    self.exhume_serial(&dev);
-                    self.serial_instruments.insert(topic, dev);
+                    // The agent verified it again: it is not dead, whatever
+                    // the graveyard says.
+                    let id = dev.id.clone();
+                    self.serial_instruments.see(topic, SerialInstrument(dev));
+                    self.exhume(SERIAL_KIND, &id, "answered the VISA agent as itself");
                     return None;
                 }
                 if dev.status == "stale" {
                     // The clean slate: keep it, offline, until it answers or
                     // its `verified_at` runs out (reap_serial_instruments).
-                    if self.serial_instruments.contains_key(&topic) {
-                        self.serial_instruments.insert(topic, dev);
+                    if let Some(row) = self.serial_instruments.get_mut(&topic) {
+                        *row = SerialInstrument(dev);
                     }
                     return None;
                 }
@@ -85,87 +89,21 @@ impl DiscoveryState {
         }
     }
 
-    /// The reaper's arm: every live row the agent has not re-verified inside
-    /// the TTL — the death a dead agent causes by saying nothing at all.
+    /// The reaper's TTL arm: every live row the agent has not re-verified
+    /// inside the TTL — the death a dead agent causes by saying nothing at
+    /// all. Buried here. `reap_dead` runs the same `reap` on the table, and the
+    /// agent-liveness arm is `reap_reported`.
+    #[cfg(test)]
     pub(in crate::state) fn reap_serial_instruments(&mut self, now: u64) -> Vec<DeathRecord> {
-        let lapsed: Vec<String> = self
-            .serial_instruments
-            .iter()
-            .filter(|(_, d)| now.saturating_sub(d.last_seen) > VERIFIED_TTL_SECS)
-            .map(|(t, _)| t.clone())
-            .collect();
-        lapsed
-            .into_iter()
-            .filter_map(|topic| {
-                let silent = now.saturating_sub(self.serial_instruments.get(&topic)?.last_seen);
-                let d = self.serial_instruments.remove(&topic)?;
-                Some(serial_death(&d, now, format!(
-                    "the VISA agent has not re-verified it for {silent}s (TTL {VERIFIED_TTL_SECS}s)"
-                )))
-            })
-            .collect()
+        let deaths = self.serial_instruments.reap(now, VERIFIED_TTL_SECS);
+        self.bury(deaths)
     }
 
     /// Take the row at `topic` off the table and into the graveyard. Nothing
     /// when it was not on the table (already buried, or never an instrument).
     fn bury_serial(&mut self, topic: &str, now: u64, reason: String) -> Option<DeathRecord> {
-        let dev = self.serial_instruments.remove(topic)?;
-        let rec = serial_death(&dev, now, reason);
-        self.deaths_total += 1;
-        self.add_event(
-            "death",
-            &rec.protocol,
-            &format!("DIED: {} [{}] — {}", rec.label, rec.ip, rec.reason),
-            serde_json::json!({
-                "action": "death",
-                "kind": rec.kind,
-                "id": rec.id,
-                "ip": rec.ip,
-                "silent_secs": rec.silent_secs,
-                "topics_erased": rec.topics,
-                "orphaned_service": rec.orphaned_service,
-            }),
-        );
-        self.deaths.insert(0, rec.clone());
-        if self.deaths.len() > 50 {
-            self.deaths.truncate(50);
-        }
-        Some(rec)
-    }
-
-    /// The agent verified it again: it is not dead, whatever the graveyard says.
-    fn exhume_serial(&mut self, dev: &DiscoveredDevice) {
-        let before = self.deaths.len();
-        self.deaths.retain(|d| !(d.kind == SERIAL_KIND && d.id == dev.id));
-        if self.deaths.len() != before {
-            let label = format!("{} {}", dev.make, dev.model).trim().to_string();
-            self.add_event(
-                "engine",
-                "visa",
-                &format!("Back from the graveyard: {label} [{}] answered the VISA agent as itself", dev.ip),
-                serde_json::json!({ "action": "resurrected", "kind": SERIAL_KIND, "id": dev.id, "ip": dev.ip }),
-            );
-        }
-    }
-}
-
-/// The death record of one serial instrument. It erases NO topic: the
-/// document is the VISA agent's tree, and this engine does not write there.
-fn serial_death(d: &DiscoveredDevice, now: u64, reason: String) -> DeathRecord {
-    DeathRecord {
-        id: d.id.clone(),
-        kind: SERIAL_KIND.to_string(),
-        protocol: "visa".to_string(),
-        label: format!("{} {}", d.make, d.model).trim().to_string(),
-        ip: d.ip.clone(),
-        first_seen: d.first_seen,
-        last_seen: d.last_seen,
-        died_at: now,
-        iso_died: iso_now(),
-        silent_secs: now.saturating_sub(d.last_seen),
-        reason,
-        topics: Vec::new(),
-        orphaned_service: None,
+        let death = self.serial_instruments.retract(topic, now, reason)?;
+        self.bury(vec![death]).pop()
     }
 }
 

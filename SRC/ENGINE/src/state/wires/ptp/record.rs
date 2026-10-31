@@ -5,14 +5,14 @@
 use std::collections::BTreeMap;
 
 use crate::ptp::PtpDiscovered;
+use crate::state::lifecycle::{say_field, PluginPtpClock};
 use crate::state::{now_secs, ptp_profile, ptp_role, DiscoveryState, PtpClockDetail, PtpClockEntry, PtpTime, PtpUpdate, PTP_PRESENCE_REFRESH_SECS};
 
 impl DiscoveryState {
     pub fn record_ptp(&mut self, ptp: &PtpDiscovered) -> PtpUpdate {
         let now = now_secs();
         let key = format!("{}:{}", ptp.clock_identity, ptp.domain);
-        let is_new = !self.ptp_clocks.contains_key(&key);
-        let entry = self.ptp_clocks.entry(key).or_insert_with(|| PtpClockEntry {
+        let (entry, seen) = self.ptp_clocks.see_with(key, || PtpClockEntry {
             clock_identity: ptp.clock_identity.clone(),
             domain: ptp.domain,
             message_type: ptp.message_type.clone(),
@@ -28,6 +28,7 @@ impl DiscoveryState {
             last_seen: now,
             detail: PtpClockDetail::default(),
         });
+        let is_new = seen.news;
         entry.last_seen = now;
         entry.message_type = ptp.message_type.clone();
         entry.sequence_id = ptp.sequence_id;
@@ -103,18 +104,35 @@ impl DiscoveryState {
         if presence_due {
             entry.last_announced = now;
         }
+        self.note_seen(&seen, "heard on PTP again");
         PtpUpdate { is_new, role_changed, presence_due }
     }
 
-    pub fn record_ptp_bus(&mut self, leaf: crate::ptp_bus::PtpLeaf) {
+    /// One leaf of a clock Plugin-PTP heard. A REPORTED thing: it is on the
+    /// table from its `clock_id`, leaves it when Plugin-PTP retracts that
+    /// (`reason` names the agent), and otherwise dies when Plugin-PTP stops
+    /// restating it (PTP_PLUGIN_TTL_SECS) or with Plugin-PTP itself
+    /// (`reap_reported`). Returns the death it caused, already buried.
+    pub fn record_ptp_bus(&mut self, leaf: crate::ptp_bus::PtpLeaf) -> Option<crate::state::DeathRecord> {
         let now = now_secs();
-        let entry = self.ptp_plugin_clocks.entry(leaf.seg).or_insert_with(|| (BTreeMap::new(), now));
-        entry.1 = now;
-        if leaf.value.is_empty() {
-            entry.0.remove(&leaf.leaf);
-        } else {
-            entry.0.insert(leaf.leaf, leaf.value);
+        if leaf.leaf == "clock_id" && leaf.value.is_empty() {
+            let death = self.ptp_plugin_clocks.retract(&leaf.seg, now, "Plugin-PTP retracted the clock".to_string())?;
+            return self.bury(vec![death]).pop();
         }
-        self.ptp_plugin_clocks.retain(|_, (leaves, _)| leaves.contains_key("clock_id"));
+        if leaf.leaf != "clock_id" && !self.ptp_plugin_clocks.contains_key(&leaf.seg) {
+            // A leaf of a clock not yet named: nothing to hold it on.
+            return None;
+        }
+        let seg = leaf.seg.clone();
+        let (entry, seen) = self.ptp_plugin_clocks.see_with(leaf.seg, || PluginPtpClock {
+            seg,
+            leaves: BTreeMap::new(),
+            first_seen: now,
+            last_seen: now,
+        });
+        entry.last_seen = now;
+        say_field(&mut entry.leaves, leaf.leaf, leaf.value);
+        self.note_seen(&seen, "Plugin-PTP restates it again");
+        None
     }
 }

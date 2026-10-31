@@ -20,8 +20,9 @@ impl DiscoveryState {
             .iter()
             .filter(|d| !d.ip.trim().is_empty() && d.ip != "—")
             // A serial / USB instrument's address is a tty or a USB key, not a
-            // host: there is nothing to probe. The VISA agent brings it back.
-            .filter(|d| d.kind != crate::state::wires::visa_serial::SERIAL_KIND)
+            // host: there is nothing to probe. The VISA agent brings it back —
+            // and so for every thing only its agent can reach (`can_probe`).
+            .filter(|d| d.can_probe && d.kind != crate::state::wires::visa_serial::SERIAL_KIND)
             .map(|d| (d.id.clone(), d.ip.clone(), d.protocol.clone()))
             .collect()
     }
@@ -63,9 +64,9 @@ impl DiscoveryState {
             }
         };
 
-        let (ip, kind, label, protocol) = {
+        let (ip, kind, label, protocol, can_probe) = {
             let d = &self.deaths[index];
-            (d.ip.clone(), d.kind.clone(), d.label.clone(), d.protocol.clone())
+            (d.ip.clone(), d.kind.clone(), d.label.clone(), d.protocol.clone(), d.can_probe)
         };
 
         if kind == crate::state::wires::visa_serial::SERIAL_KIND {
@@ -77,6 +78,20 @@ impl DiscoveryState {
                 sweep: false,
                 note: format!(
                     "{ip} is a serial/USB instrument: only the VISA agent can reach it. It leaves the graveyard by itself when it answers *IDN? again."
+                ),
+            };
+        }
+
+        if !can_probe {
+            return ResurrectOutcome {
+                resurrected: false,
+                known: true,
+                kind,
+                label: label.clone(),
+                sweep: false,
+                note: format!(
+                    "{label} is reported by its agent (Plugin-{}), and only that agent can vouch for it. It leaves the graveyard by itself when the agent sees it again.",
+                    protocol.to_ascii_uppercase()
                 ),
             };
         }

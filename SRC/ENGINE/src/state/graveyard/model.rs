@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 /// A thing that was discovered and has now stopped answering.
 ///
-/// Discovery keeps no ghosts: once an entry outlives its TTL it is removed from
-/// the live maps, every retained topic it owned is erased from the broker, and
-/// what is left is this record — a receipt, held in a short rolling list so the
+/// Discovery keeps no ghosts: once an entry dies (`state/lifecycle/`) it is off
+/// its live table, every retained topic this engine wrote for it is erased
+/// from the broker, and what is left is this record — a receipt, held in a short rolling list so the
 /// dashboard and `/api/deaths` can say what died and when.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeathRecord {
@@ -32,6 +32,15 @@ pub struct DeathRecord {
     /// Set when this was the last live source for a supervised plugin, which
     /// means that plugin's container has nothing left to serve.
     pub orphaned_service: Option<String>,
+    /// Can the Resurrect button probe it? False for a thing only its agent
+    /// can reach (a tty, a USB key, a MIDI port, a host Plugin-PING pings):
+    /// that agent brings it back, by seeing it again.
+    #[serde(default = "probe_by_default")]
+    pub can_probe: bool,
+}
+
+fn probe_by_default() -> bool {
+    true
 }
 
 /// What a Resurrect press did. `resurrected` is the probe's answer, never the

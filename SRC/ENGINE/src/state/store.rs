@@ -8,10 +8,14 @@ use crate::dante::{DanteDeviceEntry, DanteRoute};
 use crate::launcher::PluginStatusSnapshot;
 use crate::net_utils::{list_host_ips, read_arp_macs};
 use crate::scanner::{parse_arp_table, DiscoveredDevice};
+use crate::state::lifecycle::{AgentPulses, LiveTable, PluginPtpClock, RetainedMirror, SerialInstrument};
 use crate::state::{
     now_secs, DeathRecord, DiscoveryEventEntry, HardwareEntry, MdnsServiceEntry, MidiPortEntry, PingHostEntry, PtpClockEntry,
     RavennaStreamEntry, SapSessionEntry, SerialPortEntry, UsbDeviceEntry,
 };
+
+/// A live table keyed by text (`state/lifecycle/`).
+pub type Live<T> = LiveTable<String, T>;
 
 pub struct DiscoveryState {
     pub started_at: u64,
@@ -31,40 +35,45 @@ pub struct DiscoveryState {
     pub host_ips: Vec<String>,
     pub arp_entries_count: usize,
 
-    pub devices: HashMap<String, DiscoveredDevice>,
-    pub mdns_services: HashMap<String, MdnsServiceEntry>,
-    pub ptp_clocks: HashMap<String, PtpClockEntry>,
-    pub sap_sessions: HashMap<String, SapSessionEntry>,
+    // ── THE LIVE TABLES. Every one is a `LiveTable` (`state/lifecycle/`): a
+    // thing leaves one only by dying, through `bury`, into the graveyard.
+    pub devices: Live<DiscoveredDevice>,
+    pub mdns_services: Live<MdnsServiceEntry>,
+    pub ptp_clocks: Live<PtpClockEntry>,
+    pub sap_sessions: Live<SapSessionEntry>,
     /// Hosts that answered Plugin-PING's echo, keyed by address.
-    pub ping_hosts: HashMap<String, PingHostEntry>,
+    pub ping_hosts: Live<PingHostEntry>,
     /// ── SERIAL INSTRUMENTS, READ OFF THE BUS (`visa_bus.rs`), keyed by topic.
     /// Their own map because `devices` is the sweep's, overwritten whole at
     /// the end of every pass — a row put there would last one pass.
-    pub serial_instruments: HashMap<String, DiscoveredDevice>,
+    pub serial_instruments: Live<SerialInstrument>,
     /// ── THE SERIAL WIRE: this machine's own ports and USB bus, read out of
     /// sysfs by `serial.rs`. Keyed by `serial_port_key` / `UsbDevice::key`.
-    pub serial_ports: BTreeMap<String, SerialPortEntry>,
-    pub usb_devices: BTreeMap<String, UsbDeviceEntry>,
+    pub serial_ports: Live<SerialPortEntry>,
+    pub usb_devices: Live<UsbDeviceEntry>,
     pub serial_scans: u64,
     pub serial_last_scan: Option<u64>,
     /// ── MIDI PORTS, READ OFF THE BUS (`midi_bus.rs`), keyed `{Input|Output}/Dev{n}`
     /// — Plugin-MIDI's attribute topics, one leaf at a time.
-    pub midi_ports: BTreeMap<String, MidiPortEntry>,
+    pub midi_ports: Live<MidiPortEntry>,
     /// Plugin-MIDI's presence documents, keyed by topic. They outlive the port.
-    pub midi_presence: BTreeMap<String, serde_json::Value>,
+    pub midi_presence: RetainedMirror<String, serde_json::Value>,
     /// ── NETWORK CARDS, WI-FI AND BLUETOOTH, READ OFF THE BUS (`hardware_bus.rs`),
     /// keyed (proto, family, key). Unretained and restated: `last_seen` is the liveness.
-    pub hardware: BTreeMap<(String, String, String), HardwareEntry>,
+    pub hardware: LiveTable<(String, String, String), HardwareEntry>,
     /// ── RAVENNA STREAMS, READ OFF THE BUS (`ravenna_bus.rs`), keyed `{host}/{stream}`.
     /// Unretained and restated every 30 s: `last_seen` is the liveness.
-    pub ravenna_streams: BTreeMap<String, RavennaStreamEntry>,
+    pub ravenna_streams: Live<RavennaStreamEntry>,
     /// Host segment → its presence topic.
-    pub ravenna_host_presence: BTreeMap<String, String>,
+    pub ravenna_host_presence: RetainedMirror<String, String>,
     /// Plugin-RAVENNA's presence documents, keyed by topic.
-    pub ravenna_presence: BTreeMap<String, serde_json::Value>,
+    pub ravenna_presence: RetainedMirror<String, serde_json::Value>,
     /// ── CLOCKS PLUGIN-PTP HEARD (`ptp_bus.rs`), keyed by topic segment: its
-    /// leaves as last said, plus when the engine last heard any of them.
-    pub ptp_plugin_clocks: BTreeMap<String, (BTreeMap<String, String>, u64)>,
+    /// leaves as last said, and when the engine last heard any of them.
+    pub ptp_plugin_clocks: Live<PluginPtpClock>,
+    /// ── WHICH REPORTING AGENTS ARE ALIVE: each plugin's `incoming/telemetry`
+    /// pulse (`agent_bus.rs`). A reported thing dies with its agent.
+    pub agents: AgentPulses,
     /// ── EVERY PLUGIN'S DEVICE TREE, as the bus said it (`capture.rs`). The
     /// capture points are derived from this on every request — nothing about
     /// them is stored or hand-built.
@@ -83,7 +92,7 @@ pub struct DiscoveryState {
     /// ── DANTE, AS THE CONTROLLER DESCRIBES IT ON THE BUS. Keyed by the topic
     /// segment (`sanitize_segment(name)`), because a zero-length clear names
     /// the device by its topic and by nothing else.
-    pub dante_devices: HashMap<String, DanteDeviceEntry>,
+    pub dante_devices: Live<DanteDeviceEntry>,
     /// The last `Routing` matrix, verbatim.
     pub dante_routing: Vec<DanteRoute>,
     /// When `Routing` was last heard; `None` means never (or cleared), and the
@@ -141,23 +150,24 @@ impl DiscoveryState {
             sweep_count: 0,
             host_ips: Vec::new(),
             arp_entries_count: 0,
-            devices: HashMap::new(),
-            mdns_services: HashMap::new(),
-            ptp_clocks: HashMap::new(),
-            sap_sessions: HashMap::new(),
-            ping_hosts: HashMap::new(),
-            serial_instruments: HashMap::new(),
-            serial_ports: BTreeMap::new(),
-            usb_devices: BTreeMap::new(),
+            devices: LiveTable::new(),
+            mdns_services: LiveTable::new(),
+            ptp_clocks: LiveTable::new(),
+            sap_sessions: LiveTable::new(),
+            ping_hosts: LiveTable::new(),
+            serial_instruments: LiveTable::new(),
+            serial_ports: LiveTable::new(),
+            usb_devices: LiveTable::new(),
             serial_scans: 0,
             serial_last_scan: None,
-            midi_ports: BTreeMap::new(),
-            midi_presence: BTreeMap::new(),
-            hardware: BTreeMap::new(),
-            ravenna_streams: BTreeMap::new(),
-            ravenna_host_presence: BTreeMap::new(),
-            ravenna_presence: BTreeMap::new(),
-            ptp_plugin_clocks: BTreeMap::new(),
+            midi_ports: LiveTable::new(),
+            midi_presence: RetainedMirror::new(),
+            hardware: LiveTable::new(),
+            ravenna_streams: LiveTable::new(),
+            ravenna_host_presence: RetainedMirror::new(),
+            ravenna_presence: RetainedMirror::new(),
+            ptp_plugin_clocks: LiveTable::new(),
+            agents: AgentPulses::new(now_secs()),
             capture_tree: BTreeMap::new(),
             capture_checks: HashMap::new(),
             plugins: Vec::new(),
@@ -165,7 +175,7 @@ impl DiscoveryState {
             next_event_id: 1,
             deaths: Vec::new(),
             deaths_total: 0,
-            dante_devices: HashMap::new(),
+            dante_devices: LiveTable::new(),
             dante_routing: Vec::new(),
             dante_routing_at: None,
             dante_events: Vec::new(),

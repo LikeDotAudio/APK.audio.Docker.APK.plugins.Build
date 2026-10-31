@@ -11,6 +11,9 @@ pub(crate) fn on_dante(ctx: &Ctx, msg: DanteMsg) {
         let mut st = ctx.state.lock().unwrap();
         st.record_dante(msg)
     };
+    if let Some(rec) = &outcome.death {
+        ctx.reporter.report_death(rec);
+    }
     if let Some(details) = outcome.announce {
         println!("🎛️  [DANTE] {}", details);
     }
