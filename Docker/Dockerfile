@@ -170,7 +170,8 @@ RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
 # (No gate/ any more: the engine asks DockTor over the bus for Docker, and
 # DockTor keeps the inspects — LOOSE-documentation-philosophy-dockers-goldenrule.)
 # snmp/ likewise for `snmp-state`, where PLUGIN.SNMP keeps its push log.
-RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 /var/lib/apkaudio/snmp \
+# trunk/ likewise for `trunk-state`, PLUGIN.TRUNK_CASTER's TRUNK-* folders (ROAD-3440).
+RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 /var/lib/apkaudio/snmp /var/lib/apkaudio/trunk \
  && chown -R 1000:1000 /var/lib/apkaudio
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 
