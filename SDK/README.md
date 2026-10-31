@@ -25,8 +25,8 @@ None of its code ships in this repository. The SDK is still the runner and the c
 
 ```toml
 [dependencies]
-apk-plugin-runner  = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.7" }
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.7" }
+apk-plugin-runner  = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.9" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.9" }
 ```
 
 Pin a **tag**. Tags are never moved; a change is a new `sdk-vX.Y`.
