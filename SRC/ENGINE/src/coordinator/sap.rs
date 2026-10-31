@@ -26,7 +26,7 @@ pub(crate) fn on_sap(ctx: &Ctx, sap: SapDiscovered) {
         );
     }
 
-    ctx.auto_launch("sap", &format!("SAP session '{}' from {}", sap.session_name, sap.source_ip));
+    ctx.excite("sap", &format!("SAP session '{}' from {}", sap.session_name, sap.source_ip));
 
     ctx.publish_counters();
 }

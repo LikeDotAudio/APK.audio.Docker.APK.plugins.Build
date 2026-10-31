@@ -42,7 +42,7 @@ pub(crate) fn on_serial(ctx: &Ctx, scan: SerialScan) {
     // Plugin-SERIAL_COM up (and raises it if it is not); a machine
     // with no ports never starts it.
     if !port_names.is_empty() {
-        ctx.auto_launch(serial::SERVICE, &format!("serial port(s) present: {}", port_names.join(", ")));
+        ctx.excite(serial::SERVICE, &format!("serial port(s) present: {}", port_names.join(", ")));
     }
 
     if !changes.is_empty() {

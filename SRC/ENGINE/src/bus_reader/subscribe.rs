@@ -13,7 +13,7 @@ use crate::{capture, dante, hardware_bus, midi_bus, ping, ptp_bus, ravenna_bus, 
 /// is the one that drains the queue.
 pub(crate) fn subscribe_all(client: rumqttc::Client) {
     std::thread::spawn(move || {
-        for topic in dante::SUBSCRIPTIONS.iter().copied().chain([*ping::SUBSCRIPTION, *visa_bus::SUBSCRIPTION]).chain(*midi_bus::SUBSCRIPTIONS).chain(hardware_bus::SUBSCRIPTIONS.iter().copied()).chain(*ravenna_bus::SUBSCRIPTIONS).chain([*ptp_bus::SUBSCRIPTION, crate::reporter::PROTOCOL_CONFIGS.as_str()]).chain(*capture::SUBSCRIPTIONS) {
+        for topic in dante::SUBSCRIPTIONS.iter().copied().chain([*ping::SUBSCRIPTION, *visa_bus::SUBSCRIPTION]).chain(*midi_bus::SUBSCRIPTIONS).chain(hardware_bus::SUBSCRIPTIONS.iter().copied()).chain(*ravenna_bus::SUBSCRIPTIONS).chain([*ptp_bus::SUBSCRIPTION, crate::reporter::PROTOCOL_CONFIGS.as_str(), *crate::agent_bus::TELEMETRY]).chain(*capture::SUBSCRIPTIONS) {
             if let Err(e) = client.subscribe(topic, rumqttc::QoS::AtLeastOnce) {
                 eprintln!("⚠️ [MQTT] could not subscribe to {topic}: {e}");
             }

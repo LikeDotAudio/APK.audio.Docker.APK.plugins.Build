@@ -2,6 +2,7 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! `apk-discovery-engine` — Network device search, reporting, and dynamic plugin supervisor.
 
+mod agent_bus;
 mod boot;
 mod bus_reader;
 mod bus_topics;

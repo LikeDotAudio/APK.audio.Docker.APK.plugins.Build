@@ -31,7 +31,7 @@ pub(crate) fn on_mdns(ctx: &Ctx, mdns: MdnsDiscovered) {
         );
     }
 
-    ctx.auto_launch(
+    ctx.excite(
         &mdns.plugin_token,
         &format!("mDNS service {} from {}", mdns.service_type, mdns.source_ip),
     );

@@ -16,15 +16,9 @@
 //!     The list itself is `launcher::always_on_services`.
 
 use super::super::context::Ctx;
-use serde_json::json;
 
 pub(super) fn keep_raised(ctx: &Ctx) {
     for service in crate::launcher::always_on_services() {
-        let service = service.as_str();
-        let ev_opt = ctx.launcher.lock().unwrap().on_traffic_seen(service, "always on (APK_ALWAYS_ON_PLUGINS)");
-        if let Some(ev) = ev_opt {
-            ctx.reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
-            ctx.state.lock().unwrap().add_event("launcher", service, &format!("Launched always-on container {}", ev.container_name), json!({"service": ev.service_name, "action": ev.action}));
-        }
+        ctx.excite(service.as_str(), "always on (APK_ALWAYS_ON_PLUGINS)");
     }
 }

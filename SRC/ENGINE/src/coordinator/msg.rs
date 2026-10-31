@@ -36,5 +36,8 @@ pub enum DiscoveryMsg {
     /// "Sweep Network Now" revoked all trust; the scanner has reset this many
     /// records. The VISA hunter is asked to do the same.
     TrustRevoked(usize),
+    /// Read back off the bus: a plugin's telemetry pulse, or the tick its
+    /// api document declares — who is alive to vouch for what it reported.
+    Agent(crate::agent_bus::AgentWord),
     Tick,
 }

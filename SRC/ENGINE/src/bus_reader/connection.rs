@@ -40,6 +40,9 @@ pub(crate) fn spawn(
                         // queued behind it on the coordinator can race it.
                         if let Some(token) = crate::reporter::protocol_config_token(&p.topic) {
                             bus_reporter.note_protocol_config(token, &p.payload);
+                            // …and the tick its agent declares, for the
+                            // liveness of what it reports (agent_bus.rs).
+                            let _ = bus_tx.send(DiscoveryMsg::Agent(crate::agent_bus::tick_of(token, &p.payload)));
                             continue;
                         }
                         route(&p, &bus_tx);

@@ -22,10 +22,12 @@ impl Ctx {
         self.reporter.publish_counters(&counters);
     }
 
-    /// Traffic for `service` was seen on the wire: raise its plugin if it is
-    /// not up, and if that launched anything, publish the lifecycle, refresh
-    /// the plugin snapshot and log it under `service`.
-    pub(crate) fn auto_launch(&self, service: &str, reason: &str) {
+    /// ── EXCITEMENT (rule book, stage 2): a thing of `service` was seen, or
+    /// something that raises it holds (an always-on listener, a kernel MIDI
+    /// device). Raise its plugin if it is not up, and if that launched
+    /// anything, publish the lifecycle, refresh the plugin snapshot and log it
+    /// under `service`. The one hook: no arm launches a plugin any other way.
+    pub(crate) fn excite(&self, service: &str, reason: &str) {
         let ev_opt = self.launcher.lock().unwrap().on_traffic_seen(service, reason);
         if let Some(ev) = ev_opt {
             self.reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);

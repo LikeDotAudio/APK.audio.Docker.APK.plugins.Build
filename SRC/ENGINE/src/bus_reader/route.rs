@@ -15,6 +15,10 @@ pub(crate) fn route(p: &rumqttc::Publish, bus_tx: &Sender<DiscoveryMsg>) {
     if capture::wants(&p.topic) {
         let _ = bus_tx.send(DiscoveryMsg::Capture(p.topic.to_string(), p.payload.to_vec(), p.retain));
     }
+    if let Some(word) = crate::agent_bus::classify(&p.topic) {
+        let _ = bus_tx.send(DiscoveryMsg::Agent(word));
+        return;
+    }
     if let Some(host) = ping::classify(&p.topic, &p.payload) {
         let _ = bus_tx.send(DiscoveryMsg::Ping(host));
         return;

@@ -64,7 +64,7 @@ pub(crate) fn on_ptp(ctx: &Ctx, ptp: PtpDiscovered) {
     }
 
     // 4. Auto-launch PTP plugin container if not running!
-    ctx.auto_launch("ptp", &format!("PTP packet from {}", ptp.source_ip));
+    ctx.excite("ptp", &format!("PTP packet from {}", ptp.source_ip));
 
     ctx.publish_counters();
 }

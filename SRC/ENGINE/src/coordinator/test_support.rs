@@ -10,7 +10,7 @@ use crate::state::DiscoveryState;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Every plugin already up: auto_launch adopts and touches nothing.
+/// Every plugin already up: excite adopts and touches nothing.
 struct AllUp;
 impl Docker for AllUp {
     fn inspect(&self, _name: &str) -> ContainerFacts {

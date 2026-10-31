@@ -5,7 +5,6 @@
 //!     any other wire; the plugin never raises itself.
 
 use super::super::context::Ctx;
-use serde_json::json;
 
 /// Every ALSA raw-MIDI device the kernel has, from sysfs — `midiC4D0` is card
 /// 4, device 0. What raises Plugin-MIDI for a USB keyboard, which never says
@@ -27,10 +26,6 @@ fn midi_devices_present() -> Vec<String> {
 pub(super) fn raise_if_present(ctx: &Ctx) {
     let midi = midi_devices_present();
     if !midi.is_empty() {
-        let ev_opt = ctx.launcher.lock().unwrap().on_traffic_seen("midi", &format!("ALSA MIDI device present: {}", midi.join(", ")));
-        if let Some(ev) = ev_opt {
-            ctx.reporter.publish_lifecycle(&ev.service_name, &ev.container_name, ev.action, &ev.reason);
-            ctx.state.lock().unwrap().add_event("launcher", "midi", &format!("Auto-launched container {} triggered by {}", ev.container_name, ev.reason), json!({"service": ev.service_name, "action": ev.action}));
-        }
+        ctx.excite("midi", &format!("ALSA MIDI device present: {}", midi.join(", ")));
     }
 }

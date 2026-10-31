@@ -24,6 +24,7 @@ pub(crate) fn run(rx: Receiver<DiscoveryMsg>, ctx: Ctx) {
             DiscoveryMsg::Capture(topic, payload, retained) => bus_records::on_capture(&ctx, topic, payload, retained),
             DiscoveryMsg::Dante(msg) => dante::on_dante(&ctx, msg),
             DiscoveryMsg::TrustRevoked(_) => bus_records::on_trust_revoked(&ctx),
+            DiscoveryMsg::Agent(word) => bus_records::on_agent(&ctx, word),
             DiscoveryMsg::Tick => tick::on_tick(&ctx),
         }
     }
