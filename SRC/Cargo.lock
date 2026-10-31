@@ -263,9 +263,17 @@ version = "0.1.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-desktop-monitor-pi-tree",
  "libc",
  "rumqttc",
  "serde_json",
+]
+
+[[package]]
+name = "apkaudio-desktop-monitor-pi-tree"
+version = "0.1.0"
+dependencies = [
+ "apkaudio-ocabin",
 ]
 
 [[package]]
