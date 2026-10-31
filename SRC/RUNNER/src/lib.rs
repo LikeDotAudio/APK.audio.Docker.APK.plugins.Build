@@ -884,6 +884,42 @@ pub fn module_topic(config: &Value, token: &str) -> String {
         .unwrap_or_else(|| format!("APK.audio/System/Protocols/{token}"))
 }
 
+/// How a plugin is raised (contracts/DISCOVERY-LIFECYCLE.md, stage 2), as its
+/// own `[token]` section declares it: `raise = on-sighting | always-on | compose`.
+pub const RAISE_MODES: [&str; 3] = ["on-sighting", "always-on", "compose"];
+
+/// The token's own section, matched without case like [`module_topic`].
+fn module_key<'a>(config: &'a Value, token: &str, key: &str) -> Option<&'a str> {
+    config
+        .as_object()?
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(token))?
+        .1
+        .get(key)?
+        .as_str()
+}
+
+/// The declared `raise`, or `None` when it is missing or not one of
+/// [`RAISE_MODES`] — published as `null`, which `check-api-shape.py` and the
+/// engine read as "this plugin has not said how it is raised".
+pub fn module_raise(config: &Value, token: &str) -> Option<&'static str> {
+    let declared = module_key(config, token, "raise")?.trim();
+    RAISE_MODES.iter().copied().find(|mode| mode.eq_ignore_ascii_case(declared))
+}
+
+/// The protocols this plugin serves: `serves = a, b` in its section, else its
+/// own token. These are the `{protocol}` segments of the things it reports at
+/// `APK.audio/Discovery/{protocol}/{deviceId}`.
+pub fn module_serves(config: &Value, token: &str) -> Vec<String> {
+    let listed: Vec<String> = module_key(config, token, "serves")
+        .unwrap_or("")
+        .split(',')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if listed.is_empty() { vec![token.to_ascii_lowercase()] } else { listed }
+}
+
 /// Syntactic, no DNS — a copy of `broker_is_local` in
 /// `NODE.BareMetal/SRC/Core/ORCHESTRATOR.hunter.VISA/src/mqtt.rs`,
 /// which this process does not link. Anything not obviously ours is public.
@@ -1113,6 +1149,18 @@ mod tests {
         assert_eq!(v["dante"]["enabled"], "true");
         assert_eq!(v["dante"]["domain"], "local.");
         assert_eq!(v["other"]["k"], "v");
+    }
+
+    #[test]
+    fn raise_and_serves_are_read_off_the_tokens_section() {
+        let v = ini_to_json("[DANTE]\nraise = On-Sighting\nserves = dante, dante_ddm\n");
+        assert_eq!(module_raise(&v, "dante"), Some("on-sighting"));
+        assert_eq!(module_serves(&v, "dante"), vec!["dante", "dante_ddm"]);
+        let bare = ini_to_json("[ptp]\nenabled = true\n");
+        assert_eq!(module_raise(&bare, "ptp"), None, "undeclared is null, never guessed");
+        assert_eq!(module_serves(&bare, "ptp"), vec!["ptp"]);
+        let wrong = ini_to_json("[ptp]\nraise = sometimes\n");
+        assert_eq!(module_raise(&wrong, "ptp"), None);
     }
 
     #[test]

@@ -152,6 +152,11 @@ pub fn document(token: &str, context: &Context, config: &Value, live: &Liveness)
         // WHAT IT IS.
         "token": token,
         "kind": context.kind,
+        // HOW IT IS RAISED and WHICH PROTOCOLS IT SERVES (contracts/
+        // DISCOVERY-LIFECYCLE.md, stage 2), off its own config section. The
+        // engine builds its launch table from these instead of a list of its own.
+        "raise": crate::module_raise(config, token),
+        "serves": crate::module_serves(config, token),
         "pod": context.pod,
         "siblings": context.siblings,
 
