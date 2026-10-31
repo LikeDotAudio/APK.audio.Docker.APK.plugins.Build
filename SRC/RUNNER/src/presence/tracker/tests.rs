@@ -153,3 +153,41 @@ fn presence_a_retired_id_is_retracted_not_said_offline() {
     assert!(t.retire(&by_name.device_id()).is_none(), "once");
     assert_eq!(t.counts(), (1, 0));
 }
+
+/// ROAD-3437: the proof ticks on its own leaf while the status stays silent.
+#[test]
+fn verified_is_restated_once_per_period_beside_a_silent_status() {
+    let mut t = live();
+    let id = cast().device_id();
+    t.seen(&cast(), T0).unwrap();
+    let first = t.verify(&id, "chromecast", T0).expect("the first proof is said");
+    assert_eq!(first.topic, "APK.audio/Discovery/chromecast/chromecast:10.0.0.77/verified");
+    let proof = apkaudio_contracts::discovery_verified::parse(first.payload.as_bytes()).expect("a legal DiscoveryVerified");
+    assert_eq!(proof.by.to_string(), "chromecast");
+    let every = t.verify_every_ms();
+    assert!((5_000..=100_000).contains(&every));
+    // Inside the period: nothing. Past it: one restatement. Status: silent throughout.
+    assert!(t.verify(&id, "chromecast", T0 + every - 1).is_none());
+    assert!(t.seen(&cast(), T0 + every).unwrap().is_none());
+    assert!(t.verify(&id, "chromecast", T0 + every).is_some());
+}
+
+#[test]
+fn verified_is_cleared_when_the_thing_goes() {
+    let mut t = live();
+    let id = cast().device_id();
+    t.seen(&cast(), T0).unwrap();
+    t.verify(&id, "chromecast", T0).unwrap();
+    let cleared: Vec<_> = t.expire(T0 + 10_000_000).into_iter().filter(|p| p.topic.ends_with("/verified")).collect();
+    assert_eq!(cleared.len(), 1, "expiry clears the proof with the status");
+    assert!(cleared[0].is_retraction());
+    // Offline: no proof is restated, and a second clear says nothing.
+    assert!(t.verify(&id, "chromecast", T0 + 10_000_001).is_none());
+    assert!(t.unverify(&id).is_none());
+}
+
+#[test]
+fn no_proof_is_said_for_an_unknown_or_offline_device() {
+    let mut t = live();
+    assert!(t.verify("chromecast:nobody", "chromecast", T0).is_none());
+}

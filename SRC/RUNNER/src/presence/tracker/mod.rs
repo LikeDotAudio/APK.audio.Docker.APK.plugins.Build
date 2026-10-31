@@ -62,6 +62,8 @@ pub struct Tracker {
     /// Topics [`Tracker::retire`]d while a window was open: retracted when it
     /// closes, never adopted off the broker's replay.
     retired: BTreeSet<String>,
+    /// device id → when its `…/verified` proof was last published (ROAD-3437).
+    verified: BTreeMap<String, i64>,
 }
 
 impl Tracker {
@@ -72,6 +74,7 @@ impl Tracker {
             readback: None,
             legacy: BTreeSet::new(),
             retired: BTreeSet::new(),
+            verified: BTreeMap::new(),
         }
     }
 
@@ -157,7 +160,48 @@ impl Tracker {
                 (now_ms - e.clock_ms > limit).then(|| (id.clone(), e.clock_ms + limit))
             })
             .collect();
-        due.into_iter().filter_map(|(id, at)| self.deactivate(&id, at)).collect()
+        let mut out = Vec::new();
+        for (id, at) in due {
+            out.extend(self.deactivate(&id, at));
+            out.extend(self.unverify(&id));
+        }
+        out
+    }
+
+    /// How often the proof of an online device is restated: a third of its
+    /// inactive window, so three restatements fit inside it, held to 5..100 s
+    /// so the engine's `reported` TTL (period ×3) never passes the
+    /// lifecycle's 300 s cap. contracts/DISCOVERY-LIFECYCLE.md, stage 4.
+    pub fn verify_every_ms(&self) -> i64 {
+        self.inactive_after_ms.map(|ms| ms / 3).unwrap_or(60_000).clamp(5_000, 100_000)
+    }
+
+    /// The `…/{deviceId}/verified` proof for a device this agent just saw as
+    /// itself, when it is due: online, not while reading back, and not
+    /// restated inside [`verify_every_ms`](Self::verify_every_ms). The presence
+    /// document beside it stays silent; this leaf is the tick.
+    pub fn verify(&mut self, device_id: &str, by: &str, now_ms: i64) -> Option<Publication> {
+        if self.readback.is_some() {
+            return None;
+        }
+        let entry = self.entries.get(device_id).filter(|e| e.online)?;
+        let every = self.verify_every_ms();
+        if self.verified.get(device_id).is_some_and(|last| now_ms - last < every) {
+            return None;
+        }
+        self.verified.insert(device_id.to_string(), now_ms);
+        Some(Publication {
+            topic: format!("{}/verified", entry.topic),
+            payload: apkaudio_contracts::discovery_verified::document(by, now_ms),
+        })
+    }
+
+    /// Clear the proof of a device that went offline, departed or was retired:
+    /// an empty retained payload, so no stale proof outlives the thing.
+    pub fn unverify(&mut self, device_id: &str) -> Option<Publication> {
+        self.verified.remove(device_id)?;
+        let entry = self.entries.get(device_id)?;
+        Some(Publication { topic: format!("{}/verified", entry.topic), payload: String::new() })
     }
 
     /// How long something adopted at a boot may go unsighted before it is

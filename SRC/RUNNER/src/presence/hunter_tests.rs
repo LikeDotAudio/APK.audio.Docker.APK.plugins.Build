@@ -94,15 +94,20 @@ fn presence_identity_is_written_only_when_it_changes() {
     sighted(&mut s, &printer(), Some(DETAIL), T0);
     ticked(&mut s, T0 + 3_000);
 
-    let again = sighted(&mut s, &printer(), Some(DETAIL), T0 + 10_000);
+    // Identity leaves only: the `…/verified` proof (ROAD-3437) is its own,
+    // period-limited tick and is held by the tracker's verified_* tests.
+    let identity = |out: Vec<Publication>| -> Vec<Publication> {
+        out.into_iter().filter(|p| !p.topic.ends_with("/verified")).collect()
+    };
+    let again = identity(sighted(&mut s, &printer(), Some(DETAIL), T0 + 10_000));
     assert!(again.is_empty(), "an unchanged sighting writes nothing, got {again:?}");
 
     let renamed = printer().made_by("Brother", "HL-L2405W");
-    let out = sighted(&mut s, &renamed, Some(DETAIL), T0 + 20_000);
+    let out = identity(sighted(&mut s, &renamed, Some(DETAIL), T0 + 20_000));
     assert_eq!(out, vec![Publication { topic: format!("{DETAIL}/model"), payload: "HL-L2405W".into() }]);
 
     let unnoted = Sighting { notes: None, ..renamed };
-    let out = sighted(&mut s, &unnoted, Some(DETAIL), T0 + 30_000);
+    let out = identity(sighted(&mut s, &unnoted, Some(DETAIL), T0 + 30_000));
     assert_eq!(out, vec![Publication { topic: format!("{DETAIL}/notes"), payload: String::new() }]);
 }
 

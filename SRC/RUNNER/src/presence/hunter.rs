@@ -56,6 +56,9 @@ pub(super) fn sighted(s: &mut Shared, sighting: &Sighting, detail_topic: Option<
         Ok(None) => {}
         Err(e) => eprintln!("   ⚠️  [{}] {} not tracked for presence: {e}", s.token, sighting.address),
     }
+    // The proof beside it (ROAD-3437): restated at most every verify period.
+    let token = s.token.clone();
+    out.extend(s.tracker.verify(&sighting.device_id(), &token, now));
     if let (Some(detail), Ok(topic)) = (detail_topic, sighting.topic()) {
         s.orphans.remove(detail);
         let mut want = identity_of(sighting, detail);
@@ -73,7 +76,8 @@ pub(super) fn sighted(s: &mut Shared, sighting: &Sighting, detail_topic: Option<
 /// Never waits on the broker, like [`seen`].
 pub fn gone(device_id: &str) {
     let (client, out) = with(|s| {
-        let p: Vec<_> = s.tracker.gone(device_id, now_ms()).into_iter().collect();
+        let mut p: Vec<_> = s.tracker.gone(device_id, now_ms()).into_iter().collect();
+        p.extend(s.tracker.unverify(device_id));
         for p in &p {
             println!("⚪ [{}] {} offline (departed)", s.token, p.topic);
         }
@@ -103,6 +107,7 @@ pub(super) fn retired(s: &mut Shared, old_id: &str, by: &Sighting) -> Vec<Public
         return Vec::new();
     }
     let mut out = Vec::new();
+    out.extend(s.tracker.unverify(old_id));
     if let Some(p) = s.tracker.retire(old_id) {
         println!("♻️  [{}] {} retired — now {new_topic}", s.token, p.topic);
         out.extend(sweep::expired(s, std::slice::from_ref(&p)));
