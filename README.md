@@ -71,7 +71,24 @@ a constant, so Worker-WIRELESS_CSV reads as a POD.THIN worker in GET /plugins.
 A plugin that names `panels = [family]` in `main!` (or calls `panel!`) has every device it publishes under
 `…/<token>/Device/<category>/<device>` presented retained at `APK.audio/System/Gui/Panels/<key>`, bound from
 its compiled-in `gui/manifest.json` + `gui/<family>/<family>.json`, and emptied when the device goes
-(`RUNNER/src/panels.rs`, PLAN-3413.01). CHROMECAST is the first.
+(`RUNNER/src/panels.rs`, PLAN-3413.01). CHROMECAST is the first. A Python plugin gets the same from
+`runner.main(…, panels=["family"])` (`RUNNER/python/apk_plugin_panels.py`, the panels.rs twin; both run
+`RUNNER/vectors/panels.json`, so the two cannot drift).
+
+**What an agent takes from the runner instead of writing it again** (audit 2026-10-30):
+
+- `apk_plugin_runner::session::Session` — the agent's own MQTT session: `Session::new(token, role).to(host, port)`,
+  then `.capacity(n)`, `.max_packet(bytes)`, `.last_will(topic, payload)`, `.keep_alive(d)`, and
+  `.connect()` / `.spawn_drained()`. Credentials from `broker_auth`, keep-alive 30 s, reconnects paced by
+  `broker_backoff` (`session::paced`), and a client id `apk-<token>-<role>-<node>-<pid>-<nonce>` that is unique
+  per node and per process — a fixed id (`"apkaudio-dnssd"`) on two benches sharing a broker kicked one off for ever.
+  The runner's own sessions, `republish::publisher`, the presence session and the engine's two sessions use it.
+- `apk_plugin_runner::unkept::{say, try_say, forget, restate, report, report_first, publications_of}` — the
+  unkept (QoS 0, never retained) statements twelve hunters each carried a private copy of.
+- `apk_plugin_runner::jobs::{JobWorker, run_job_agent, JobLane, failure, job_id_of}` — the worker job loop
+  (`outgoing/job` in, `incoming/result` out, the job on its own thread so pings keep flowing) seven workers carried.
+
+`fix/foundations.md` of the 2026-10-30 remediation and each module's rustdoc carry the exact usage.
 
 PLAN-3316.01.
 
@@ -223,8 +240,12 @@ keeps a container's inspect in its own storage (`docker-kept/` in the
 `docktor-storage` volume) just before it executes it, and raises it again on
 `POST /apk/recreate/<n>`. Everything else is a 403. The engine never sends a
 create body. Unanswered for 8 s, a call is `None` and the next 20 s fail fast;
-DockTor down means no plugin is raised or reaped until it is back. Run bare on a
-host, the engine uses `/var/run/docker.sock` (`APK_DOCKER_SOCKET`) directly.
+DockTor down means no plugin is raised or reaped until it is back. **The one
+exception:** run bare on a host (`cargo run`), where the daemon's socket exists,
+the engine uses `/var/run/docker.sock` (`APK_DOCKER_SOCKET`) directly — the
+stack mounts no socket, so in a container that path never exists. The engine
+says which at start-up: `🐳 Docker: DockTor over the bus …` or `🐳 Docker: the
+Docker socket … directly (bare-host run …)` (`launcher/docker/socket.rs` `route`).
 
 **Tunables in `ENGINE/config.ini`** (compiled in; `APK_ENGINE_CONFIG` names a
 file to read instead): `[sweep] candidate_subnets`, the /24s the unknown-device
@@ -278,8 +299,8 @@ an unknown field is ignored, a missing one blanks one column.
 ## Build and test
 
 ```bash
-cd SRC
-cargo test --offline -p apk-discovery-engine -p apk-plugin-runner   # 133 + 36 pass, 2026-10-30
+SRC/check.sh            # this repo's gate: engine + runner cargo tests, the Python runner tests,
+                        # check-api-shape.py, plugin-base.yml vs plugin-volumes.yml (135 + 69 + 25, 2026-10-30)
 docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' --profile build build   # from the repo root
 ```
 

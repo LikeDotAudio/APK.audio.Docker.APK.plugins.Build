@@ -4,6 +4,7 @@
 
 mod boot;
 mod bus_reader;
+mod bus_topics;
 mod coordinator;
 mod dante;
 mod http_server;
@@ -36,6 +37,7 @@ use std::sync::Arc;
 fn main() {
     boot::banner();
     let cfg = boot::EngineConfig::load();
+    println!("🐳 Docker: {}", launcher::docker_route());
 
     let (reporter, connection) = Reporter::new(&cfg.host, cfg.port);
     let subscriber = reporter.client_handle();

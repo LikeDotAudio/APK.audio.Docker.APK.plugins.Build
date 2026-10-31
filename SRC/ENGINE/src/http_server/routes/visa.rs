@@ -20,7 +20,8 @@ pub fn set_bus(client: rumqttc::Client) {
 /// NOT `…/Device/Rescan`: that is a clean-slate pass, and every instrument
 /// the agent had published read Offline until it ended — over a minute of
 /// four meters showing Offline per click.
-const VISA_REFRESH_TOPIC: &str = "APK.audio/System/Protocols/visa/Device/Refresh";
+static VISA_REFRESH_TOPIC: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| crate::bus_topics::protocol_path("visa", &["Device", "Refresh"]));
 
 /// ── REFRESH ONE INSTRUMENT, NOW. The Discovered VISA tab's per-row button.
 ///
@@ -82,7 +83,7 @@ pub(in crate::http_server) fn refresh(req: &Request, ctx: &Ctx) -> Response {
             }
         }
         (None, Some(dev)) => match BUS.get() {
-            Some(bus) => match bus.try_publish(VISA_REFRESH_TOPIC, rumqttc::QoS::AtLeastOnce, false, dev.resource.clone()) {
+            Some(bus) => match bus.try_publish(VISA_REFRESH_TOPIC.as_str(), rumqttc::QoS::AtLeastOnce, false, dev.resource.clone()) {
                 Ok(()) => (202, "Accepted", serde_json::json!({
                     "refreshed": false, "result": "requested",
                     "note": format!("asked the VISA agent to ask {} again — the row updates when it answers",

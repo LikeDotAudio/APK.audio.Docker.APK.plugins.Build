@@ -77,7 +77,7 @@ mod tests {
         let t = "APK.audio/System/Protocols/dante/Device/Stagebox/model";
         assert!(!dante::reads(t));
         assert!(dante::reads("APK.audio/System/Protocols/dante/Device/Stagebox/snapshot"));
-        assert!(dante::reads(dante::ROUTING_TOPIC) && dante::reads(dante::EVENT_TOPIC));
+        assert!(dante::reads(*dante::ROUTING_TOPIC) && dante::reads(*dante::EVENT_TOPIC));
         let got = routed(t, b"DCM-Metro16");
         assert!(got.iter().all(|m| matches!(m, DiscoveryMsg::Capture(..))), "{got:?}");
     }

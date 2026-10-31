@@ -75,19 +75,41 @@ impl ScpiInfo {
 
 /// ── WHAT KIND OF INSTRUMENT IT IS: THE SHARED KNOWLEDGE BASE FIRST.
 ///
-/// `knownDevices.json` (via `apkaudio_visa::known_devices`) is the table the
-/// VISA hunter reads, so the engine and the hunter agree: the 4263A is `LCR`
-/// and the 54641D `Oscilloscope`, where the heuristic below called both
+/// `knownDevices.json` (the `apkaudio-known-devices` crate, compiled in) is the
+/// table the VISA hunter reads, so the engine and the hunter agree: the 4263A
+/// is `LCR` and the 54641D `Oscilloscope`, where the heuristic below called both
 /// "Instrument". The heuristic answers only for a model the table lacks.
+///
+/// THE CATALOGUE, NOT THE DRIVER (audit 2026-10-30). The engine used to link
+/// the whole VISA plugin crate for this one lookup. Only the compiled-in copy
+/// is read here: the VISA hunter's on-disk override is for a bench editing the
+/// table live, and the engine reports a family, it does not drive the box.
 pub fn device_family(model: &str, make: &str) -> String {
     let model = model.trim();
     for key in [model.to_string(), model.to_ascii_uppercase()] {
-        let (kind, _) = apkaudio_visa::known_devices::get_device_info(&key);
-        if kind != "Unknown Instrument" && !kind.trim().is_empty() {
-            return kind;
+        if let Some(kind) = catalogue_kind(&key) {
+            return kind.to_string();
         }
     }
     infer_family(model, make)
+}
+
+/// `type` of `model` in `knownDevices.json`, parsed once.
+fn catalogue_kind(model: &str) -> Option<&'static str> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<HashMap<String, String>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let raw: HashMap<String, serde_json::Value> =
+            serde_json::from_str(apkaudio_known_devices::KNOWN_DEVICES_JSON).unwrap_or_default();
+        raw.into_iter()
+            .filter_map(|(model, entry)| {
+                let kind = entry.get("type")?.as_str()?.trim().to_string();
+                (!kind.is_empty() && kind != "Unknown Instrument").then_some((model, kind))
+            })
+            .collect()
+    });
+    table.get(model).map(String::as_str)
 }
 
 pub(in crate::scanner) fn infer_family(model: &str, _make: &str) -> String {

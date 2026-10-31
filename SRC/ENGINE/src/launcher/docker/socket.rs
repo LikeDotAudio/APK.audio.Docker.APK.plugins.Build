@@ -24,6 +24,17 @@ pub(super) fn docker_socket() -> &'static str {
     })
 }
 
+/// Which way Docker is reached from here, said once at start-up (audit
+/// 2026-10-30): the stack's way is DockTor over the bus; the socket is the ONE
+/// exception, for a bare-host `cargo run` where the daemon's socket exists.
+pub(super) fn route() -> String {
+    if std::path::Path::new(docker_socket()).exists() {
+        format!("the Docker socket {} directly (bare-host run — the stack mounts none)", docker_socket())
+    } else {
+        "DockTor over the bus (no Docker socket here, as in the stack)".to_string()
+    }
+}
+
 /// One Docker call: the socket when this process can see one, else DockTor
 /// over the bus. `None` when nobody answered.
 pub(super) fn docker_request(method: &str, path: &str) -> Option<(u16, String)> {

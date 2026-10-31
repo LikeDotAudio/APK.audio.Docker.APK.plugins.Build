@@ -14,8 +14,9 @@
 
 use std::collections::BTreeMap;
 
-pub const SUBSCRIPTION: &str = "APK.audio/System/Protocols/ptp/Device/+/+";
-const PREFIX: &str = "APK.audio/System/Protocols/ptp/Device/";
+pub static SUBSCRIPTION: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| crate::bus_topics::leak(format!("{}+/+", *PREFIX)));
+static PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::device_prefix("ptp"));
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PtpLeaf {
@@ -25,7 +26,7 @@ pub struct PtpLeaf {
 }
 
 pub fn classify(topic: &str, payload: &[u8]) -> Option<PtpLeaf> {
-    let rest = topic.strip_prefix(PREFIX)?;
+    let rest = topic.strip_prefix(PREFIX.as_str())?;
     let (seg, leaf) = rest.split_once('/')?;
     if seg.is_empty() || leaf.contains('/') {
         return None;

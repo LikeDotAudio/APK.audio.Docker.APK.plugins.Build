@@ -699,6 +699,46 @@ mod tests {
         assert!(parse_template("sap", r#"{"sap": {"device_document": "yes"}}"#, tpl).is_err());
     }
 
+    /// RUNNER/vectors/panels.json — the cases the Python twin
+    /// (`python/apk_plugin_panels.py`) runs too, so the two cannot drift.
+    #[test]
+    fn the_shared_vectors_hold() {
+        let doc: Value = serde_json::from_str(include_str!("../vectors/panels.json")).expect("vectors parse");
+        for case in doc["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().unwrap_or("?");
+            let manifest = case["manifest"].to_string();
+            let templates: Vec<Template> = case["families"]
+                .as_object()
+                .expect("families")
+                .iter()
+                .map(|(family, body)| parse_template(family, &manifest, &body.to_string()).expect(name))
+                .collect();
+            let expire = case["expire_after_s"].as_u64().map(Duration::from_secs);
+            let mut book = Book::new(case["token"].as_str().unwrap(), templates, expire);
+            let start = Instant::now();
+            for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+                let now = start + Duration::from_secs(step["at"].as_u64().unwrap());
+                let out = if let Some(o) = step.get("observe") {
+                    book.observe(o[0].as_str().unwrap(), o[1].as_str().unwrap(), now)
+                } else if step.get("expire").is_some() {
+                    book.expire(now)
+                } else {
+                    book.restate()
+                };
+                let got: Vec<Value> = out
+                    .iter()
+                    .map(|(t, p)| json!([t, if p.is_empty() { json!("") } else { serde_json::from_str::<Value>(p).unwrap() }]))
+                    .collect();
+                assert_eq!(Value::Array(got), step["expect"], "{name}, step {i}");
+            }
+        }
+        let template = doc["template"].to_string();
+        for bad in doc["rejected_manifests"].as_array().unwrap() {
+            let family = bad["family"].as_str().unwrap();
+            assert!(parse_template(family, &bad["manifest"].to_string(), &template).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn the_expiry_is_read_from_the_modules_own_section() {
         let config = json!({"chromecast": {"panels_expire_after_s": "120"}});

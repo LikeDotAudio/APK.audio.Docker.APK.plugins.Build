@@ -17,7 +17,7 @@ impl DanteDeviceEntry {
     /// as `lastOffline` (PLAN-3318.01) — a status that must outlive the device,
     /// where these mirrors must not.
     pub fn owned_topics(&self) -> Vec<String> {
-        let base = format!("{DANTE_ROOT}/Device/{}", self.segment);
+        let base = format!("{}/Device/{}", *DANTE_ROOT, self.segment);
         let mut topics = vec![format!("{base}/snapshot")];
         topics.extend(DEVICE_LEAVES.iter().map(|leaf| format!("{base}/{leaf}")));
         for ch in &self.tx_channels {
@@ -56,7 +56,7 @@ mod tests {
         assert_eq!(t.len(), 1 + DEVICE_LEAVES.len() + 2 * CHANNEL_LEAVES.len() + 1);
         assert!(t.contains(&"APK.audio/Discovery/dante/_flow/Stagebox/rx-from-Desk".to_string()));
         assert!(
-            !t.iter().any(|x| x.starts_with("APK.audio/Discovery/") && !x.starts_with(FLOW_TOPIC_ROOT)),
+            !t.iter().any(|x| x.starts_with("APK.audio/Discovery/") && !x.starts_with(*FLOW_TOPIC_ROOT)),
             "presence is the plugin's"
         );
         assert_eq!(

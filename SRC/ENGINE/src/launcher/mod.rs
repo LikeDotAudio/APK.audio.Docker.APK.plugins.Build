@@ -26,7 +26,7 @@ mod watchdog;
 mod test_support;
 
 pub(crate) use always_on::always_on_services;
-pub use docker::Docker;
+pub use docker::{route as docker_route, Docker};
 pub use events::KickOutcome;
 // Named only by killer/'s tests (a MockDocker's `inspect` returns it).
 #[allow(unused_imports)]

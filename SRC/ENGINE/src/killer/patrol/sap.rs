@@ -67,7 +67,7 @@ impl Killer {
             iso_died: iso_now(),
             silent_secs: silent,
             reason: format!("SAP session '{}' at {} silent for {}s", session_name, source_ip, silent),
-            topics: vec![format!("APK.audio/Discovery/sap/sap:{}", source_ip)],
+            topics: vec![crate::bus_topics::presence_topic("sap", &format!("sap:{}", source_ip))],
             orphaned_service: None,
         };
 

@@ -68,7 +68,7 @@ impl Killer {
             iso_died: iso_now(),
             silent_secs: silent,
             reason: format!("PTP clock {} at {} silent for {}s", clock_id, source_ip, silent),
-            topics: vec![format!("APK.audio/Discovery/ptp/ptp:{}", clock_id)],
+            topics: vec![crate::bus_topics::presence_topic("ptp", &format!("ptp:{}", clock_id))],
             orphaned_service: None,
         };
 

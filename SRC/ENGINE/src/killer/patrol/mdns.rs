@@ -74,7 +74,7 @@ impl Killer {
             iso_died: iso_now(),
             silent_secs: silent,
             reason: format!("host {} unreachable; mDNS service died after {}s silence", source_ip, silent),
-            topics: vec![format!("APK.audio/Discovery/{}/{}", plugin_token, device_name)],
+            topics: vec![crate::bus_topics::presence_topic(&plugin_token, &device_name)],
             orphaned_service: None,
         };
 

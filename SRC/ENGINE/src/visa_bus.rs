@@ -23,8 +23,9 @@
 
 use crate::scanner::DiscoveredDevice;
 
-pub const SUBSCRIPTION: &str = "APK.audio/System/Protocols/visa/Device/#";
-const PREFIX: &str = "APK.audio/System/Protocols/visa/Device/";
+pub static SUBSCRIPTION: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| crate::bus_topics::leak(format!("{}#", *PREFIX)));
+static PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::device_prefix("visa"));
 
 #[derive(Debug, Clone)]
 pub enum VisaBusMsg {
@@ -37,7 +38,7 @@ pub enum VisaBusMsg {
 /// `Some` for a serial instrument document (or its retraction), `None` for
 /// everything else on the branch.
 pub fn classify(topic: &str, payload: &[u8]) -> Option<VisaBusMsg> {
-    let rest = topic.strip_prefix(PREFIX)?;
+    let rest = topic.strip_prefix(PREFIX.as_str())?;
     if rest.split('/').count() != 3 {
         return None;
     }

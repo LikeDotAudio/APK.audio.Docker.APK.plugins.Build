@@ -67,7 +67,7 @@ impl DiscoveryState {
                 "docker_status": controller.map(|p| p.docker_status.clone()),
             },
             "ttl_secs": ttl,
-            "topics": dante::SUBSCRIPTIONS,
+            "topics": *dante::SUBSCRIPTIONS,
             "devices": devices,
             "routing_source": if self.dante_routing_at.is_some() {
                 "routing_topic"
@@ -80,8 +80,8 @@ impl DiscoveryState {
             "routing": routing,
             "summary": dante::summarise(&routing),
             "tx_devices": tx_devices,
-            "flow_topics": dante::FLOW_TOPIC_ROOT,
-            "flows_summary_topic": dante::FLOWS_SUMMARY_TOPIC,
+            "flow_topics": *dante::FLOW_TOPIC_ROOT,
+            "flows_summary_topic": *dante::FLOWS_SUMMARY_TOPIC,
             "flows": flows,
             "events": self.dante_events,
         })

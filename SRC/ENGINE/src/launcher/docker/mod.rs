@@ -31,6 +31,11 @@ pub trait Docker: Send + Sync {
     fn execute(&self, container_name: &str) -> bool;
 }
 
+/// What [`RealDocker`] will use, in words, for the start-up log line.
+pub fn route() -> String {
+    socket::route()
+}
+
 pub struct RealDocker;
 
 impl Docker for RealDocker {

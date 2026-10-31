@@ -100,8 +100,8 @@ impl Killer {
         // The VISA device tree is the hunter's; this engine no longer
         // writes into it, so it has nothing there to erase.
         let topics = vec![
-            format!("APK.audio/Discovery/{}/{}", protocol, id),
-            format!("APK.audio/Discovery/{}/{}:{}", protocol, protocol, id),
+            crate::bus_topics::presence_topic(&protocol, &id),
+            crate::bus_topics::presence_topic(&protocol, &format!("{}:{}", protocol, id)),
         ];
 
         let death_record = DeathRecord {

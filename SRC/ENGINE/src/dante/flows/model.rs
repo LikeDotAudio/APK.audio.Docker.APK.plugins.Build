@@ -80,7 +80,7 @@ impl DanteFlowEntry {
 
     /// Where the engine files this flow, retained.
     pub fn topic(&self) -> String {
-        format!("{FLOW_TOPIC_ROOT}/{}/{}", self.device_segment, self.topic_leaf())
+        format!("{}/{}/{}", *FLOW_TOPIC_ROOT, self.device_segment, self.topic_leaf())
     }
 
     /// The row in `_flows`: everything but the nested channels.

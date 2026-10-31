@@ -27,10 +27,29 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rumqttc::{Client, Event, MqttOptions, Packet, QoS};
+use rumqttc::{Client, Event, Packet, QoS};
 
-pub(super) const REQUEST_TOPIC: &str = "APK.audio/System/ContainerManager/docker/request";
-pub(super) const REPLY_BASE: &str = "APK.audio/System/ContainerManager/docker/reply";
+/// `APK.audio/System/ContainerManager/docker/request` — built by the contract
+/// (`topics::container_manager_docker_request`), not spelled here.
+pub(super) static REQUEST_TOPIC: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(apkaudio_contracts::topics::container_manager_docker_request);
+/// `…/docker/reply`, the base DockTor requires every reply topic to sit under.
+pub(super) static REPLY_BASE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let wildcard = apkaudio_contracts::topics::container_manager_docker_reply_wildcard();
+    wildcard.strip_suffix("/+").map(str::to_string).unwrap_or(wildcard)
+});
+
+/// The operator identity DockTor's ACL lets publish `docker/request` and read
+/// `docker/reply/#` (minted by DATABUS.Broker.MQTT `mint_operator_credentials.sh`
+/// as `apkaudio-docker-engine`). Both set → this session uses them instead of
+/// the plugin credentials; either unset → `broker_auth`'s, as before.
+const BUS_USERNAME_VARIABLE: &str = "APK_DOCKER_BUS_MQTT_USERNAME";
+const BUS_PASSWORD_VARIABLE: &str = "APK_DOCKER_BUS_MQTT_PASSWORD";
+
+fn operator_credentials() -> Option<(String, String)> {
+    let read = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    Some((read(BUS_USERNAME_VARIABLE)?, read(BUS_PASSWORD_VARIABLE)?))
+}
 
 /// How long one call waits for DockTor. A recreate is a create plus a start.
 const REPLY_WAIT: Duration = Duration::from_secs(8);
@@ -69,16 +88,23 @@ fn transport() -> &'static Transport {
     static T: OnceLock<&'static Transport> = OnceLock::new();
     T.get_or_init(|| {
         let (host, port) = broker_address();
-        let client_id = format!("apk-discovery-engine-docker-{}", std::process::id());
-        let mut opts = MqttOptions::new(client_id.clone(), host, port);
-        opts.set_keep_alive(Duration::from_secs(15));
-        opts.set_clean_session(true);
+        // The runner's session constructor: credentials and a client id unique
+        // per node and process (the id is also this engine's reply segment).
         // An inspect is a few KiB; a big one must not drop the connection.
-        opts.set_max_packet_size(1 << 20, 1 << 20);
+        let session = apk_plugin_runner::session::Session::new("discovery_engine", "docker")
+            .to(&host, port)
+            .keep_alive(Duration::from_secs(15))
+            .max_packet(1 << 20);
+        let client_id = session.client_id().to_string();
+        let mut opts = session.options();
+        opts.set_clean_session(true);
+        if let Some((username, password)) = operator_credentials() {
+            opts.set_credentials(username, password);
+        }
         let (client, mut connection) = Client::new(opts, 64);
         let t: &'static Transport = Box::leak(Box::new(Transport {
             client,
-            reply_topic: format!("{REPLY_BASE}/{client_id}"),
+            reply_topic: format!("{}/{client_id}", *REPLY_BASE),
             pending: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
             silent_until: Mutex::new(None),
@@ -119,7 +145,7 @@ pub(super) fn request(method: &str, path: &str) -> Option<(u16, String)> {
     let (tx, rx) = channel();
     t.pending.lock().unwrap().insert(id.clone(), tx);
     let payload = request_payload(&id, &t.reply_topic, method, path);
-    let sent = t.client.try_publish(REQUEST_TOPIC, QoS::AtLeastOnce, false, payload).is_ok();
+    let sent = t.client.try_publish(REQUEST_TOPIC.as_str(), QoS::AtLeastOnce, false, payload).is_ok();
     let answer = if sent { rx.recv_timeout(REPLY_WAIT).ok() } else { None };
     t.pending.lock().unwrap().remove(&id);
     if answer.is_none() {
@@ -137,12 +163,12 @@ mod tests {
 
     #[test]
     fn requests_and_replies_round_trip_their_shape() {
-        let p = request_payload("7", &format!("{REPLY_BASE}/x"), "GET", "/containers/Plugin-PTP/json");
+        let p = request_payload("7", &format!("{}/x", *REPLY_BASE), "GET", "/containers/Plugin-PTP/json");
         let v: serde_json::Value = serde_json::from_str(&p).unwrap();
         assert_eq!(v["id"], "7");
         assert_eq!(v["method"], "GET");
         assert_eq!(v["path"], "/containers/Plugin-PTP/json");
-        assert!(v["reply"].as_str().unwrap().starts_with(REPLY_BASE));
+        assert!(v["reply"].as_str().unwrap().starts_with(REPLY_BASE.as_str()));
 
         assert_eq!(parse_reply(br#"{"id":"7","status":204,"body":""}"#), Some(("7".into(), 204, String::new())));
         assert_eq!(parse_reply(br#"{"id":"7","status":200}"#), Some(("7".into(), 200, String::new())));

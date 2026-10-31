@@ -13,8 +13,9 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const SUBSCRIPTION: &str = "APK.audio/System/Protocols/ping/Device/+";
-const PREFIX: &str = "APK.audio/System/Protocols/ping/Device/";
+pub static SUBSCRIPTION: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| crate::bus_topics::leak(format!("{}+", *PREFIX)));
+static PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::device_prefix("ping"));
 
 /// A host is live while its document was heard this recently: three restates,
 /// so one lost QoS-0 message does not flicker a row.
@@ -32,7 +33,7 @@ pub struct PingSeen {
 
 /// `Some` for a readable host document, `None` for anything else.
 pub fn classify(topic: &str, payload: &[u8]) -> Option<PingSeen> {
-    let segment = topic.strip_prefix(PREFIX)?;
+    let segment = topic.strip_prefix(PREFIX.as_str())?;
     if segment.contains('/') {
         return None;
     }

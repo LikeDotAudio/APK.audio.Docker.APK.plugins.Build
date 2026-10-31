@@ -56,15 +56,47 @@ pub fn parse_listeners(html: &str) -> Option<Vec<String>> {
         }
     }
     // Every address listed is a bus with NOTHING powered on it — the lines
-    // float and all thirty "respond". See apkaudio_visa::scanner::bus_is_dark.
-    if apkaudio_visa::scanner::bus_is_dark(&out) {
+    // float and all thirty "respond". See [`bus_is_dark`].
+    if bus_is_dark(&out) {
         return Some(Vec::new());
     }
     Some(out)
 }
 
+/// ⚠️ EVERY ADDRESS LISTED MEANS NOTHING IS ON. An E5810 whose bus has no
+/// powered instrument answers its own Find with every primary address,
+/// `gpib7,0` … `gpib7,30` (all but its own) — the lines float and everything
+/// "responds". Read literally that is 30 instruments; it is zero. Measured on
+/// the bench: the list went from six to thirty with the bench off, and back to
+/// one (`gpib7,4`) with one meter on.
+pub const DARK_BUS_LISTENERS: usize = 30;
+
+/// Whether a gateway's listing is a dark bus, COUNTED BY PRIMARY ADDRESS: a
+/// frame lists one entry per slot at secondary addresses (`gpib7,30,0` …
+/// `gpib7,30,7`), so counting names would call a busy bus dark the day one
+/// more frame was plugged in.
+///
+/// The same rule as PLUGIN.VISA's `scanner::bus_is_dark`, held here so the
+/// engine does not link the VISA driver for seven lines (audit 2026-10-30);
+/// `a_dark_bus_is_counted_by_primary_address` pins it.
+pub fn bus_is_dark(listed: &[String]) -> bool {
+    let mut primaries: Vec<&str> = listed.iter().filter_map(|n| n.split(',').nth(1)).collect();
+    primaries.sort();
+    primaries.dedup();
+    primaries.len() >= DARK_BUS_LISTENERS
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_dark_bus_is_counted_by_primary_address() {
+        let dark: Vec<String> = (0..=30).filter(|a| *a != 21).map(|a| format!("gpib7,{a}")).collect();
+        assert!(bus_is_dark(&dark));
+        let frame: Vec<String> = (0..8).map(|s| format!("gpib7,30,{s}")).chain(["gpib7,4".to_string()]).collect();
+        assert!(!bus_is_dark(&frame), "eight slots of one frame are one primary address");
+    }
+
     use super::*;
 
     /// The E5810's own Instruments page, as it answered on this bench: the

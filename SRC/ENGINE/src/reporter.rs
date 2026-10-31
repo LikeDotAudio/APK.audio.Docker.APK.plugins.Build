@@ -2,7 +2,7 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! MQTT Reporter for discovered network devices and dynamic plugin lifecycles.
 
-use rumqttc::{Client, Connection, LastWill, MqttOptions, QoS};
+use rumqttc::{Client, Connection, LastWill, QoS};
 use serde_json::json;
 
 use crate::state::iso_now;
@@ -37,17 +37,17 @@ pub struct Reporter {
 /// there, each overwrite handed the token back to the engine, which wrote
 /// presence into the hunter's namespace again. `incoming/api` is the runner's
 /// alone.
-pub const PROTOCOL_CONFIGS: &str = "APK.audio/System/Protocols/+/incoming/api";
+pub static PROTOCOL_CONFIGS: &std::sync::LazyLock<String> = &crate::bus_topics::ALL_MODULE_API;
 
 /// `{token}` of a `PROTOCOL_CONFIGS` topic.
 pub fn protocol_config_token(topic: &str) -> Option<&str> {
-    let token = topic.strip_prefix("APK.audio/System/Protocols/")?.strip_suffix("/incoming/api")?;
+    let token = topic.strip_prefix(crate::bus_topics::PROTOCOLS.as_str())?.strip_suffix("/incoming/api")?;
     (!token.is_empty() && !token.contains('/')).then_some(token)
 }
 
 /// `{proto}` of an `APK.audio/Discovery/{proto}/{id}` topic.
 fn presence_token(topic: &str) -> Option<&str> {
-    topic.strip_prefix("APK.audio/Discovery/")?.split('/').next()
+    topic.strip_prefix(crate::bus_topics::DISCOVERY.as_str())?.split('/').next()
 }
 
 /// The `presence_protocols` a runner's api document declares, if any:
@@ -83,7 +83,17 @@ impl Presence {
 }
 
 /// Where the counters live on the bus.
-const COUNTER_TOPIC: &str = "APK.audio/Discovery/_engine/_Counter";
+static COUNTER_TOPIC: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| engine_topic("_Counter"));
+
+/// `APK.audio/Discovery/_engine/<leaf>` — the engine's own retained facts.
+fn engine_topic(leaf: &str) -> String {
+    crate::bus_topics::presence_topic("_engine", leaf)
+}
+
+/// `APK.audio/Discovery/<leaf>` — the engine's event topics (`_lifecycle`, `_death`).
+fn discovery_topic(leaf: &str) -> String {
+    format!("{}{leaf}", *crate::bus_topics::DISCOVERY)
+}
 
 /// The leaf names under [`COUNTER_TOPIC`], in publish order.
 const COUNTER_FIELDS: [&str; 17] = [
@@ -99,7 +109,8 @@ const COUNTER_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(30
 
 /// The VISA hunter's rescan trigger. Published (payload `1`, not retained)
 /// when "Sweep Network Now" revokes all trust.
-pub const VISA_RESCAN_TOPIC: &str = "APK.audio/System/Protocols/visa/Device/Rescan";
+pub static VISA_RESCAN_TOPIC: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| crate::bus_topics::protocol_path("visa", &["Device", "Rescan"]));
 
 /// The D2 device id for a scanned instrument — `apkaudio_contracts::identity`,
 /// never a local spelling of it.
@@ -121,19 +132,24 @@ pub fn presence_device_id(device: &crate::scanner::DiscoveredDevice) -> String {
 
 impl Reporter {
     pub fn new(host: &str, port: u16) -> (Self, Connection) {
-        let mut opts = MqttOptions::new("apk-discovery-engine", host, port);
-        opts.set_keep_alive(std::time::Duration::from_secs(15));
-        opts.set_clean_session(true);
+        // The runner's session constructor: credentials, and a client id unique
+        // per node and process — a fixed `apk-discovery-engine` on two benches
+        // sharing a broker kicked one engine off for ever.
         // 1 MiB, not rumqttc's 10 KiB default: the engine now reads every
         // plugin's device tree (capture.rs), and one Dante snapshot or SAP
         // document over the limit would drop the whole connection.
-        opts.set_max_packet_size(1 << 20, 1 << 20);
+        let mut opts = apk_plugin_runner::session::Session::new("discovery_engine", "reporter")
+            .to(host, port)
+            .keep_alive(std::time::Duration::from_secs(15))
+            .max_packet(1 << 20)
+            .options();
+        opts.set_clean_session(true);
 
         // Nobody was watching the watcher: the retained engine status said
         // "online" forever, including after the engine died. The broker now
         // says it for us the moment our keepalive lapses.
         opts.set_last_will(LastWill::new(
-            "APK.audio/Discovery/_engine/status",
+            engine_topic("status"),
             json!({
                 "status": "dead",
                 "reason": "broker lost the discovery engine (last will)",
@@ -173,7 +189,7 @@ impl Reporter {
     /// then be unable to say whether the device was up. Identity is the topic
     /// path, and the address belongs on the `System/Protocols/…` mirror.
     pub fn report_presence(&self, protocol: &str, device_id: &str, _ip: Option<&str>) {
-        self.set_presence(&format!("APK.audio/Discovery/{protocol}/{device_id}"), true);
+        self.set_presence(&crate::bus_topics::presence_topic(protocol, device_id), true);
     }
 
     /// One retained publish (an empty payload is the erase).
@@ -313,7 +329,7 @@ impl Reporter {
 
     /// Publish plugin launch/stop lifecycle notification
     pub fn publish_lifecycle(&self, service: &str, container: &str, action: &str, reason: &str) {
-        let topic = "APK.audio/Discovery/_lifecycle";
+        let topic = discovery_topic("_lifecycle");
         let payload = json!({
             "service": service,
             "container": container,
@@ -341,7 +357,7 @@ impl Reporter {
     pub fn report_device(&self, device: &crate::scanner::DiscoveredDevice) {
         let device_id = presence_device_id(device);
         self.set_presence(
-            &format!("APK.audio/Discovery/{}/{}", device.protocol, device_id),
+            &crate::bus_topics::presence_topic(&device.protocol, &device_id),
             device.is_online,
         );
         // NOTHING under `System/Protocols/visa/Device/…`. That tree belongs to
@@ -374,7 +390,7 @@ impl Reporter {
         });
 
         let _ = self.client.try_publish(
-            "APK.audio/Discovery/_death",
+            discovery_topic("_death"),
             QoS::AtLeastOnce,
             false,
             payload.to_string(),
@@ -407,12 +423,12 @@ impl Reporter {
     /// retained: a rescan is an instruction for now, and a retained one would
     /// fire again on every hunter restart.
     pub fn publish_visa_rescan(&self) {
-        let _ = self.client.try_publish(VISA_RESCAN_TOPIC, QoS::AtLeastOnce, false, "1");
+        let _ = self.client.try_publish(VISA_RESCAN_TOPIC.as_str(), QoS::AtLeastOnce, false, "1");
     }
 
     /// Publish heartbeat of discovery engine
     pub fn publish_heartbeat(&self) {
-        let topic = "APK.audio/Discovery/_engine/status";
+        let topic = engine_topic("status");
         let payload = json!({
             "status": "online",
             "timestamp": iso_now(),
@@ -431,9 +447,9 @@ impl Reporter {
     /// outlives the engine that wrote it. A zero-length retained publish
     /// deletes each one, once, at start-up; from then on they are fleeting.
     fn clear_retained_counters(&self) {
-        let _ = self.client.try_publish(COUNTER_TOPIC, QoS::AtLeastOnce, true, Vec::<u8>::new());
+        let _ = self.client.try_publish(COUNTER_TOPIC.as_str(), QoS::AtLeastOnce, true, Vec::<u8>::new());
         for sub in COUNTER_FIELDS {
-            let _ = self.client.try_publish(format!("{COUNTER_TOPIC}/{sub}"), QoS::AtLeastOnce, true, Vec::<u8>::new());
+            let _ = self.client.try_publish(format!("{}/{sub}", *COUNTER_TOPIC), QoS::AtLeastOnce, true, Vec::<u8>::new());
         }
     }
 
@@ -449,7 +465,7 @@ impl Reporter {
     /// tick; an unchanged document (timestamp aside) is skipped until the
     /// heartbeat is due.
     pub fn publish_counters(&self, counters: &crate::state::DiscoveryCounters) {
-        let base_topic = COUNTER_TOPIC;
+        let base_topic = COUNTER_TOPIC.as_str();
         let now = iso_now();
         let payload = json!({
             "total_devices": counters.total_devices,

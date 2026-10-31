@@ -181,7 +181,7 @@ fn test_dante_flow_topics_diff_and_erase() {
     let topics: Vec<&str> = first.iter().map(|(t, _)| t.as_str()).collect();
     assert!(topics.contains(&"APK.audio/Discovery/dante/_flow/Desk/tx-3"));
     assert!(topics.contains(&"APK.audio/Discovery/dante/_flow/Desk/rx-from-Laptop"));
-    assert!(topics.contains(&crate::dante::FLOWS_SUMMARY_TOPIC));
+    assert!(topics.contains(&*crate::dante::FLOWS_SUMMARY_TOPIC));
     assert_eq!(first.len(), 4 + 1, "four flows and the summary");
     let tx: serde_json::Value = serde_json::from_slice(
         &first.iter().find(|(t, _)| t.ends_with("/Desk/tx-3")).unwrap().1,
@@ -248,7 +248,7 @@ fn test_dante_death_erases_flow_topics() {
     // Already erased by the death: the diff only has the summary left to say.
     let after = st.dante_flow_publications();
     assert_eq!(after.len(), 1, "{after:?}");
-    assert_eq!(after[0].0, crate::dante::FLOWS_SUMMARY_TOPIC);
+    assert_eq!(after[0].0, *crate::dante::FLOWS_SUMMARY_TOPIC);
     assert_eq!(after[0].1, b"[]".to_vec());
     assert_eq!(st.get_counters().dante_flows, 0);
 }

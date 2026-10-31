@@ -132,4 +132,11 @@ services:
       # How long an executed container stays down before traffic may raise it
       # again — the brake that stops a crash loop thrashing Docker.
       APK_PLUGIN_GRAVE_SECS: ${APK_PLUGIN_GRAVE_SECS:-60}
+      # THE DOCKTOR BUS IDENTITY (MANAGER.Docktor IMPROVEMENTS #2). Under the
+      # broker's operator ACL only `apkaudio-docker-engine` may publish
+      # ContainerManager/docker/request and read …/docker/reply/#; minted by
+      # DATABUS.Broker.MQTT SRC/mint_operator_credentials.sh. Empty = the
+      # plugin credentials above, as before the overlay.
+      APK_DOCKER_BUS_MQTT_USERNAME: ${APK_DOCKER_BUS_MQTT_USERNAME:-}
+      APK_DOCKER_BUS_MQTT_PASSWORD: ${APK_DOCKER_BUS_MQTT_PASSWORD:-}
     profiles: [discovery]

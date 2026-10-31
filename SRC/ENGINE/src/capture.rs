@@ -36,12 +36,16 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub const SUBSCRIPTIONS: [&str; 2] = [
-    "APK.audio/System/Protocols/+/Device/#",
-    "APK.audio/Discovery/+/+",
-];
-const PROTOCOLS: &str = "APK.audio/System/Protocols/";
-const PRESENCE: &str = "APK.audio/Discovery/";
+use crate::bus_topics::{DISCOVERY as PRESENCE, PROTOCOLS};
+
+/// Every device tree and every presence document — roots from the contract
+/// (`crate::bus_topics`).
+pub static SUBSCRIPTIONS: std::sync::LazyLock<[&'static str; 2]> = std::sync::LazyLock::new(|| {
+    [
+        crate::bus_topics::leak(format!("{}+/Device/#", *crate::bus_topics::PROTOCOLS)),
+        crate::bus_topics::leak(format!("{}+/+", *crate::bus_topics::DISCOVERY)),
+    ]
+});
 /// A branch the bus has not restated LIVE for this long is stale.
 pub const STALE_SECS: u64 = 600;
 /// Keep the copy bounded: a runaway publisher must not eat the engine.
@@ -58,8 +62,8 @@ pub struct Leaf {
 
 /// `true` for a topic this module keeps.
 pub fn wants(topic: &str) -> bool {
-    topic.strip_prefix(PROTOCOLS).is_some_and(|r| r.contains("/Device/"))
-        || topic.strip_prefix(PRESENCE).is_some_and(|r| r.matches('/').count() == 1 && !r.starts_with('_'))
+    topic.strip_prefix(PROTOCOLS.as_str()).is_some_and(|r| r.contains("/Device/"))
+        || topic.strip_prefix(PRESENCE.as_str()).is_some_and(|r| r.matches('/').count() == 1 && !r.starts_with('_'))
 }
 
 /// Fold one message into the copy. An empty payload retracts the topic.
@@ -261,7 +265,7 @@ pub fn derive(tree: &BTreeMap<String, Leaf>, now: u64, pinged: &dyn Fn(&str) -> 
     // Presence documents, by topic.
     let presence: HashMap<String, Value> = tree
         .iter()
-        .filter(|(t, _)| t.starts_with(PRESENCE))
+        .filter(|(t, _)| t.starts_with(PRESENCE.as_str()))
         .filter_map(|(t, l)| serde_json::from_str::<Value>(&l.value).ok().filter(Value::is_object).map(|v| (t.clone(), v)))
         .collect();
 
@@ -269,7 +273,7 @@ pub fn derive(tree: &BTreeMap<String, Leaf>, now: u64, pinged: &dyn Fn(&str) -> 
     let mut protos: BTreeMap<String, BTreeMap<String, Node>> = BTreeMap::new();
     let mut docs: Vec<(String, String, String, Value)> = Vec::new(); // (protocol, node path, key, doc)
     for (topic, leaf) in tree.range(PROTOCOLS.to_string()..) {
-        let Some(rest) = topic.strip_prefix(PROTOCOLS) else { break };
+        let Some(rest) = topic.strip_prefix(PROTOCOLS.as_str()) else { break };
         let Some((protocol, below)) = rest.split_once("/Device/") else { continue };
         if protocol.contains('/') || below.is_empty() {
             continue;
@@ -336,7 +340,7 @@ pub fn derive(tree: &BTreeMap<String, Leaf>, now: u64, pinged: &dyn Fn(&str) -> 
         for path in with_fields.iter().filter(|p| !is_ancestor_with_fields(p)) {
             let node = &nodes[*path];
             let (ty, leaf_seg) = path.rsplit_once('/').unwrap_or(("", path));
-            let dev_topic = format!("{PROTOCOLS}{protocol}/Device/{path}");
+            let dev_topic = format!("{}{protocol}/Device/{path}", *PROTOCOLS);
             let name = name_of(&node.fields, leaf_seg);
             // A plugin that files a device under its address (SAP) says it
             // in the path, not in a field.
@@ -359,7 +363,7 @@ pub fn derive(tree: &BTreeMap<String, Leaf>, now: u64, pinged: &dyn Fn(&str) -> 
                 merged.extend(n.fields.clone());
                 let (status, verdict) = liveness(&merged, &presence, pinged, addr.as_deref(), n.last_live.or(node.last_live), now);
                 own.push(Point {
-                    id: format!("{PROTOCOLS}{protocol}/Device/{sub}"),
+                    id: format!("{}{protocol}/Device/{sub}", *PROTOCOLS),
                     protocol: protocol.clone(),
                     r#type: ty.to_string(),
                     device: name.clone(),
@@ -399,7 +403,7 @@ pub fn derive(tree: &BTreeMap<String, Leaf>, now: u64, pinged: &dyn Fn(&str) -> 
                     merged.extend(fields.clone());
                     let (status, verdict) = liveness(&merged, &presence, pinged, addr.as_deref(), node.last_live, now);
                     own.push(Point {
-                        id: format!("{PROTOCOLS}{proto}/Device/{at}#{key}/{idx}"),
+                        id: format!("{}{proto}/Device/{at}#{key}/{idx}", *PROTOCOLS),
                         protocol: protocol.clone(),
                         r#type: ty.to_string(),
                         device: name.clone(),

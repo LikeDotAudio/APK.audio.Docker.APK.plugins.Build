@@ -16,12 +16,14 @@
 //!     (`lastOnline` / `lastOffline` / `lastDiscovered`). It outlives the port:
 //!     a departed port is still here, stamped offline.
 
-pub const SUBSCRIPTIONS: [&str; 2] = [
-    "APK.audio/System/Protocols/midi/Device/#",
-    "APK.audio/Discovery/midi/+",
-];
-const DEVICE_PREFIX: &str = "APK.audio/System/Protocols/midi/Device/";
-const PRESENCE_PREFIX: &str = "APK.audio/Discovery/midi/";
+pub static SUBSCRIPTIONS: std::sync::LazyLock<[&'static str; 2]> = std::sync::LazyLock::new(|| {
+    [
+        crate::bus_topics::leak(format!("{}#", *DEVICE_PREFIX)),
+        crate::bus_topics::leak(crate::bus_topics::presence_wildcard("midi")),
+    ]
+});
+static DEVICE_PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::device_prefix("midi"));
+static PRESENCE_PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::presence_prefix("midi"));
 
 /// The kernel's loopback. Always there, so it is a port but never evidence
 /// that anything is plugged in.
@@ -40,7 +42,7 @@ pub enum MidiBusMsg {
 /// `Some` for a port attribute or presence document, `None` for the command
 /// pair and everything else.
 pub fn classify(topic: &str, payload: &[u8]) -> Option<MidiBusMsg> {
-    if let Some(rest) = topic.strip_prefix(DEVICE_PREFIX) {
+    if let Some(rest) = topic.strip_prefix(DEVICE_PREFIX.as_str()) {
         let parts: Vec<&str> = rest.split('/').collect();
         let [dir, dev, leaf] = parts.as_slice() else { return None };
         if !matches!(*dir, "Input" | "Output") || !dev.starts_with("Dev") {
@@ -55,7 +57,7 @@ pub fn classify(topic: &str, payload: &[u8]) -> Option<MidiBusMsg> {
             value: String::from_utf8_lossy(payload).trim().to_string(),
         });
     }
-    let id = topic.strip_prefix(PRESENCE_PREFIX)?;
+    let id = topic.strip_prefix(PRESENCE_PREFIX.as_str())?;
     if id.is_empty() || id.contains('/') || id.starts_with('_') {
         return None;
     }

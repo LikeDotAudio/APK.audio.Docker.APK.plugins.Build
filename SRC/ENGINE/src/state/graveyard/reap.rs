@@ -38,10 +38,7 @@ impl DiscoveryState {
                     iso_died: iso_now(),
                     silent_secs: silent,
                     reason: format!("no mDNS announcement for {silent}s (TTL {ttl}s)"),
-                    topics: vec![format!(
-                        "APK.audio/Discovery/{}/{}",
-                        e.plugin_token, e.device_name
-                    )],
+                    topics: vec![crate::bus_topics::presence_topic(&e.plugin_token, &e.device_name)],
                     orphaned_service: None,
                 });
             }
@@ -69,10 +66,7 @@ impl DiscoveryState {
                     iso_died: iso_now(),
                     silent_secs: silent,
                     reason: format!("no PTP packet for {silent}s (TTL {ttl}s)"),
-                    topics: vec![format!(
-                        "APK.audio/Discovery/ptp/ptp:{}",
-                        e.clock_identity
-                    )],
+                    topics: vec![crate::bus_topics::presence_topic("ptp", &format!("ptp:{}", e.clock_identity))],
                     orphaned_service: None,
                 });
             }
@@ -100,7 +94,7 @@ impl DiscoveryState {
                     iso_died: iso_now(),
                     silent_secs: silent,
                     reason: format!("no SAP announcement for {silent}s (TTL {ttl}s)"),
-                    topics: vec![format!("APK.audio/Discovery/sap/sap:{}", e.source_ip)],
+                    topics: vec![crate::bus_topics::presence_topic("sap", &format!("sap:{}", e.source_ip))],
                     orphaned_service: None,
                 });
             }
@@ -123,11 +117,7 @@ impl DiscoveryState {
                 // seen from the other end.
                 // Only the presence topic: the VISA device tree is the
                 // hunter's, and this engine no longer writes into it.
-                let topics = vec![format!(
-                    "APK.audio/Discovery/{}/{}",
-                    d.protocol,
-                    crate::reporter::presence_device_id(&d)
-                )];
+                let topics = vec![crate::bus_topics::presence_topic(&d.protocol, &crate::reporter::presence_device_id(&d))];
                 records.push(DeathRecord {
                     id: key,
                     kind: "device".to_string(),

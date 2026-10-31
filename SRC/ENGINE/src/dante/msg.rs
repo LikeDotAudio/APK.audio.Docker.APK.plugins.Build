@@ -25,21 +25,21 @@ pub enum DanteMsg {
 /// whole of the "is this evidence?" question — see `DiscoveryState::record_dante`.
 pub fn classify(topic: &str, payload: &[u8], retained: bool) -> Option<DanteMsg> {
     let empty = payload.iter().all(|b| b.is_ascii_whitespace());
-    if topic == ROUTING_TOPIC {
+    if topic == *ROUTING_TOPIC {
         if empty {
             return Some(DanteMsg::Routing { routes: None, retained });
         }
         let v: Value = serde_json::from_slice(payload).ok()?;
         return Some(DanteMsg::Routing { routes: Some(parse_routes(&v)?), retained });
     }
-    if topic == EVENT_TOPIC {
+    if topic == *EVENT_TOPIC {
         if empty {
             return None;
         }
         let v: Value = serde_json::from_slice(payload).ok()?;
         return v.is_object().then_some(DanteMsg::Event { event: v, retained });
     }
-    let rest = topic.strip_prefix(DANTE_ROOT)?.strip_prefix("/Device/")?;
+    let rest = topic.strip_prefix(*DANTE_ROOT)?.strip_prefix("/Device/")?;
     let segment = rest.strip_suffix("/snapshot")?;
     if segment.is_empty() || segment.contains('/') {
         return None;
@@ -87,7 +87,7 @@ mod tests {
 
         let routing = br#"[{"rx_device":"B","rx_channel":2,"rx_channel_name":"r2","tx_device":"A","tx_channel_name":"t","status":"unresolved"},
                            {"rx_device":"A","rx_channel":1,"rx_channel_name":"r1","tx_device":"B","tx_channel_name":"t","status":"in_progress"}]"#;
-        match classify(ROUTING_TOPIC, routing, false) {
+        match classify(*ROUTING_TOPIC, routing, false) {
             Some(DanteMsg::Routing { routes: Some(r), retained: false }) => {
                 assert_eq!(r.len(), 2);
                 assert_eq!(r[0].rx_device, "A", "sorted by receiver");
@@ -95,11 +95,11 @@ mod tests {
             }
             other => panic!("not routing: {other:?}"),
         }
-        assert!(matches!(classify(ROUTING_TOPIC, b"", true), Some(DanteMsg::Routing { routes: None, .. })));
-        assert!(classify(ROUTING_TOPIC, b"{}", false).is_none(), "an object is not a matrix");
+        assert!(matches!(classify(*ROUTING_TOPIC, b"", true), Some(DanteMsg::Routing { routes: None, .. })));
+        assert!(classify(*ROUTING_TOPIC, b"{}", false).is_none(), "an object is not a matrix");
 
         assert!(matches!(
-            classify(EVENT_TOPIC, br#"{"kind":"device_left","device":"A","ts":1}"#, false),
+            classify(*EVENT_TOPIC, br#"{"kind":"device_left","device":"A","ts":1}"#, false),
             Some(DanteMsg::Event { .. })
         ));
         assert!(classify("APK.audio/System/Protocols/ptp/Device/x/snapshot", b"{}", false).is_none());

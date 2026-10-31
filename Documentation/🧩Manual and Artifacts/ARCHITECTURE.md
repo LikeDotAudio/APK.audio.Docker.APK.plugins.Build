@@ -5,7 +5,7 @@
 ## What it is
 
 1. **The plugin image** `apk-plugins:local` — every binary of the Cargo workspace `SRC/Cargo.toml`: this repo's two crates plus each `PLUGINS/PLUGIN.*/SRC`, the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, and `apkaudio-contracts`.
-2. **The plugin compose root** `Docker/docker-compose.yml` — `include:`s every `PLUGINS/PLUGIN.*/Docker/docker-compose.yml` that declares `x-apk-plugin: true`; each plugin service `extends:` `Docker/plugin-base.yml`. A node picks plugins by `COMPOSE_PROFILES` (role table in the README).
+2. **The plugin compose root** `Docker/docker-compose.yml` — `include:`s every `PLUGINS/PLUGIN.*/Docker/docker-compose.yml` that declares `x-apk-plugin: true`; each plugin service `extends:` `Docker/plugin-base.yml`, and a plugin stack `include:`s `Docker/plugin-volumes.yml` for the two named volumes (`apk-audio-logs`, `mac-lookup-cache`) instead of repeating them. A node picks plugins by `COMPOSE_PROFILES` (role table in the README).
    Beside it, `apk-plugins-python:local` (`Docker/Dockerfile.python`) for the plugins that are Python scripts (BLUETOOTH): python3, paho and `RUNNER/python/apk_plugin_runner.py`, the Python twin of `apk-plugin-runner` — same config publish, last will, telemetry, self test, `incoming/api`, health file, stall watchdog and exit codes; `RUNNER/python/test_apk_plugin_runner.py` reads the Rust sources and fails when they disagree.
 3. **One container of its own** (`profiles: [discovery]`): `APK-Discovery-Engine`. It mounts no Docker socket; DockTor answers its Docker calls over the bus.
 
@@ -14,7 +14,8 @@
 | Crate | Binary | Entry | Job |
 |---|---|---|---|
 | `SRC/ENGINE` | `apk-discovery-engine` | `src/main.rs` → `boot::*` | discovery, liveness, plugin supervision, status page on `:8120` |
-| `SRC/RUNNER` | library `apk-plugin-runner` + `apk-plugin-health` | `src/lib.rs`, `api.rs`, `presence/`, `republish.rs`, `panels.rs` | the shared main loop every `apk-*` plugin is built on |
+| `SRC/RUNNER` | library `apk-plugin-runner` + `apk-plugin-health` | `src/lib.rs`, `api.rs`, `presence/`, `republish.rs`, `panels.rs`, `session.rs`, `unkept.rs`, `jobs.rs` | the shared main loop every `apk-*` plugin is built on, plus what an agent would otherwise hand-write: its MQTT session (`session`), unkept statements (`unkept`), the worker job loop (`jobs`) |
+| `SRC/RUNNER/python` | `apk_plugin_runner`, `apk_plugin_api`, `apk_plugin_panels`, `apk_plugin_health` | `apk_plugin_runner.py` `main` | the Python twin; `apk_plugin_panels` is `panels.rs`, held to it by `RUNNER/vectors/panels.json` |
 
 ## The engine inside (`SRC/ENGINE/src/`)
 
@@ -26,6 +27,8 @@
 - `launcher/` — starts, adopts, stops and watchdogs plugin containers by asking DockTor over the bus (`launcher/docker/bus.rs`; on a bare host, the daemon's socket directly, Docker 29 chunked replies dechunked).
 - `killer/` — executes a container whose last source died (`kill -s KILL` then `rm -f -v`).
 - `reporter.rs` — the MQTT publisher (presence, `_Counter`, `_lifecycle`, `_death`, Dante flows).
+- `bus_topics.rs` — every topic root the readers and the reporter use, built from `apkaudio_contracts::topics` / `baremetal_io` (no root is spelled in this crate outside tests).
+- `scanner/idn.rs` reads the instrument family from `apkaudio-known-devices` (the catalogue), and `scanner/gpib/gateway.rs` holds `bus_is_dark`: the engine links no plugin crate.
 - `http_server/` — router and routes for `/`, `/api/*`; `status.html` is the dashboard.
 
 Data flow: wire or bus → listener → `DiscoveryMsg` → coordinator → `state/` → reporter (MQTT) and HTTP snapshot; TTL tick → graveyard → zero-length retained erasures → launcher/killer via DockTor on the bus.

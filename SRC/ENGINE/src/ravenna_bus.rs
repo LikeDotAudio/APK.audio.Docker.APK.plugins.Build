@@ -16,12 +16,14 @@
 //!     host's presence link.
 //!   · `APK.audio/Discovery/ravenna/{id}` — retained presence JSON per device.
 
-pub const SUBSCRIPTIONS: [&str; 2] = [
-    "APK.audio/System/Protocols/ravenna/Device/#",
-    "APK.audio/Discovery/ravenna/+",
-];
-const DEVICE_PREFIX: &str = "APK.audio/System/Protocols/ravenna/Device/";
-const PRESENCE_PREFIX: &str = "APK.audio/Discovery/ravenna/";
+pub static SUBSCRIPTIONS: std::sync::LazyLock<[&'static str; 2]> = std::sync::LazyLock::new(|| {
+    [
+        crate::bus_topics::leak(format!("{}#", *DEVICE_PREFIX)),
+        crate::bus_topics::leak(crate::bus_topics::presence_wildcard("ravenna")),
+    ]
+});
+static DEVICE_PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::device_prefix("ravenna"));
+static PRESENCE_PREFIX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| crate::bus_topics::presence_prefix("ravenna"));
 
 /// The plugin restates every 30 s; three missed restates is gone.
 pub const STREAM_TTL_SECS: u64 = 90;
@@ -37,7 +39,7 @@ pub enum RavennaBusMsg {
 }
 
 pub fn classify(topic: &str, payload: &[u8]) -> Option<RavennaBusMsg> {
-    if let Some(rest) = topic.strip_prefix(DEVICE_PREFIX) {
+    if let Some(rest) = topic.strip_prefix(DEVICE_PREFIX.as_str()) {
         let value = String::from_utf8_lossy(payload).trim().to_string();
         return match rest.split('/').collect::<Vec<_>>().as_slice() {
             [host, "presence_topic"] => Some(RavennaBusMsg::HostPresence { host: host.to_string(), topic: value }),
@@ -50,7 +52,7 @@ pub fn classify(topic: &str, payload: &[u8]) -> Option<RavennaBusMsg> {
             _ => None,
         };
     }
-    let id = topic.strip_prefix(PRESENCE_PREFIX)?;
+    let id = topic.strip_prefix(PRESENCE_PREFIX.as_str())?;
     if id.is_empty() || id.contains('/') || id.starts_with('_') {
         return None;
     }
