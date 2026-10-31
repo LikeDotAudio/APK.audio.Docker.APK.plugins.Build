@@ -58,6 +58,8 @@ include:
   - path: "../../PLUGINS/PLUGIN.BLUETOOTH/Docker/docker-compose.yml"
   - path: "../../PLUGINS/PLUGIN.WIFI/Docker/docker-compose.yml"
   - path: "../../PLUGINS/PLUGIN.NIC/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.TRUNK_CASTER/Docker/docker-compose.yml"
+  - path: "../../PLUGINS/PLUGIN.TRUNK_SIM/Docker/docker-compose.yml"
 
 services:
   # BUILD-ONLY entries, behind a profile nothing runs by role: they exist so

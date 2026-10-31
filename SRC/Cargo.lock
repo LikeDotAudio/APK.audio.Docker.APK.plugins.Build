@@ -625,6 +625,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-trunk_caster"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "libc",
+ "rumqttc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "apkaudio-trunk_sim"
+version = "0.1.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
+ "libc",
+ "rumqttc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-visa"
 version = "0.1.0"
 dependencies = [
