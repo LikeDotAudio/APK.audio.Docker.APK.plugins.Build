@@ -801,7 +801,7 @@ pub fn module_topic(config: &Value, token: &str) -> String {
 }
 
 /// Syntactic, no DNS — a copy of `broker_is_local` in
-/// `NODE.BareMetal/SRC/Core/ORCHESTRATOR:hunter:VISA/src/mqtt.rs`,
+/// `NODE.BareMetal/SRC/Core/ORCHESTRATOR.hunter.VISA/src/mqtt.rs`,
 /// which this process does not link. Anything not obviously ours is public.
 pub fn broker_is_local(host: &str) -> bool {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');

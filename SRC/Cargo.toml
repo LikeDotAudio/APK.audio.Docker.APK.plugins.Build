@@ -101,7 +101,7 @@
 #     -- plus `<topic>/status` and `<topic>/host` -- since PLAN-3316.01; it
 #     reads `topic` through `module_topic`, defaulting to
 #     APK.audio/System/Protocols/<token>. (The orchestrator,
-#     NODE.BareMetal/SRC/Core/ORCHESTRATOR:hunter:VISA/src/mqtt.rs, still
+#     NODE.BareMetal/SRC/Core/ORCHESTRATOR.hunter.VISA/src/mqtt.rs, still
 #     does the same walk for the node's own module folders, not for these.)
 #   ProtocolConfigDisplay.jsx  fetches the same file over APK:OS/server.py's
 #     /api/config and republishes it RETAINED to APK.audio/System/Config/<proto>.
