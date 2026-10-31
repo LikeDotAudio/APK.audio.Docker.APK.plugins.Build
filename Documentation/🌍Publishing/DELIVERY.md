@@ -39,6 +39,13 @@ python3 -m unittest discover -s RUNNER/python -p 'test_*.py'   # 26 (2026-10-31)
 - `--keep-going` means a broken plugin crate does not fail the build; read `/usr/local/bin/FAILED` in the image.
 - `check-api-shape.py` runs by hand here (in `SRC/check.sh`) and in every plugin repo's plugin-ci.yml step 3.
 
+## Delivered 2026-10-31: portable file names (no `:` `|` or case twins)
+
+- The monorepo now checks out on Windows and macOS: no tracked name holds `<>:"|?*`, a trailing dot or space, a device name or a case-only twin. Colon folders became dot folders (the POD.x convention).
+- `SRC/members/PLUGIN.APPLETV` and `PLUGIN.CHROMECAST` re-pointed at `SRC/Discovery.AppleTV` / `SRC/Discovery.ChromeCast` (the plugin folders lost their colon); comments naming `ORCHESTRATOR.hunter.VISA` follow.
+- Verified: `cargo check -p apkaudio-appletv -p apkaudio-chromecast`.
+- Reaching a running node needs `up-stack.sh DISCOVERY.Engine` (the image still carries the old names until rebuilt).
+
 ## Delivered from the 2026-10-30 audit
 
 - **Engine links the catalogue, not the VISA driver** — `ENGINE/Cargo.toml` depends on `apkaudio-known-devices` (INSTRUMENTS `_komand`) instead of `apkaudio-visa`; `scanner/idn.rs` `catalogue_kind` parses `KNOWN_DEVICES_JSON` once; `bus_is_dark` (+ `DARK_BUS_LISTENERS`) moved into `scanner/gpib/gateway.rs` with a test. Verified: `cargo test -p apk-discovery-engine` (135), and `docker build … --target plugins` (46 binaries built, 0 stubbed).
