@@ -20,10 +20,11 @@
 ## The engine inside (`SRC/ENGINE/src/`)
 
 - `boot/` — load `EngineConfig` (env + compiled-in `config.ini`), connect the `Reporter` (MQTT, last will on `_engine/status`), start sniffers, watchers, the HTTP server and the health stamp.
-- Wire listeners — `mdns.rs`, `ptp.rs`, `sap.rs`, `ping.rs`, `serial.rs` (sysfs watch), and bus readers `visa_bus.rs`, `midi_bus.rs`, `ravenna_bus.rs`, `ptp_bus.rs`, `dante/`; `bus_reader/` subscribes to the plugins' retained topics.
+- Wire listeners — `mdns.rs`, `ptp.rs`, `sap.rs`, `ping.rs`, `serial.rs` (sysfs watch), and bus readers `visa_bus.rs`, `midi_bus.rs`, `ravenna_bus.rs`, `ptp_bus.rs`, `hardware_bus.rs`, `dante/`; `agent_bus.rs` reads every plugin's un-retained `incoming/telemetry` pulse and the `liveness.tick_s` of its `incoming/api`; `bus_reader/` subscribes to all of them.
 - `scanner/` — active circling: candidates from PLUGIN.PING hosts, `/proc/net/arp` and a port sweep of candidate /24s on TCP 5025 (`*IDN?`), 111 (VXI-11), 80 (LXI); `subnets.rs` derives the host's own /24s.
 - `coordinator/` — the single event loop: every listener sends a `DiscoveryMsg` over an `mpsc` channel; `tick/` runs every 10 s for TTL checks.
-- `state/` — roster (`res:`/`mac:`/`addr:` keys), trust, graveyard, capture points, events.
+- `state/` — the live tables, roster (`res:`/`mac:`/`addr:` keys), trust, graveyard, capture points, events.
+- `state/lifecycle/` — the one lifecycle of `contracts/DISCOVERY-LIFECYCLE.md`. Each of the 13 live tables in `state/store.rs` (devices, serial_instruments, mdns_services, ptp_clocks, sap_sessions, dante_devices, serial_ports, usb_devices, midi_ports, ravenna_streams, ptp_plugin_clocks, hardware, ping_hosts) is a `LiveTable<T: Discovered>`: `see` (news, the plugin to excite, the graveyard row to exhume), `touch`, `reap(ttl)`, `reap_agents` (a reported thing dies with its agent: 3 missed telemetry ticks, `agents.rs`), `retract(reason)`. The table has no `remove`/`retain`/`clear`; every death goes through `DiscoveryState::bury` (orphaning, counter, event, graveyard capped at `DEATHS_KEPT`) and leaves the graveyard only by `exhume` on a fresh sighting. `kinds.rs` gives each kind its words (label, TTL reason, the topics this engine wrote, the plugin that serves it). `serving(P)` is the one usage question the tick touches plugins by; `Ctx::excite` (`coordinator/context.rs`) is the one launch hook. Root lane `check.sh lifecycle` holds the rest of the tree to it.
 - `launcher/` — starts, adopts, stops and watchdogs plugin containers by asking DockTor over the bus (`launcher/docker/bus.rs`; on a bare host, the daemon's socket directly, Docker 29 chunked replies dechunked).
 - `killer/` — executes a container whose last source died (`kill -s KILL` then `rm -f -v`).
 - `reporter.rs` — the MQTT publisher (presence, `_Counter`, `_lifecycle`, `_death`, Dante flows).
@@ -31,7 +32,7 @@
 - `scanner/idn.rs` reads the instrument family from `apkaudio-known-devices` (the catalogue), and `scanner/gpib/gateway.rs` holds `bus_is_dark`: the engine links no plugin crate.
 - `http_server/` — router and routes for `/`, `/api/*`; `status.html` is the dashboard.
 
-Data flow: wire or bus → listener → `DiscoveryMsg` → coordinator → `state/` → reporter (MQTT) and HTTP snapshot; TTL tick → graveyard → zero-length retained erasures → launcher/killer via DockTor on the bus.
+Data flow: wire or bus → listener → `DiscoveryMsg` → coordinator → `state/` → reporter (MQTT) and HTTP snapshot; TTL tick → `reap_dead` (every live table: TTL, agent liveness) → `bury` → graveyard → zero-length retained erasures → launcher/killer via DockTor on the bus.
 
 ## Docker over the bus
 

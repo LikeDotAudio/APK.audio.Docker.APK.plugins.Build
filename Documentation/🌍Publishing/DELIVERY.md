@@ -89,3 +89,11 @@ Since the audit:
   - it stops re-verifying the instrument for `VERIFIED_TTL_SECS` (300 s, the reaper's arm, which also covers a dead agent).
 
   Before this, a retraction deleted the row without a trace, and an unreachable or unverified row stayed on the table. `stale` (the agent's clean slate before a rescan) keeps the row offline. A connected, freshly verified document takes the instrument back out of the graveyard. Resurrect does not probe these rows, since a tty is not a TCP host. No topic is erased, because the document is the agent's. Verified: 6 new tests; engine `cargo test` passes 147.
+- **One lifecycle for every discovered thing** (ROAD-3436, 2026-10-31): `ENGINE/src/state/lifecycle/`. The 13 live tables are `LiveTable`s, and a thing leaves one only by dying, through `bury`, into the graveyard; it comes back only on a fresh sighting (`exhume`). The five kinds that had no death now have one:
+  - MIDI ports: a retraction is a death worded "left"; no TTL (retained, never restated), so they die with Plugin-MIDI.
+  - RAVENNA streams: `STREAM_TTL_SECS` (90 s), where they used to be dropped silently after 900 s.
+  - Plugin-PTP's clocks: 90 s (3 × `heartbeat_s`), and a retraction on an empty `clock_id`; they were never aged.
+  - Ping hosts: `PING_TTL_SECS` (95 s); the table only grew.
+  - NIC / Wi-Fi / Bluetooth: 90 s, where they were forgotten silently at 300 s; a Bluetooth peer going quiet "left".
+
+  Every reported thing also dies when its agent's `incoming/telemetry` misses 3 ticks (`agent_bus.rs`, `state/lifecycle/agents.rs`, NODE.BareMetal's judgement); those deaths never orphan the plugin. The graveyard keeps 100 (the reaper kept 50, the patrol 100). Resurrect never probes a thing only its agent can reach (`DeathRecord.can_probe`). The scanner's pass no longer drops a device it stops verifying: the device is shown offline and dies by `device_ttl`. `Ctx::excite` and `serving` replace the per-wire launch calls, `touch_serving_plugins`' special cases and orphans.rs' per-token match. PTP and SAP are always on and are no longer orphaned. Verified: engine `cargo test` 147 → 164; `./.apk.scripts/check.sh lifecycle engine`.
