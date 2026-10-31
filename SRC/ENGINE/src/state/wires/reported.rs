@@ -288,6 +288,12 @@ impl DiscoveryState {
         due.iter().flat_map(|topic| self.project(topic, now)).collect()
     }
 
+    /// Alive by the one judgement below — for readers outside this module that
+    /// need the answer and not the words (the device setup, report/setup.rs).
+    pub(in crate::state) fn reported_alive(&self, t: &crate::state::lifecycle::ReportedThing, now: u64) -> bool {
+        self.verdict(t, now).is_ok()
+    }
+
     /// Alive, or why not — in words that name the agent.
     fn verdict(&self, t: &crate::state::lifecycle::ReportedThing, now: u64) -> Result<(), String> {
         let Some((at, by)) = &t.proof else {

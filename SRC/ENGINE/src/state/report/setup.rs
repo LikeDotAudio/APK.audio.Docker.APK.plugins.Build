@@ -46,6 +46,30 @@ pub const SETUP_LEAF: &str = "setup";
 /// nothing unverified for five minutes is trusted.
 pub const SETUP_RESEND_SECS: u64 = 60;
 
+/// Records about THIS machine's own hardware — its NICs, Wi-Fi and Bluetooth
+/// controller — are the bench's interfaces, not devices on it.
+const LOCAL_HARDWARE: [&str; 4] = ["nic_interface", "wifi", "wifi_interface", "bluetooth"];
+/// Records that only ever name a device the roster already holds.
+const ENRICH_ONLY: [&str; 3] = ["ping", "nic", "dnssd"];
+/// Devices a media stream is cast to: one input each.
+const MEDIA_SINKS: [&str; 4] = ["chromecast", "appletv", "airplay", "googlecast"];
+
+/// A record's name as a person would say it: its notes when they are a name,
+/// else its id without the protocol and `.local`, else make and model.
+fn record_name(proto: &str, device_id: &str, notes: &str, make: &str, model: &str) -> String {
+    let n = notes.trim();
+    if !n.is_empty() && !n.starts_with("reachable at") && n.len() <= 60 {
+        return n.to_string();
+    }
+    let tail = device_id.strip_prefix(&format!("{proto}:")).unwrap_or(device_id);
+    let tail = tail.trim_end_matches(".local").replace(['-', '_'], " ");
+    let uuidish = tail.chars().filter(|c| c.is_ascii_hexdigit()).count() >= 24;
+    if !tail.is_empty() && !uuidish {
+        return tail;
+    }
+    format!("{make} {model}").trim().to_string()
+}
+
 fn lower(s: &str) -> String {
     s.trim().to_lowercase()
 }
@@ -243,6 +267,14 @@ impl DiscoveryState {
             drafts.push(draft);
         }
 
+        // EVERY REPORTED THING, aligned. Each plugin's `Discovery/<proto>/<id>`
+        // record (state/wires/reported.rs) — cast speakers and groups, Apple TV,
+        // printers, MIDI, SNMP, the trunk sites — joins the device it IS (same
+        // MAC, same address, or the "reachable at <ip>" its notes give) and
+        // names it, or becomes a device of its own. Alive by the lifecycle's one
+        // judgement, never by this file's.
+        self.merge_reported(&mut drafts, now);
+
         // STREAMS a host advertises (RAVENNA RTSP / SAP-SDP) are that host's
         // outputs. A host the roster does not know is still a device: it is on
         // the wire, saying so.
@@ -305,6 +337,65 @@ impl DiscoveryState {
         }
         self.setup_resent_at = now;
         self.setup_published.iter().map(|(t, p)| (t.clone(), p.clone().into_bytes())).collect()
+    }
+
+    fn merge_reported(&self, drafts: &mut Vec<Draft>, now: u64) {
+        for t in self.reported.values() {
+            let Some(rec) = &t.record else { continue };
+            let proto = lower(&t.protocol);
+            if LOCAL_HARDWARE.contains(&proto.as_str()) || !self.reported_alive(t, now) {
+                continue;
+            }
+            let notes = rec.notes.clone().unwrap_or_default();
+            let reachable = notes.strip_prefix("reachable at ").map(|s| s.trim().to_string());
+            let addrs: Vec<String> = [Some(rec.address.clone()), reachable].into_iter().flatten()
+                .filter(|a| !a.is_empty()).map(|a| lower(&a)).collect();
+            let serial = rec.serial.clone().unwrap_or_default();
+            let mac = mac_of(Some(&serial));
+            let name = record_name(&proto, rec.device_id.as_str(), &notes, &rec.make, &rec.model);
+            let at = drafts.iter().position(|d| {
+                mac.is_some() && d.mac == mac
+                    || addrs.iter().any(|a| lower(&d.address) == *a || host_stem(&d.name) == host_stem(a))
+            });
+            let d = match at {
+                Some(i) => &mut drafts[i],
+                // Ping, NIC neighbours and dnssd only ever name a device the
+                // roster already has; on their own they are an address, not a box.
+                None if ENRICH_ONLY.contains(&proto.as_str()) => continue,
+                None => {
+                    drafts.push(Draft {
+                        id: mac.as_ref().map(|m| format!("mac:{m}")).unwrap_or_else(|| rec.device_id.to_string()),
+                        address: addrs.first().cloned().unwrap_or_default(),
+                        last_seen: now,
+                        ..Draft::default()
+                    });
+                    drafts.last_mut().expect("just pushed")
+                }
+            };
+            // Named by the record when the device has no name of its own (the
+            // roster's IP), or when an identifying record — not ping, NIC or
+            // dnssd — speaks for a device nothing has given a make yet.
+            let unnamed = d.name.is_empty() || d.name.parse::<std::net::IpAddr>().is_ok();
+            if unnamed || (!ENRICH_ONLY.contains(&proto.as_str()) && d.make.is_empty()) {
+                d.name = name.clone();
+            }
+            if d.make.is_empty() { d.make = rec.make.clone(); }
+            if d.model.is_empty() { d.model = rec.model.clone(); }
+            // The record's own serial is the one its panel carries (device.serial);
+            // a MAC stays in `mac`, where it already is.
+            if !serial.is_empty() && mac.is_none() { d.serial = serial.clone(); }
+            d.wires.insert(proto.clone());
+            if MEDIA_SINKS.contains(&proto.as_str()) && !d.inputs.iter().any(|i| i["wire"] == json!(proto)) {
+                let video = lower(&rec.device_class).contains("tv") || lower(&rec.model).contains("tv")
+                    || lower(&rec.device_class).contains("video") || lower(&rec.device_class).contains("media player");
+                d.inputs.push(json!({
+                    "id": format!("{proto}:in"),
+                    "name": if video { "Cast (video)" } else { "Cast (audio)" },
+                    "kind": if video { "video" } else { "audio" },
+                    "wire": proto,
+                }));
+            }
+        }
     }
 
     /// The setup topics to (re)publish since the last call: changed ones with
@@ -403,6 +494,66 @@ mod tests {
         let again = st.setup_resend_due(now + super::SETUP_RESEND_SECS);
         assert_eq!(again.len(), 1);
         assert!(!again[0].1.is_empty(), "a resend is never an erase");
+    }
+
+    fn rec(proto: &str, id: &str, addr: &str, make: &str, model: &str, notes: &str, serial: &str) -> serde_json::Value {
+        let mut r = crate::state::wires::reported::test_feed::record(proto, id, addr, model, serde_json::Value::Null);
+        r["make"] = serde_json::json!(make);
+        r["notes"] = serde_json::json!(notes);
+        r["deviceClass"] = serde_json::json!("Speaker Group");
+        if !serial.is_empty() { r["serial"] = serde_json::json!(serial); }
+        r.as_object_mut().unwrap().remove("extra");
+        r
+    }
+
+    /// A reported cast group nobody else knows is a device of its own, named
+    /// by its notes, keyed by its own serial (the one its panel carries), with
+    /// a cast input.
+    #[test]
+    fn a_reported_cast_group_is_its_own_device_with_a_cast_input() {
+        let mut st = test_state(120);
+        let id = "chromecast:9ea09f3e-b810-4113-87ad-c9c7d3764d3a";
+        crate::state::wires::reported::test_feed::say_now(&mut st, "chromecast",
+            &rec("chromecast", id, "44.44.44.165", "Google", "Google Cast Group", "Basement TV And Tannoys", "9ea09f3e-b810-4113-87ad-c9c7d3764d3a"));
+        let setup = st.setup_json(now_secs());
+        let d = setup.iter().find(|d| d["id"] == id).expect("the cast group is in the setup");
+        assert_eq!(d["name"], "Basement TV And Tannoys");
+        assert_eq!(d["serial"], "9ea09f3e-b810-4113-87ad-c9c7d3764d3a");
+        assert_eq!(d["inputs"][0]["wire"], "chromecast");
+    }
+
+    /// A reported printer at an address the roster only knew by IP joins that
+    /// row and NAMES it — one box, one setup, aligned.
+    #[test]
+    fn a_reported_printer_names_the_roster_row_at_its_address() {
+        let mut st = test_state(120);
+        st.record_mdns(&MdnsDiscovered {
+            service_type: "_ipp._tcp".to_string(),
+            plugin_token: "printer".to_string(),
+            device_name: "printer:44.44.44.169".to_string(),
+            source_ip: "44.44.44.169".to_string(),
+        });
+        let before = st.setup_json(now_secs()).len();
+        crate::state::wires::reported::test_feed::say_now(&mut st, "printer",
+            &rec("printer", "printer:e3248000-80ce-11db-8000-44fa66e42fbf", "44.44.44.169", "Brother", "HL-L2405W", "Brother HL-L2405W", "e3248000-80ce-11db-8000-44fa66e42fbf"));
+        let setup = st.setup_json(now_secs());
+        assert_eq!(setup.len(), before, "the record joined the row; it did not add a second box: {setup:#?}");
+        let d = setup.iter().find(|d| d["address"] == "44.44.44.169").unwrap();
+        assert_eq!(d["name"], "Brother HL-L2405W");
+        assert_eq!(d["model"], "HL-L2405W");
+        assert!(d["wires"].as_array().unwrap().iter().any(|w| w == "printer"));
+    }
+
+    /// Withdrawn is gone: a record its agent cleared leaves the setup.
+    #[test]
+    fn a_withdrawn_record_leaves_the_setup() {
+        let mut st = test_state(120);
+        let id = "chromecast:9ea09f3e-b810-4113-87ad-c9c7d3764d3a";
+        crate::state::wires::reported::test_feed::say_now(&mut st, "chromecast",
+            &rec("chromecast", id, "44.44.44.165", "Google", "Google Cast Group", "Basement", "9ea09f3e"));
+        assert!(st.setup_json(now_secs()).iter().any(|d| d["id"] == id));
+        crate::state::wires::reported::test_feed::withdraw(&mut st, "chromecast", id);
+        assert!(!st.setup_json(now_secs()).iter().any(|d| d["id"] == id));
     }
 
     /// An instrument is a device with a reading, named by its contract id.
