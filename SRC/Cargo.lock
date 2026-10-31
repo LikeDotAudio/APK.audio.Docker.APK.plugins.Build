@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-ocabin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apkaudio-contracts",
  "serde_json",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-plugin-modules-esp32"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "apkaudio-ocabin",
 ]
