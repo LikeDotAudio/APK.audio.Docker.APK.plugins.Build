@@ -31,8 +31,14 @@ pub(crate) fn on_tick(ctx: &Ctx) {
     // 4. Idle plugins, only once the bus is steady.
     idle::reap_idle(ctx);
     // 5. Every live device's input/output list, for SPOG — only what changed.
-    let setups = ctx.state.lock().unwrap().setup_publications(crate::state::now_secs());
+    let (setups, resend) = {
+        let mut st = ctx.state.lock().unwrap();
+        let now = crate::state::now_secs();
+        let changed = st.setup_publications(now);
+        (changed, st.setup_resend_due(now))
+    };
     ctx.reporter.publish_retained_set(&setups);
+    ctx.reporter.publish_retained_set(&resend);
     // Update state snapshots & publish counters
     snapshot::publish(ctx);
 }

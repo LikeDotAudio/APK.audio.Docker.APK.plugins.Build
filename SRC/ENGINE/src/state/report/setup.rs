@@ -39,6 +39,13 @@ use crate::state::DiscoveryState;
 /// The `_engine` leaf the setups hang under.
 pub const SETUP_LEAF: &str = "setup";
 
+/// How often every live setup is re-sent whole, changed or not. The public
+/// bridge (DATABUS.Broker.MQTT mosquitto_public_bridge.conf) strips retain, so a
+/// page that opens on the public broker sees a device only when it is next
+/// said; and SPOG treats a setup not refreshed for five of these as gone —
+/// nothing unverified for five minutes is trusted.
+pub const SETUP_RESEND_SECS: u64 = 60;
+
 fn lower(s: &str) -> String {
     s.trim().to_lowercase()
 }
@@ -289,6 +296,17 @@ impl DiscoveryState {
             .collect()
     }
 
+    /// Every live setup, whole, when `SETUP_RESEND_SECS` have passed since the
+    /// last resend — and nothing otherwise. Never an erase: those went out once,
+    /// at the death, from `setup_publications`.
+    pub fn setup_resend_due(&mut self, now: u64) -> Vec<(String, Vec<u8>)> {
+        if now.saturating_sub(self.setup_resent_at) < SETUP_RESEND_SECS {
+            return Vec::new();
+        }
+        self.setup_resent_at = now;
+        self.setup_published.iter().map(|(t, p)| (t.clone(), p.clone().into_bytes())).collect()
+    }
+
     /// The setup topics to (re)publish since the last call: changed ones with
     /// their document, vanished ones with an empty payload (the erase).
     pub fn setup_publications(&mut self, now: u64) -> Vec<(String, Vec<u8>)> {
@@ -370,6 +388,21 @@ mod tests {
         let gone = st.setup_publications(now_secs());
         assert_eq!(gone, vec![(first[0].0.clone(), Vec::new())], "unreachable is dead: erased");
         assert!(st.setup_publications(now_secs()).is_empty(), "erased exactly once");
+    }
+
+    /// Every live setup is re-sent whole once a minute — the public lane keeps
+    /// no retained copy — and never an erase.
+    #[test]
+    fn live_setups_are_resent_whole_once_a_minute() {
+        let mut st = test_state(120);
+        st.record_dante(snapshot(true, false));
+        let now = now_secs();
+        st.setup_publications(now);
+        assert_eq!(st.setup_resend_due(now).len(), 1, "the first tick resends");
+        assert!(st.setup_resend_due(now + 30).is_empty(), "not again inside the minute");
+        let again = st.setup_resend_due(now + super::SETUP_RESEND_SECS);
+        assert_eq!(again.len(), 1);
+        assert!(!again[0].1.is_empty(), "a resend is never an erase");
     }
 
     /// An instrument is a device with a reading, named by its contract id.

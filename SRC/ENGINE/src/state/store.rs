@@ -120,6 +120,8 @@ pub struct DiscoveryState {
     /// payload, so a setup goes out only when it changed and one whose device
     /// died is erased exactly once. See `setup_publications`.
     pub setup_published: BTreeMap<String, String>,
+    /// When every live setup was last re-sent whole — see `setup_resend_due`.
+    pub setup_resent_at: u64,
 
     /// Address → MAC, complete ARP entries only, as of the last sweep. What
     /// the roster asks "who is at this address now". Written by
@@ -198,6 +200,7 @@ impl DiscoveryState {
             dante_published_flows: BTreeMap::new(),
             dante_published_flow_summary: None,
             setup_published: BTreeMap::new(),
+            setup_resent_at: 0,
             arp_macs: HashMap::new(),
             arp_history: HashMap::new(),
             trust_epoch: 0,
