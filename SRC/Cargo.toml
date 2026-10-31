@@ -187,7 +187,6 @@ members = [
     # NDI: the standing watch apk-ndi, and its three tools (PLAN-3405.01).
     "members/PLUGIN.NDI",
     "../../LIBRARY/LIB.MQTT/SRC",
-    "../../LIBRARY/LIB.NCP/SRC",
     "members/PLUGIN.NMOS",
     "members/PLUGIN.NMOS_CONTROL",
     "members/PLUGIN.OSC",
