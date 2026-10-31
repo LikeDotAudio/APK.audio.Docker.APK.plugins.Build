@@ -27,7 +27,6 @@
 //! no live thing of its protocol remains; `compose` is not supervised at all.
 
 use std::collections::BTreeMap;
-use std::sync::RwLock;
 
 use super::compose_labels::ServiceLabels;
 use super::registry::Launcher;
@@ -103,29 +102,6 @@ pub(super) fn from_labels(services: Vec<ServiceLabels>) -> BTreeMap<String, Decl
     out
 }
 
-// ── THE ALWAYS-ON SET, FOR READERS WITHOUT THE LAUNCHER ─────────────────────
-// `state/lifecycle/bury.rs` asks `crate::launcher::always_on_services()` with
-// no launcher in hand (an always-on plugin is never orphaned). The production
-// launcher (`Launcher::with_grave`) publishes its set here at start and on
-// every api override; test launchers never publish, so tests read the
-// fixture's set. Remove this the day `bury` is handed the set by its caller.
-static PUBLISHED: RwLock<Option<Vec<String>>> = RwLock::new(None);
-
-/// The service names kept raised by the tick.
-pub(crate) fn always_on_services() -> Vec<String> {
-    if let Some(v) = PUBLISHED.read().unwrap().clone() {
-        return v;
-    }
-    #[cfg(test)]
-    {
-        super::test_support::fixture_always_on()
-    }
-    #[cfg(not(test))]
-    {
-        Vec::new()
-    }
-}
-
 impl Launcher {
     /// The service an excite / kick / death names: the service itself, else the
     /// supervised service whose `serves` holds that token.
@@ -154,11 +130,6 @@ impl Launcher {
             .collect()
     }
 
-    pub(super) fn publish_always_on(&self) {
-        if self.publishes {
-            *PUBLISHED.write().unwrap() = Some(self.always_on());
-        }
-    }
 
     /// A plugin's retained api document said how it is raised and what it
     /// serves: that overrides its label. `token` is the plugin's bus token; it
@@ -203,7 +174,6 @@ impl Launcher {
             }
             _ => {}
         }
-        self.publish_always_on();
         true
     }
 }
@@ -251,9 +221,6 @@ mod tests {
         let mut always = launcher.always_on();
         always.sort();
         assert_eq!(always, vec!["milan", "osc", "ptp", "sap"]);
-        let mut fixture = always_on_services();
-        fixture.sort();
-        assert_eq!(fixture, always, "tests read the fixture's set, never a stale published one");
     }
 
     #[test]

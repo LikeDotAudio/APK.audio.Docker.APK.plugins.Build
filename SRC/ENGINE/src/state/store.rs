@@ -27,6 +27,10 @@ pub struct DiscoveryState {
     /// Silence past this many seconds and a discovered entry is dead.
     pub presence_ttl_secs: u64,
     pub compose_file: String,
+    /// The supervised plugins raised as `always-on` (never orphaned by a death).
+    /// The launcher's to decide: the coordinator copies `Launcher::always_on`
+    /// here at boot and whenever an incoming/api changes a declaration.
+    pub always_on: std::collections::BTreeSet<String>,
 
     pub sweep_in_progress: bool,
     pub last_sweep_at: Option<u64>,
@@ -155,6 +159,7 @@ impl DiscoveryState {
             inactivity_timeout_secs,
             presence_ttl_secs,
             compose_file,
+            always_on: std::collections::BTreeSet::new(),
             sweep_in_progress: false,
             last_sweep_at: None,
             sweep_count: 0,

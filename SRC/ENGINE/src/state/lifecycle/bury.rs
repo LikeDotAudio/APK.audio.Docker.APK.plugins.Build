@@ -21,7 +21,7 @@ impl DiscoveryState {
     /// it again (rule book, Death step 5).
     pub fn bury(&mut self, deaths: Vec<Death>) -> Vec<DeathRecord> {
         let now = now_secs();
-        let always_on = crate::launcher::always_on_services();
+        let always_on = self.always_on.clone();
         let mut records = Vec::with_capacity(deaths.len());
         for d in deaths {
             let mut rec = d.record;

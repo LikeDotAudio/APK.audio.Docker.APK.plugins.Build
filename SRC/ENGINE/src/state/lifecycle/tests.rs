@@ -189,6 +189,20 @@ fn a_plugin_ptp_clock_lives_while_proven_and_dies_past_its_window() {
     assert_eq!(dead[0].orphaned_service, None, "PTP is always on: never orphaned");
 }
 
+/// ROAD-3462: the always-on set is the state's own (copied from the launcher),
+/// not a process global — the same death orphans PTP once it is not in it.
+#[test]
+fn the_always_on_set_that_spares_a_plugin_is_the_states() {
+    let mut st = test_state(60);
+    st.always_on.remove("ptp");
+    all_live(&mut st);
+    st.agents.declare_verify_period("ptp", Some(90));
+    say_now(&mut st, "ptp", &ptp_rec());
+    let dead = say(&mut st, "ptp", &ptp_rec(), now_secs() - 91);
+    assert_eq!(dead.len(), 1);
+    assert_eq!(dead[0].orphaned_service.as_deref(), Some("ptp"), "not always-on here: orphaned");
+}
+
 #[test]
 fn a_withdrawn_plugin_ptp_clock_is_buried_and_back_when_said_again() {
     let mut st = test_state(60);

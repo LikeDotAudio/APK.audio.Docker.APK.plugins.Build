@@ -35,19 +35,11 @@ pub struct Launcher {
     pub(super) docker: Arc<dyn Docker>,
     /// Every labelled plugin service, by compose service name (declared.rs).
     pub(super) declared: BTreeMap<String, Declaration>,
-    /// Whether this launcher's always-on set is the process's
-    /// (`always_on_services`): the production one only.
-    pub(super) publishes: bool,
 }
 
 impl Launcher {
     pub fn with_grave(compose_path: PathBuf, inactivity_secs: u64, grave_secs: u64) -> Self {
-        let mut launcher = Self::with_docker(compose_path, inactivity_secs, grave_secs, Arc::new(RealDocker));
-        // An empty table publishes nothing: a launcher with no compose file
-        // (the http tests) must not tell `bury` that nothing is always on.
-        launcher.publishes = !launcher.declared.is_empty();
-        launcher.publish_always_on();
-        launcher
+        Self::with_docker(compose_path, inactivity_secs, grave_secs, Arc::new(RealDocker))
     }
 
     pub fn with_docker(
@@ -63,7 +55,6 @@ impl Launcher {
             grave_period: Duration::from_secs(grave_secs),
             docker,
             declared: BTreeMap::new(),
-            publishes: false,
         };
 
         // THE LAUNCH TABLE IS DECLARED, NOT LISTED HERE (ROAD-3437 step 3A):
@@ -133,10 +124,10 @@ mod tests {
     }
 
     #[test]
-    fn no_compose_file_means_no_plugins_and_nothing_published() {
+    fn no_compose_file_means_no_plugins_and_nothing_always_on() {
         let launcher = super::Launcher::with_grave("/nonexistent/docker-compose.yml".into(), 300, 30);
         assert!(launcher.plugins.is_empty());
-        assert!(!launcher.publishes);
+        assert!(launcher.always_on().is_empty());
     }
 
     /// The real tree: the fourteen plugins the engine supervised from a list

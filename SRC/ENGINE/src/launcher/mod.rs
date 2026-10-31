@@ -24,9 +24,8 @@ mod retire;
 mod status;
 mod watchdog;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
-pub(crate) use declared::always_on_services;
 #[cfg(test)]
 pub(crate) use test_support::fixture_compose;
 pub use docker::{route as docker_route, Docker};

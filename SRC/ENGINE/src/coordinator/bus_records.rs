@@ -28,8 +28,11 @@ pub(crate) fn on_agent(ctx: &Ctx, word: agent_bus::AgentWord) {
         let mut launcher = ctx.launcher.lock().unwrap();
         if launcher.declare_from_api(&token, raise.as_deref(), &serves) {
             let plugins = launcher.status_snapshot();
+            let always_on = launcher.always_on().into_iter().collect();
             drop(launcher);
-            ctx.state.lock().unwrap().plugins = plugins;
+            let mut st = ctx.state.lock().unwrap();
+            st.plugins = plugins;
+            st.always_on = always_on;
         }
         return;
     }

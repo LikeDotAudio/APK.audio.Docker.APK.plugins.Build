@@ -9,7 +9,7 @@ use crate::scanner::DiscoveredDevice;
 use crate::state::{now_secs, DiscoveryState};
 
 pub(in crate::state) fn test_state(ttl: u64) -> DiscoveryState {
-    DiscoveryState::new(
+    let mut st = DiscoveryState::new(
         8120,
         "127.0.0.1".to_string(),
         1883,
@@ -17,7 +17,11 @@ pub(in crate::state) fn test_state(ttl: u64) -> DiscoveryState {
         300,
         ttl,
         "docker-compose.yml".to_string(),
-    )
+    );
+    // What the coordinator copies from the launcher at boot (boot/stores.rs):
+    // the fixture compose tree's always-on plugins.
+    st.always_on = crate::launcher::test_support::fixture_always_on().into_iter().collect();
+    st
 }
 
 pub(in crate::state) fn snapshot(online: bool, retained: bool) -> DanteMsg {

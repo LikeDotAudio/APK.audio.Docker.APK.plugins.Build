@@ -29,7 +29,9 @@ pub(crate) fn build(cfg: &EngineConfig) -> (Arc<Mutex<Launcher>>, Arc<Mutex<Disc
     // Populate initial plugin states
     {
         let mut st = state.lock().unwrap();
-        st.plugins = launcher.lock().unwrap().status_snapshot();
+        let l = launcher.lock().unwrap();
+        st.plugins = l.status_snapshot();
+        st.always_on = l.always_on().into_iter().collect();
     }
 
     (launcher, state)

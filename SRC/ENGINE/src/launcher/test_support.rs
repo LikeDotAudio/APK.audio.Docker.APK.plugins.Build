@@ -117,8 +117,8 @@ pub(crate) const FIXTURE: &[(&str, &str, &str, &str)] = &[
     ("nmos-control", "Plugin-NMOS_CONTROL", "compose", "nmos-control"),
 ];
 
-/// The fixture's always-on services — what `always_on_services` answers in
-/// tests, where no launcher publishes.
+/// The fixture's always-on services — what a test `DiscoveryState` holds as
+/// `always_on` (state/test_support.rs), the set boot copies from the launcher.
 pub(crate) fn fixture_always_on() -> Vec<String> {
     FIXTURE.iter().filter(|f| f.2 == "always-on").map(|f| f.0.to_string()).collect()
 }
