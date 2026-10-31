@@ -51,6 +51,20 @@ pub const SETUP_RESEND_SECS: u64 = 60;
 const LOCAL_HARDWARE: [&str; 4] = ["nic_interface", "wifi", "wifi_interface", "bluetooth"];
 /// Records that only ever name a device the roster already holds.
 const ENRICH_ONLY: [&str; 3] = ["ping", "nic", "dnssd"];
+/// Records for things that share an address by nature — an NMOS node hosts many
+/// Devices, so a record of one joins only by identity, never by address.
+const MANY_PER_ADDRESS: [&str; 1] = ["nmos_device"];
+
+/// `urn:x-nmos:format:audio` → `audio`; video and data likewise; mux and
+/// anything unsaid are data.
+fn nmos_kind(format: Option<&str>) -> &'static str {
+    match format.and_then(|f| f.rsplit(':').next()) {
+        Some("audio") => "audio",
+        Some("video") => "video",
+        _ => "data",
+    }
+}
+
 /// Devices a media stream is cast to: one input each.
 const MEDIA_SINKS: [&str; 4] = ["chromecast", "appletv", "airplay", "googlecast"];
 
@@ -66,8 +80,9 @@ fn record_name(proto: &str, device_id: &str, notes: &str, make: &str, model: &st
     let serialish = |s: &str| s.chars().filter(|c| c.is_ascii_hexdigit()).count() >= 12 && !s.contains(' ');
     let word = |s: &str| (!s.is_empty() && !serialish(s)).then(|| s.replace(['-', '_'], " "));
     let own = match proto {
-        // A cast device's notes are the friendly name its owner gave it.
-        "chromecast" | "googlecast" => (!notes.is_empty()).then(|| notes.to_string()),
+        // A cast device's notes are the friendly name its owner gave it; an
+        // NMOS Device's are its IS-04 label.
+        "chromecast" | "googlecast" | "nmos_device" => (!notes.is_empty()).then(|| notes.to_string()),
         // Apple's id is the name it advertises (`Living-Room.local`).
         "appletv" | "airplay" => word(tail),
         // A MIDI model is `client:port <client>:<port>`; the port is the name.
@@ -367,6 +382,18 @@ impl DiscoveryState {
     }
 
     fn merge_reported(&self, drafts: &mut Vec<Draft>, now: u64) {
+        // Every NMOS sender, by id → (its Device's label, its own label), so a
+        // receiver's subscription can say where it is fed from — as Dante's do.
+        let mut nmos_senders: std::collections::HashMap<String, (String, String)> = Default::default();
+        for t in self.reported.values() {
+            let Some(rec) = &t.record else { continue };
+            if let Some(n) = rec.extra.as_ref().and_then(|e| e.nmos.as_ref()) {
+                let device = rec.notes.clone().unwrap_or_else(|| rec.device_id.to_string());
+                for s in &n.senders {
+                    nmos_senders.insert(s.id.clone(), (device.clone(), s.label.clone()));
+                }
+            }
+        }
         for t in self.reported.values() {
             let Some(rec) = &t.record else { continue };
             let proto = lower(&t.protocol);
@@ -381,9 +408,12 @@ impl DiscoveryState {
             let mac = mac_of(Some(&serial));
             let name = record_name(&proto, rec.device_id.as_str(), &notes, &rec.make, &rec.model);
             let make = if rec.make.trim() == "-" { String::new() } else { rec.make.trim().to_string() };
+            let by_address = !MANY_PER_ADDRESS.contains(&proto.as_str());
+            let own_id = rec.device_id.to_string();
             let at = drafts.iter().position(|d| {
-                mac.is_some() && d.mac == mac
-                    || addrs.iter().any(|a| lower(&d.address) == *a || host_stem(&d.name) == host_stem(a))
+                d.id == own_id
+                    || mac.is_some() && d.mac == mac
+                    || by_address && addrs.iter().any(|a| lower(&d.address) == *a || host_stem(&d.name) == host_stem(a))
             });
             let d = match at {
                 Some(i) => &mut drafts[i],
@@ -417,6 +447,31 @@ impl DiscoveryState {
             // a MAC stays in `mac`, where it already is.
             if !serial.is_empty() && mac.is_none() { d.serial = serial.clone(); }
             d.wires.insert(proto.clone());
+            // NMOS: the Device's senders are its outputs, its receivers its
+            // inputs, each receiver saying which sender feeds it.
+            if let Some(n) = rec.extra.as_ref().and_then(|e| e.nmos.as_ref()) {
+                d.wires.insert("nmos".to_string());
+                for s in &n.senders {
+                    let id = format!("nmos:tx:{}", s.id);
+                    if d.outputs.iter().any(|o| o["id"] == json!(id)) { continue; }
+                    d.outputs.push(json!({
+                        "id": id, "name": s.label, "kind": nmos_kind(s.format.as_deref()), "wire": "nmos",
+                        "format": s.format, "transport": s.transport, "flow": s.flow_id,
+                    }));
+                }
+                for r in &n.receivers {
+                    let id = format!("nmos:rx:{}", r.id);
+                    if d.inputs.iter().any(|i| i["id"] == json!(id)) { continue; }
+                    let from = r.subscribed_sender.as_ref().map(|sid| match nmos_senders.get(sid) {
+                        Some((device, label)) => json!({"device": device, "channel": label, "status": "subscribed"}),
+                        None => json!({"device": "", "channel": sid, "status": "subscribed to a sender not in the registry"}),
+                    });
+                    d.inputs.push(json!({
+                        "id": id, "name": r.label, "kind": nmos_kind(r.format.as_deref()), "wire": "nmos",
+                        "format": r.format, "transport": r.transport, "from": from,
+                    }));
+                }
+            }
             if MEDIA_SINKS.contains(&proto.as_str()) && !d.inputs.iter().any(|i| i["wire"] == json!(proto)) {
                 let video = lower(&rec.device_class).contains("tv") || lower(&rec.model).contains("tv")
                     || lower(&rec.device_class).contains("video") || lower(&rec.device_class).contains("media player");
@@ -586,6 +641,37 @@ mod tests {
         assert!(st.setup_json(now_secs()).iter().any(|d| d["id"] == id));
         crate::state::wires::reported::test_feed::withdraw(&mut st, "chromecast", id);
         assert!(!st.setup_json(now_secs()).iter().any(|d| d["id"] == id));
+    }
+
+    /// NMOS Devices on one node stay separate devices; senders are outputs,
+    /// receivers inputs, and a receiver says which sender (on which device)
+    /// feeds it.
+    #[test]
+    fn nmos_devices_bring_their_senders_and_receivers() {
+        use crate::state::wires::reported::test_feed::{record, say_now};
+        let mut st = test_state(120);
+        let mut a = record("nmos_device", "nmos_device:d1", "NMOS-Dev", "generic", serde_json::json!({"nmos": {
+            "nodeId": "n1",
+            "senders": [{"id": "s1", "label": "Mic 1", "format": "urn:x-nmos:format:audio"},
+                        {"id": "s2", "label": "Camera", "format": "urn:x-nmos:format:video"}],
+            "receivers": []}}));
+        a["notes"] = serde_json::json!("Stage Left");
+        let mut b = record("nmos_device", "nmos_device:d2", "NMOS-Dev", "generic", serde_json::json!({"nmos": {
+            "senders": [],
+            "receivers": [{"id": "r1", "label": "Monitor", "format": "urn:x-nmos:format:audio", "subscribedSender": "s1"}]}}));
+        b["notes"] = serde_json::json!("Front of House");
+        say_now(&mut st, "nmos-control", &a);
+        say_now(&mut st, "nmos-control", &b);
+
+        let setup = st.setup_json(now_secs());
+        let left = setup.iter().find(|d| d["name"] == "Stage Left").expect("Stage Left is a device");
+        let foh = setup.iter().find(|d| d["name"] == "Front of House").expect("one node, two devices — not merged by address");
+        let kinds: Vec<&str> = left["outputs"].as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["audio", "video"]);
+        assert_eq!(foh["inputs"][0]["name"], "Monitor");
+        assert_eq!(foh["inputs"][0]["from"]["device"], "Stage Left");
+        assert_eq!(foh["inputs"][0]["from"]["channel"], "Mic 1");
+        assert!(foh["wires"].as_array().unwrap().iter().any(|w| w == "nmos"));
     }
 
     /// The names the bench's own records carry (measured 2026-10-31) — not the
