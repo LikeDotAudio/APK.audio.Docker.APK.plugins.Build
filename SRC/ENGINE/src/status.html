@@ -979,7 +979,7 @@
         <span id="refresh-icon">🔄</span> <span id="refresh-label">Auto-Refresh: ON (3s)</span>
       </button>
 
-      <a class="btn" href="/api/status" target="_blank">
+      <a class="btn" href="api/status" target="_blank">
         <span>{ }</span> JSON API
       </a>
     </div>
@@ -1974,7 +1974,7 @@
       button.disabled = true;
       button.textContent = '⏳';
       try {
-        const response = await fetch('/api/visa/refresh', {
+        const response = await fetch('api/visa/refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id }),
@@ -2178,7 +2178,7 @@
       label.textContent = 'Triggering Sweep...';
       btn.disabled = true;
 
-      fetch('/api/scan', { method: 'POST' })
+      fetch('api/scan', { method: 'POST' })
         .then(r => r.json())
         .then(data => {
           showToast('Active network sweep initiated!');
@@ -2212,7 +2212,7 @@
     }
 
     function fetchStatus() {
-      fetch('/api/status')
+      fetch('api/status')
         .then(r => r.json())
         .then(data => {
           currentData = data;
@@ -2870,7 +2870,7 @@
       button.textContent = '🫀 probing every row…';
       if (note) { note.textContent = ''; note.className = 'resurrect-note'; }
       try {
-        const response = await fetch('/api/resurrect-all', { method: 'POST' });
+        const response = await fetch('api/resurrect-all', { method: 'POST' });
         const result = await response.json();
         if (note) {
           note.textContent = result.note || '';
@@ -2914,7 +2914,7 @@
       button.disabled = true;
       button.textContent = '🫀 probing…';
       try {
-        const response = await fetch('/api/resurrect', {
+        const response = await fetch('api/resurrect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id }),
@@ -2952,7 +2952,7 @@
       button.disabled = true;
       button.textContent = '👢 kicking…';
       try {
-        const response = await fetch('/api/kick', {
+        const response = await fetch('api/kick', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ service }),
