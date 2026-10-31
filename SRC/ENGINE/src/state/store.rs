@@ -8,7 +8,7 @@ use crate::dante::{DanteDeviceEntry, DanteRoute};
 use crate::launcher::PluginStatusSnapshot;
 use crate::net_utils::{list_host_ips, read_arp_macs};
 use crate::scanner::{parse_arp_table, DiscoveredDevice};
-use crate::state::lifecycle::{AgentPulses, LiveTable, PluginPtpClock, RetainedMirror, SerialInstrument};
+use crate::state::lifecycle::{AgentPulses, LiveTable, PluginPtpClock, ReportedDocs, RetainedMirror, SerialInstrument};
 use crate::state::{
     now_secs, DeathRecord, DiscoveryEventEntry, HardwareEntry, MdnsServiceEntry, MidiPortEntry, PingHostEntry, PtpClockEntry,
     RavennaStreamEntry, SapSessionEntry, SerialPortEntry, UsbDeviceEntry,
@@ -43,7 +43,8 @@ pub struct DiscoveryState {
     pub sap_sessions: Live<SapSessionEntry>,
     /// Hosts that answered Plugin-PING's echo, keyed by address.
     pub ping_hosts: Live<PingHostEntry>,
-    /// ── SERIAL INSTRUMENTS, READ OFF THE BUS (`visa_bus.rs`), keyed by topic.
+    /// ── SERIAL INSTRUMENTS, BUILT FROM THE VISA AGENT'S `Discovery/visa/+/record`
+    /// (`state/wires/reported.rs`), keyed by the thing's status topic.
     /// Their own map because `devices` is the sweep's, overwritten whole at
     /// the end of every pass — a row put there would last one pass.
     pub serial_instruments: Live<SerialInstrument>,
@@ -53,24 +54,29 @@ pub struct DiscoveryState {
     pub usb_devices: Live<UsbDeviceEntry>,
     pub serial_scans: u64,
     pub serial_last_scan: Option<u64>,
-    /// ── MIDI PORTS, READ OFF THE BUS (`midi_bus.rs`), keyed `{Input|Output}/Dev{n}`
-    /// — Plugin-MIDI's attribute topics, one leaf at a time.
+    /// ── MIDI PORTS, BUILT FROM `Discovery/midi/+/record`, keyed `{Input|Output}/Dev{n}`
+    /// (`extra.midi.ports`).
     pub midi_ports: Live<MidiPortEntry>,
     /// Plugin-MIDI's presence documents, keyed by topic. They outlive the port.
     pub midi_presence: RetainedMirror<String, serde_json::Value>,
-    /// ── NETWORK CARDS, WI-FI AND BLUETOOTH, READ OFF THE BUS (`hardware_bus.rs`),
-    /// keyed (proto, family, key). Unretained and restated: `last_seen` is the liveness.
+    /// ── NETWORK CARDS, WI-FI AND BLUETOOTH, BUILT FROM `Discovery/{nic,lldp,wifi,bluetooth}/+/record`
+    /// (`extra.nicInterface` … `extra.bluetoothPeer`), keyed (proto, family, key).
+    /// `last_seen` is the agent's last proof.
     pub hardware: LiveTable<(String, String, String), HardwareEntry>,
-    /// ── RAVENNA STREAMS, READ OFF THE BUS (`ravenna_bus.rs`), keyed `{host}/{stream}`.
-    /// Unretained and restated every 30 s: `last_seen` is the liveness.
+    /// ── RAVENNA STREAMS, BUILT FROM `Discovery/ravenna/+/record` (`extra.ravenna.streams`),
+    /// keyed `{host}/{stream}`. `last_seen` is the agent's last proof.
     pub ravenna_streams: Live<RavennaStreamEntry>,
     /// Host segment → its presence topic.
     pub ravenna_host_presence: RetainedMirror<String, String>,
     /// Plugin-RAVENNA's presence documents, keyed by topic.
     pub ravenna_presence: RetainedMirror<String, serde_json::Value>,
-    /// ── CLOCKS PLUGIN-PTP HEARD (`ptp_bus.rs`), keyed by topic segment: its
-    /// leaves as last said, and when the engine last heard any of them.
+    /// ── CLOCKS PLUGIN-PTP HEARD, BUILT FROM `Discovery/ptp/+/record` (`extra.ptp`),
+    /// keyed by the clock's segment, in the leaf names `ptp/view.rs` draws.
     pub ptp_plugin_clocks: Live<PluginPtpClock>,
+    /// ── WHAT THE AGENTS SAID ABOUT EVERY REPORTED THING: its status, record
+    /// and proof (`discovery_bus.rs`), and which rows above it is. Not a live
+    /// table — a mirror of the bus (`state/lifecycle/reported.rs`).
+    pub reported: ReportedDocs,
     /// ── WHICH REPORTING AGENTS ARE ALIVE: each plugin's `incoming/telemetry`
     /// pulse (`agent_bus.rs`). A reported thing dies with its agent.
     pub agents: AgentPulses,
@@ -171,6 +177,7 @@ impl DiscoveryState {
             ravenna_host_presence: RetainedMirror::new(),
             ravenna_presence: RetainedMirror::new(),
             ptp_plugin_clocks: LiveTable::new(),
+            reported: ReportedDocs::new(),
             agents: AgentPulses::new(now_secs()),
             capture_tree: BTreeMap::new(),
             capture_checks: HashMap::new(),

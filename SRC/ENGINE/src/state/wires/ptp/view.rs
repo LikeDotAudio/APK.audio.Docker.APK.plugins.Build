@@ -6,22 +6,39 @@ use std::collections::BTreeMap;
 
 use crate::state::{now_secs, ptp_role, DiscoveryState};
 
+/// "Pdelay_Req ×81, Sync ×3" → {Pdelay_Req: 81, Sync: 3}.
+pub fn parse_messages(text: &str) -> BTreeMap<String, u64> {
+    text.split(',')
+        .filter_map(|part| {
+            let (name, n) = part.trim().split_once('×')?;
+            Some((name.trim().to_string(), n.trim().parse().ok()?))
+        })
+        .collect()
+}
+
+/// A clock identity with the separators taken out and upper-cased, so
+/// `00:0A:92:FF:FE:01:56:A3`, `00-0A-92-…` and `000a92…` compare equal.
+pub fn norm_identity(id: &str) -> String {
+    id.chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_ascii_uppercase()
+}
+
 impl DiscoveryState {
     /// Plugin-PTP's clocks in the shape the PTP table draws, minus any the
-    /// engine's own UDP sniffer already has. Live while the plugin says
-    /// `last_online = -1` (heard now), per `apkaudio_contracts::presence`.
+    /// engine's own UDP sniffer already has. A row is on the table only while
+    /// its record's proof is inside Plugin-PTP's window (`reported.rs`), which
+    /// writes `last_online = -1` (heard now, per `apkaudio_contracts::presence`).
     pub fn ptp_plugin_rows(&self) -> Vec<serde_json::Value> {
         let own: std::collections::HashSet<String> =
-            self.ptp_clocks.values().map(|c| crate::ptp_bus::norm_identity(&c.clock_identity)).collect();
+            self.ptp_clocks.values().map(|c| norm_identity(&c.clock_identity)).collect();
         self.ptp_plugin_clocks
             .values()
             .filter_map(|c| {
                 let (l, last_seen) = (&c.leaves, &c.last_seen);
                 let id = l.get("clock_id")?;
-                if own.contains(&crate::ptp_bus::norm_identity(id)) {
+                if own.contains(&norm_identity(id)) {
                     return None;
                 }
-                let messages = crate::ptp_bus::parse_messages(l.get("messages").map(String::as_str).unwrap_or(""));
+                let messages = parse_messages(l.get("messages").map(String::as_str).unwrap_or(""));
                 let alive = l.get("last_online").map(|v| v == "-1").unwrap_or(false);
                 Some(serde_json::json!({
                     "clock_identity": id,
@@ -32,7 +49,7 @@ impl DiscoveryState {
                     "port": l.get("port").and_then(|p| p.parse::<u16>().ok()),
                     "last_seen": last_seen,
                     "alive": alive, "dying": false, "untrusted": false,
-                    "expires_in_secs": 90u64.saturating_sub(now_secs().saturating_sub(*last_seen)),
+                    "expires_in_secs": self.agents.reported_ttl("ptp").saturating_sub(now_secs().saturating_sub(*last_seen)),
                     "via": "Plugin-PTP (Layer 2 / gPTP)",
                     // Layer 2 with peer delay is gPTP's shape; the plugin does
                     // not publish the SDO byte, so this is read from transport.
@@ -56,7 +73,7 @@ impl DiscoveryState {
     /// heard, so a wire that carries no PTP to this host still says which
     /// clock the audio on it is locked to.
     pub fn sdp_clocks_json(&self, now: u64) -> Vec<serde_json::Value> {
-        let ttl = crate::ravenna_bus::STREAM_TTL_SECS;
+        let ttl = crate::state::wires::ravenna::STREAM_TTL_SECS;
         let mut by: BTreeMap<(String, String, String), (Vec<String>, u64, bool)> = BTreeMap::new();
         for s in self.ravenna_streams.values() {
             let Some(refclk) = s.fields.get("refclk") else { continue };
@@ -80,7 +97,7 @@ impl DiscoveryState {
                     "streams": streams, "last_seen": last_seen, "live": live,
                     "heard": self.ptp_clocks.values().map(|c| c.clock_identity.clone())
                         .chain(self.ptp_plugin_clocks.values().filter_map(|c| c.leaves.get("clock_id").cloned()))
-                        .any(|c| crate::ptp_bus::norm_identity(&c) == crate::ptp_bus::norm_identity(&identity)),
+                        .any(|c| norm_identity(&c) == norm_identity(&identity)),
                 })
             })
             .collect()

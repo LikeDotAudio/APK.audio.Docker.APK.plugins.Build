@@ -1,130 +1,53 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! Serial / USB VISA instruments heard on the bus, and their deaths.
+//! Serial / USB VISA instruments the VISA agent reports, and their deaths.
 //!
-//! Owns: the live table `serial_instruments` (topic → instrument) and the one
-//! rule for when such an instrument leaves it — into the GRAVEYARD, like every
-//! other thing this engine has seen die, never just off the table.
+//! Owns: the graveyard kind of the live table `serial_instruments` (status
+//! topic → instrument). The rows are built from the agent's
+//! `Discovery/visa/+/record` by `reported.rs` (ROAD-3437 step 3), and leave
+//! the table the one way every reported thing does — into the GRAVEYARD, never
+//! just off the table.
 //!
 //! WHY THIS EXISTS. A LAN instrument is the engine's own: it probes it, and
 //! the patrol buries it when it stops answering (killer/patrol/devices.rs). A
 //! serial or USB one is the VISA agent's — the engine may not open its port
-//! (visa_bus.rs says why) and only reads the agent's retained document. That
-//! table had no death at all: a retraction deleted the row without a trace, an
-//! `unreachable` document stayed in the table as an offline row for ever, and
-//! a document the agent stopped re-verifying (the agent itself dead) was shown
-//! as online for as long as the engine ran. An instrument that goes offline
-//! now goes to the graveyard, with the reason the agent gave.
+//! (two processes walking one port is two sets of bytes on one instrument's
+//! line, and the bench's 34401As beep for every line they cannot parse).
 //!
-//! WHEN IT IS DEAD — the agent's own words, read literally:
-//!   · RETRACTED: an empty retained payload at its topic (the agent's sweep
-//!     wipes a document it did not republish — unplugged, or now mute).
-//!   · NOT CONNECTED: `connected` 0 with any status but `stale` — `unreachable`
-//!     is the heartbeat's verdict after its misses, `unidentified` a port that
-//!     no longer answers `*IDN?`.
-//!   · NOT RE-VERIFIED: `verified_at` older than VERIFIED_TTL_SECS (300 s). The
-//!     house rule — nothing unverified for five minutes is trusted — and the
-//!     only death a dead agent can still cause, since it publishes nothing.
-//! `stale` alone is NOT death: it is the agent's clean slate before a rescan
-//! (connected 0, `verified_at` kept) and every healthy meter wears it until it
-//! answers again. Burying on it would empty the table on every Rescan. A
-//! `stale` row stays, shown offline, and dies by the TTL if it never answers.
+//! WHEN IT IS DEAD — the rule book's stage 4 for a `reported` thing
+//! (`reported.rs`): its record withdrawn (the agent cleared it — unplugged,
+//! unreachable, no longer answering `*IDN?`), its `…/verified` proof older
+//! than the agent's window (≤ 300 s: nothing unverified for five minutes is
+//! trusted), its status saying offline, or the agent itself not live.
 //!
-//! BACK FROM THE DEAD only as the agent says: a document that is connected and
-//! freshly verified puts the instrument back and takes its graveyard rows out.
-//! The Resurrect button cannot help — a tty is not a TCP port to probe.
-
-use crate::scanner::{DiscoveredDevice, VERIFIED_TTL_SECS};
-use crate::state::lifecycle::SerialInstrument;
-use crate::state::{now_secs, DeathRecord, DiscoveryState};
-use crate::visa_bus::VisaBusMsg;
+//! BACK FROM THE DEAD only as the agent says: a record with a fresh proof puts
+//! the instrument back and takes its graveyard rows out. The Resurrect button
+//! cannot help — a tty is not a TCP port to probe.
 
 /// The graveyard `kind` of a serial / USB instrument the VISA agent reported.
 pub const SERIAL_KIND: &str = "visa-serial";
 
-/// Is this document one that keeps (or puts) an instrument on the live table?
-fn verified(dev: &DiscoveredDevice, now: u64) -> bool {
-    dev.is_online && dev.last_seen > 0 && now.saturating_sub(dev.last_seen) <= VERIFIED_TTL_SECS
-}
-
-impl DiscoveryState {
-    /// Fold one VISA-agent document into the table. Returns the death it
-    /// caused, if any — already in the graveyard; the caller reports it.
-    pub fn record_visa_bus(&mut self, msg: VisaBusMsg) -> Option<DeathRecord> {
-        let now = now_secs();
-        match msg {
-            VisaBusMsg::Seen(topic, mut dev) => {
-                if verified(&dev, now) {
-                    if let Some(prev) = self.serial_instruments.get(&topic) {
-                        if prev.id == dev.id && prev.first_seen > 0 {
-                            dev.first_seen = prev.first_seen.min(dev.first_seen.max(1));
-                        }
-                    }
-                    // The agent verified it again: it is not dead, whatever
-                    // the graveyard says.
-                    let id = dev.id.clone();
-                    self.serial_instruments.see(topic, SerialInstrument(dev));
-                    self.exhume(SERIAL_KIND, &id, "answered the VISA agent as itself");
-                    return None;
-                }
-                if dev.status == "stale" {
-                    // The clean slate: keep it, offline, until it answers or
-                    // its `verified_at` runs out (reap_serial_instruments).
-                    if let Some(row) = self.serial_instruments.get_mut(&topic) {
-                        *row = SerialInstrument(dev);
-                    }
-                    return None;
-                }
-                let why = if dev.is_online {
-                    format!("the VISA agent has not re-verified it for {}s (TTL {VERIFIED_TTL_SECS}s)", now.saturating_sub(dev.last_seen))
-                } else {
-                    let status = if dev.status.is_empty() { "not connected" } else { dev.status.as_str() };
-                    format!("the VISA agent reports it {status}")
-                };
-                self.bury_serial(&topic, now, why)
-            }
-            VisaBusMsg::Gone(topic) => {
-                self.bury_serial(&topic, now, "the VISA agent withdrew its document (unplugged, or no longer answering *IDN?)".to_string())
-            }
-        }
-    }
-
-    /// The reaper's TTL arm: every live row the agent has not re-verified
-    /// inside the TTL — the death a dead agent causes by saying nothing at
-    /// all. Buried here. `reap_dead` runs the same `reap` on the table, and the
-    /// agent-liveness arm is `reap_reported`.
-    #[cfg(test)]
-    pub(in crate::state) fn reap_serial_instruments(&mut self, now: u64) -> Vec<DeathRecord> {
-        let deaths = self.serial_instruments.reap(now, VERIFIED_TTL_SECS);
-        self.bury(deaths)
-    }
-
-    /// Take the row at `topic` off the table and into the graveyard. Nothing
-    /// when it was not on the table (already buried, or never an instrument).
-    fn bury_serial(&mut self, topic: &str, now: u64, reason: String) -> Option<DeathRecord> {
-        let death = self.serial_instruments.retract(topic, now, reason)?;
-        self.bury(vec![death]).pop()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::now_secs;
+    use crate::state::wires::reported::test_feed::{record, say, say_now, withdraw};
+    use crate::state::DiscoveryState;
 
-    const T: &str = "APK.audio/System/Protocols/visa/Device/DMM/34401A/DevttyUSB0";
+    const ID: &str = "visa:ASRL-dev-ttyUSB0::INSTR";
 
-    fn doc(connected: u8, status: &str, verified_at: u64) -> Vec<u8> {
-        format!(
-            r#"{{"resource":"ASRL/dev/ttyUSB0::INSTR","port":"/dev/ttyUSB0","status":"{status}",
-            "model":"34401A","manufacturer":"HEWLETT-PACKARD","serial":"0","firmware":"11-5-3",
-            "raw_idn":"HEWLETT-PACKARD,34401A,0,11-5-3","connected":{connected},"verified_at":{verified_at},
-            "usb_serial":"EGCQb2A8J14"}}"#
-        )
-        .into_bytes()
+    fn dmm() -> serde_json::Value {
+        let mut rec = record("visa", ID, "ASRL/dev/ttyUSB0::INSTR", "34401A", serde_json::json!({
+            "visa": {"resource": "ASRL/dev/ttyUSB0::INSTR", "port": "/dev/ttyUSB0", "usbSerial": "EGCQb2A8J14"}}));
+        rec["make"] = "HEWLETT-PACKARD".into();
+        rec["firmware"] = "11-5-3".into();
+        rec["rawIdn"] = "HEWLETT-PACKARD,34401A,0,11-5-3".into();
+        rec
     }
 
-    fn feed(st: &mut DiscoveryState, payload: &[u8]) -> Option<DeathRecord> {
-        st.record_visa_bus(crate::visa_bus::classify(T, payload).expect("an instrument document"))
+    fn live(st: &mut DiscoveryState) {
+        st.agents.pulse("visa", now_secs());
+        st.agents.declare_verify_period("visa", Some(300));
     }
 
     fn graves(st: &DiscoveryState) -> usize {
@@ -132,85 +55,57 @@ mod tests {
     }
 
     #[test]
-    fn an_unreachable_instrument_goes_to_the_graveyard_not_just_off_the_table() {
+    fn a_withdrawn_instrument_goes_to_the_graveyard_not_just_off_the_table() {
         let mut st = crate::state::test_support::test_state(120);
-        assert!(feed(&mut st, &doc(1, "identified", now_secs())).is_none());
+        live(&mut st);
+        assert!(say_now(&mut st, "visa", &dmm()).is_empty());
         assert_eq!(st.serial_instruments.len(), 1);
-        let rec = feed(&mut st, &doc(0, "unreachable", now_secs())).expect("a death");
+        let rec = withdraw(&mut st, "visa", ID).pop().expect("a death");
         assert!(st.serial_instruments.is_empty());
         assert_eq!((rec.kind.as_str(), rec.protocol.as_str()), (SERIAL_KIND, "visa"));
         assert_eq!(rec.id, "usb:EGCQb2A8J14");
         assert_eq!(rec.ip, "/dev/ttyUSB0");
-        assert!(rec.reason.contains("unreachable"), "{}", rec.reason);
-        assert!(rec.topics.is_empty(), "the agent's tree is not the engine's to erase");
+        assert!(rec.reason.contains("withdrew"), "{}", rec.reason);
+        assert!(rec.topics.is_empty(), "the agent's documents are not the engine's to erase");
         assert_eq!(graves(&st), 1);
         assert_eq!(st.deaths_total, 1);
+        assert!(withdraw(&mut st, "visa", ID).is_empty(), "already buried");
     }
 
     #[test]
-    fn a_retraction_buries_it() {
+    fn an_instrument_the_agent_stops_verifying_dies_by_its_window() {
         let mut st = crate::state::test_support::test_state(120);
-        feed(&mut st, &doc(1, "identified", now_secs()));
-        let rec = feed(&mut st, b"").expect("a death");
-        assert!(rec.reason.contains("withdrew"));
-        assert_eq!(graves(&st), 1);
-        // A second retraction of the same topic is nothing: it is already buried.
-        assert!(feed(&mut st, b"").is_none());
-        assert_eq!(graves(&st), 1);
-    }
-
-    #[test]
-    fn the_clean_slate_before_a_rescan_is_not_a_death() {
-        let mut st = crate::state::test_support::test_state(120);
-        let at = now_secs();
-        feed(&mut st, &doc(1, "identified", at));
-        assert!(feed(&mut st, &doc(0, "stale", at)).is_none());
-        assert_eq!(graves(&st), 0);
-        let row = st.serial_instruments.get(T).expect("kept, pending re-verification");
-        assert!(!row.is_online, "shown offline while it is unverified");
-        // It answers again: online, and nothing ever went to the graveyard.
-        feed(&mut st, &doc(1, "identified", now_secs()));
-        assert!(st.serial_instruments[T].is_online);
-        assert_eq!(graves(&st), 0);
-    }
-
-    #[test]
-    fn an_instrument_the_agent_stops_verifying_dies_by_the_ttl() {
-        let mut st = crate::state::test_support::test_state(120);
+        live(&mut st);
         let now = now_secs();
-        feed(&mut st, &doc(1, "identified", now));
-        assert!(st.reap_serial_instruments(now + VERIFIED_TTL_SECS).is_empty(), "inside the TTL");
-        let dead = st.reap_serial_instruments(now + VERIFIED_TTL_SECS + 1);
+        say(&mut st, "visa", &dmm(), now);
+        // VISA declares 300 s: a 100 s period, a 300 s window.
+        assert!(st.reap_dead().is_empty(), "inside the window");
+        let dead = st.reap_reported_things(now + 301);
         assert_eq!(dead.len(), 1);
-        assert!(dead[0].reason.contains("not re-verified"));
+        assert!(dead[0].record.reason.contains("has not re-verified it for 301s (TTL 300s)"), "{}", dead[0].record.reason);
         assert!(st.serial_instruments.is_empty());
     }
 
     #[test]
-    fn the_reaper_records_serial_deaths_in_the_graveyard() {
+    fn a_record_whose_proof_is_already_stale_is_never_shown() {
         let mut st = crate::state::test_support::test_state(120);
-        // A retained document the agent last verified long ago: the agent is gone.
-        st.record_visa_bus(crate::visa_bus::classify(T, &doc(1, "identified", now_secs() - VERIFIED_TTL_SECS - 60)).unwrap());
+        live(&mut st);
+        say(&mut st, "visa", &dmm(), now_secs() - 400);
         assert!(st.serial_instruments.is_empty(), "never shown online: it was already unverified");
         assert_eq!(graves(&st), 0, "and never on the table, so nothing to bury");
-        // One verified, then the agent goes silent: the reaper buries it.
-        let at = now_secs();
-        feed(&mut st, &doc(1, "identified", at));
-        st.serial_instruments.get_mut(T).unwrap().last_seen = at - VERIFIED_TTL_SECS - 1;
-        let deaths = st.reap_dead();
-        assert!(deaths.iter().any(|d| d.kind == SERIAL_KIND));
-        assert_eq!(graves(&st), 1);
-        assert!(deaths.iter().all(|d| d.orphaned_service.is_none()), "an instrument owns no plugin container");
     }
 
     #[test]
-    fn a_buried_instrument_that_answers_again_leaves_the_graveyard() {
+    fn a_buried_instrument_proven_again_leaves_the_graveyard() {
         let mut st = crate::state::test_support::test_state(120);
-        feed(&mut st, &doc(1, "identified", now_secs()));
-        feed(&mut st, &doc(0, "unreachable", now_secs()));
+        live(&mut st);
+        say_now(&mut st, "visa", &dmm());
+        withdraw(&mut st, "visa", ID);
         assert_eq!(graves(&st), 1);
-        assert!(feed(&mut st, &doc(1, "identified", now_secs())).is_none());
+        assert!(say_now(&mut st, "visa", &dmm()).is_empty());
         assert_eq!(graves(&st), 0);
-        assert!(st.serial_instruments[T].is_online);
+        assert!(st.serial_instruments.values().all(|d| d.is_online));
+        let deaths = st.reap_dead();
+        assert!(deaths.iter().all(|d| d.orphaned_service.is_none()), "an instrument owns no plugin container");
     }
 }

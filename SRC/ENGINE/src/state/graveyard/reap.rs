@@ -29,10 +29,8 @@ impl DiscoveryState {
         // ── Dante devices ───────────────────────────────────────────────────
         deaths.extend(self.reap_dante(now));
 
-        // ── Serial / USB VISA instruments the agent stopped re-verifying ────
-        deaths.extend(self.serial_instruments.reap(now, crate::scanner::VERIFIED_TTL_SECS));
-
-        // ── Reported: every agent's things, by its liveness and its TTL ─────
+        // ── Reported: every agent's things (serial / USB VISA instruments
+        // among them), by its liveness and its proof's age ─────────────────
         deaths.extend(self.reap_reported(now));
 
         self.bury(deaths)

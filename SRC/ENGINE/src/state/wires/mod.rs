@@ -10,3 +10,4 @@ pub(in crate::state) mod hardware;
 pub(in crate::state) mod ravenna;
 pub(in crate::state) mod ptp;
 pub(in crate::state) mod dante;
+pub(in crate::state) mod reported;

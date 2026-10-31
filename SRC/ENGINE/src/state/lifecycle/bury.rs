@@ -119,10 +119,10 @@ impl DiscoveryState {
     }
 
     /// ── CHECK, FOR THE REPORTED KINDS. Agents first (a dead agent's word is
-    /// worth nothing, and its reason names it), then each kind's TTL: the
-    /// agent's restatement ×3, never above five minutes. MIDI ports are
-    /// retained and never restated, so the live agent's pulse is their
-    /// re-verification and they have no TTL of their own.
+    /// worth nothing, and its reason names it), then each thing's proof: its
+    /// `…/verified` stamp against the agent's restatement period ×3, never
+    /// above five minutes (`state/wires/reported.rs`, ROAD-3437 step 3). Ping
+    /// hosts are still read off Plugin-PING's own tree and keep their TTL.
     pub(in crate::state) fn reap_reported(&mut self, now: u64) -> Vec<Death> {
         let agents = &self.agents;
         let mut out = Vec::new();
@@ -133,9 +133,7 @@ impl DiscoveryState {
         out.extend(self.midi_ports.reap_agents(now, agents));
         out.extend(self.hardware.reap_agents(now, agents));
         out.extend(self.ping_hosts.reap(now, crate::ping::PING_TTL_SECS));
-        out.extend(self.ravenna_streams.reap(now, crate::ravenna_bus::STREAM_TTL_SECS));
-        out.extend(self.ptp_plugin_clocks.reap(now, super::PTP_PLUGIN_TTL_SECS));
-        out.extend(self.hardware.reap(now, super::HARDWARE_TTL_SECS));
+        out.extend(self.reap_reported_things(now));
         out
     }
 }

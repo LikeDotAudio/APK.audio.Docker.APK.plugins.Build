@@ -1,12 +1,21 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! Plugin-MIDI's ports and presence documents, read off the bus, and the MIDI tab.
+//! Plugin-MIDI's ports and presence documents, and the MIDI tab. The ports
+//! are built from `Discovery/midi/+/record` (`extra.midi.ports`) by
+//! `reported.rs`; the presence documents are its status documents, mirrored
+//! as said. A port name ALSA gives both directions is one record and two rows.
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::{now_secs, DeathRecord, Discovered, DiscoveryState};
+use crate::state::{now_secs, Discovered, DiscoveryState};
 
-/// One MIDI port as Plugin-MIDI describes it on the bus (`midi_bus.rs`).
+/// The kernel's loopback. Always there, so it is a port but never evidence
+/// that anything is plugged in.
+pub fn is_through(name: &str) -> bool {
+    name.starts_with("Midi Through")
+}
+
+/// One MIDI port as Plugin-MIDI's record describes it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MidiPortEntry {
     /// `{Input|Output}/Dev{n}` — the plugin's index, not an identity.
@@ -19,61 +28,6 @@ pub struct MidiPortEntry {
 }
 
 impl DiscoveryState {
-    /// Fold one Plugin-MIDI word in. Returns the death it caused, if any —
-    /// already in the graveyard; the caller reports it.
-    ///
-    /// A MIDI PORT IS A REPORTED THING. Its leaves are retained and never
-    /// restated, so Plugin-MIDI's own pulse is what keeps it verified: it dies
-    /// when the agent retracts it (an empty `name`: unplugged) or when the
-    /// agent is not live (`reap_reported`), and comes back when the agent
-    /// describes it again.
-    pub fn record_midi_bus(&mut self, msg: crate::midi_bus::MidiBusMsg) -> Option<DeathRecord> {
-        use crate::midi_bus::MidiBusMsg;
-        let now = now_secs();
-        match msg {
-            // An empty `name` is Plugin-MIDI retracting the port at that index.
-            MidiBusMsg::Leaf { key, leaf, value } if leaf == "name" && value.is_empty() => {
-                let death = self.midi_ports.retract(&key, now, "left: Plugin-MIDI retracted the port (unplugged)".to_string())?;
-                self.bury(vec![death]).pop()
-            }
-            MidiBusMsg::Leaf { key, leaf, value } => {
-                let direction = if key.starts_with("Input/") { "input" } else { "output" };
-                let (entry, seen) = self.midi_ports.see_with(key.clone(), || MidiPortEntry {
-                    key,
-                    direction: direction.to_string(),
-                    name: String::new(),
-                    presence_topic: String::new(),
-                    first_seen: now,
-                    last_seen: now,
-                });
-                entry.last_seen = now;
-                let mut announce = None;
-                match leaf.as_str() {
-                    "name" if entry.name != value => {
-                        let was_new = entry.name.is_empty();
-                        entry.name = value.clone();
-                        if was_new {
-                            announce = Some((entry.direction.clone(), value));
-                        }
-                    }
-                    "type" if matches!(value.as_str(), "input" | "output") => entry.direction = value,
-                    "presence_topic" => entry.presence_topic = value,
-                    _ => {}
-                }
-                if let Some((dir, value)) = announce {
-                    self.add_event("midi", "midi", &format!("MIDI {dir} port: {value}"),
-                        serde_json::json!({"action": "midi_port_seen", "port": value, "direction": dir}));
-                }
-                self.note_seen(&seen, "Plugin-MIDI describes the port again");
-                None
-            }
-            MidiBusMsg::Presence { topic, doc } => {
-                self.midi_presence.said(topic, doc);
-                None
-            }
-        }
-    }
-
     /// True while Plugin-MIDI describes a port that is not the kernel's
     /// loopback — what keeps its idle timer honest (a touch, never a launch).
     pub fn midi_hardware_present(&self) -> bool {
@@ -95,7 +49,7 @@ impl DiscoveryState {
                     "key": p.key,
                     "direction": p.direction,
                     "name": p.name,
-                    "through": crate::midi_bus::is_through(&p.name),
+                    "through": is_through(&p.name),
                     "presence_topic": p.presence_topic,
                     "presence": self.midi_presence.get(&p.presence_topic),
                     "first_seen": p.first_seen,

@@ -33,7 +33,7 @@ static VISA_REFRESH_TOPIC: std::sync::LazyLock<String> =
 /// and one missed answer on a busy GPIB bus is not an absence.
 ///
 /// A serial instrument is the VISA agent's: this engine never opens its
-/// port (see visa_bus.rs), so the request goes to the agent on the bus
+/// port (see state/wires/visa_serial.rs), so the request goes to the agent on the bus
 /// and the row updates when the agent restates it — that one row, not a
 /// rescan: a rescan demotes every instrument until the pass ends.
 /// `POST /api/visa/refresh`.

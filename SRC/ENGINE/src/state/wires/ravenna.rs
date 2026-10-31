@@ -1,65 +1,38 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! Plugin-RAVENNA's streams, presence documents and SDP sessions, and the RAVENNA tab.
+//! Plugin-RAVENNA's streams, presence documents and SDP sessions, and the
+//! RAVENNA tab. The streams are built from each node's
+//! `Discovery/ravenna/+/record` (`extra.ravenna.streams`) by `reported.rs`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::state::{now_secs, DiscoveryState};
+use crate::state::DiscoveryState;
 
-/// One RAVENNA / AES67 stream as Plugin-RAVENNA describes it (`ravenna_bus.rs`).
+/// How long after the agent's last proof a stream still reads live. A stream
+/// leaves the table when its node's proof is past the agent's window (≤ the
+/// lifecycle's 300 s cap, `reported.rs`), so every row held is inside this.
+pub const STREAM_TTL_SECS: u64 = crate::scanner::VERIFIED_TTL_SECS;
+
+/// One RAVENNA / AES67 stream, from its node's record (`extra.ravenna.streams`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RavennaStreamEntry {
     /// The sanitized topic segments, as the plugin files them.
     pub host: String,
     pub stream: String,
-    /// `format`, `destination`, `rtp_port`, `refclk`, … as last restated.
+    /// `format`, `destination`, `rtp_port`, `refclk`, … — the plugin's leaf names.
     pub fields: BTreeMap<String, String>,
     pub first_seen: u64,
     pub last_seen: u64,
 }
 
 impl DiscoveryState {
-    /// Fold one Plugin-RAVENNA word in. A stream is a REPORTED thing with no
-    /// retraction: it dies when Plugin-RAVENNA stops restating it for
-    /// STREAM_TTL_SECS, or with the agent (`reap_reported`) — into the
-    /// graveyard, never silently off the table.
-    pub fn record_ravenna_bus(&mut self, msg: crate::ravenna_bus::RavennaBusMsg) {
-        use crate::ravenna_bus::RavennaBusMsg;
-        let now = now_secs();
-        match msg {
-            RavennaBusMsg::Field { host, stream, key, value } => {
-                let id = format!("{host}/{stream}");
-                let (entry, seen) = self.ravenna_streams.see_with(id, || RavennaStreamEntry {
-                    host: host.clone(),
-                    stream: stream.clone(),
-                    fields: BTreeMap::new(),
-                    first_seen: now,
-                    last_seen: now,
-                });
-                entry.last_seen = now;
-                entry.fields.insert(key, value);
-                if seen.news {
-                    self.add_event("ravenna", "ravenna", &format!("RAVENNA stream: {stream} on {host}"),
-                        serde_json::json!({"action": "ravenna_stream_seen", "host": host, "stream": stream}));
-                }
-                self.note_seen(&seen, "Plugin-RAVENNA restates it again");
-            }
-            RavennaBusMsg::HostPresence { host, topic } => {
-                self.ravenna_host_presence.said(host, (!topic.is_empty()).then_some(topic));
-            }
-            RavennaBusMsg::Presence { topic, doc } => {
-                self.ravenna_presence.said(topic, doc);
-            }
-        }
-    }
-
     /// Streams restated inside the TTL — what the tab and the badge call live,
     /// and what keeps Plugin-RAVENNA's idle timer honest.
     pub fn ravenna_live_streams(&self, now: u64) -> usize {
         self.ravenna_streams
             .values()
-            .filter(|s| now.saturating_sub(s.last_seen) <= crate::ravenna_bus::STREAM_TTL_SECS)
+            .filter(|s| now.saturating_sub(s.last_seen) <= STREAM_TTL_SECS)
             .count()
     }
 
@@ -67,7 +40,7 @@ impl DiscoveryState {
     /// — what SAP would have announced. Shown on the SAP tab apart from the
     /// announcements actually heard on 239.255.255.255:9875.
     pub fn sdp_sessions_json(&self, now: u64) -> Vec<serde_json::Value> {
-        let ttl = crate::ravenna_bus::STREAM_TTL_SECS;
+        let ttl = STREAM_TTL_SECS;
         self.ravenna_streams
             .values()
             .map(|s| {
@@ -88,7 +61,7 @@ impl DiscoveryState {
 
     /// The RAVENNA tab: every stream, live first, each with its host's presence.
     pub fn ravenna_json(&self, now: u64) -> serde_json::Value {
-        let ttl = crate::ravenna_bus::STREAM_TTL_SECS;
+        let ttl = STREAM_TTL_SECS;
         let mut streams: Vec<&RavennaStreamEntry> = self.ravenna_streams.values().collect();
         streams.sort_by_key(|s| (now.saturating_sub(s.last_seen) > ttl, s.host.clone(), s.stream.clone()));
         let rows: Vec<serde_json::Value> = streams

@@ -2,8 +2,9 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! Every topic root the engine reads or writes, built from `apkaudio_contracts`.
 //!
-//! AUDIT 2026-10-30 (Duplication). Each bus reader (`capture`, `midi_bus`,
-//! `ravenna_bus`, `ptp_bus`, `visa_bus`, `ping`, `dante::topics`, `reporter`)
+//! AUDIT 2026-10-30 (Duplication). Each bus reader (`capture`, `discovery_bus`
+//! — which since ROAD-3437 step 3 replaces `midi_bus`, `ravenna_bus`, `ptp_bus`,
+//! `visa_bus` and `hardware_bus` — `ping`, `dante::topics`, `reporter`)
 //! used to spell `"APK.audio/System/Protocols/"` and `"APK.audio/Discovery/"`
 //! itself, so a contract topic that moved would have left them reading the old
 //! one. They take their roots from here now, and this file takes them from the
@@ -50,11 +51,6 @@ pub fn presence_prefix(proto: &str) -> String {
     strip_wildcard(topics::discovery_wildcard(Some(proto)).unwrap_or_else(|e| panic!("engine topic literal: {e}")), "+")
 }
 
-/// `APK.audio/Discovery/<proto>/+` — one protocol's presence documents.
-pub fn presence_wildcard(proto: &str) -> String {
-    topics::discovery_wildcard(Some(proto)).unwrap_or_else(|e| panic!("engine topic literal: {e}"))
-}
-
 /// `APK.audio/Discovery/<proto>/<deviceId>` through `topics::discovery` (SDK
 /// audit BM-06), for what the engine itself announces. An id the contract
 /// refuses is logged and still published at [`presence_topic`], so a device
@@ -94,7 +90,6 @@ mod tests {
         assert_eq!(protocol("dante"), "APK.audio/System/Protocols/dante");
         assert_eq!(device_prefix("midi"), "APK.audio/System/Protocols/midi/Device/");
         assert_eq!(presence_prefix("ravenna"), "APK.audio/Discovery/ravenna/");
-        assert_eq!(presence_wildcard("midi"), "APK.audio/Discovery/midi/+");
         assert_eq!(presence_topic("sap", "sap:1.2.3.4"), "APK.audio/Discovery/sap/sap:1.2.3.4");
         assert_eq!(discovery_topic("sap", "sap:1.2.3.4"), "APK.audio/Discovery/sap/sap:1.2.3.4");
         assert_eq!(*ALL_MODULE_API, "APK.audio/System/Protocols/+/incoming/api");

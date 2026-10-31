@@ -24,7 +24,17 @@ pub struct AgentPulses {
     pub pulses: BTreeMap<String, u64>,
     /// token → its declared `liveness.tick_s`.
     pub ticks: BTreeMap<String, u64>,
+    /// token → how often it restates a live thing's `…/verified` proof, in
+    /// seconds — the runner's rule (`RUNNER/src/presence` `verify_every_ms`)
+    /// applied to the `presence_inactive_after_s` its api document declares.
+    pub verify_periods: BTreeMap<String, u64>,
 }
+
+/// The proof period of an agent that declares none, or declares `0`
+/// (departures only): the runner's default.
+pub const VERIFY_PERIOD_DEFAULT_SECS: u64 = 60;
+/// A reported thing's window is its agent's proof period ×3 (stage 4).
+pub const VERIFY_PERIODS_MISSED: u64 = 3;
 
 impl AgentPulses {
     pub fn new(watching_since: u64) -> Self {
@@ -42,6 +52,21 @@ impl AgentPulses {
             Some(t) => self.ticks.insert(token.to_string(), t),
             None => self.ticks.insert(token.to_string(), AGENT_TICK_DEFAULT_SECS),
         };
+    }
+
+    /// `token`'s api document said its `presence_inactive_after_s` (`None`:
+    /// it declares none). The proof period is a third of it, held to
+    /// 5..100 s; nothing (or 0) is the default — the runner's own rule.
+    pub fn declare_verify_period(&mut self, token: &str, inactive_after_s: Option<u64>) {
+        let period = inactive_after_s.filter(|s| *s > 0).map(|s| (s / 3).clamp(5, 100)).unwrap_or(VERIFY_PERIOD_DEFAULT_SECS);
+        self.verify_periods.insert(token.to_string(), period);
+    }
+
+    /// How old `token`'s proof of a thing may be before the thing is dead:
+    /// its period ×3, never above `VERIFIED_TTL_SECS` (300 s).
+    pub fn reported_ttl(&self, token: &str) -> u64 {
+        let period = self.verify_periods.get(token).copied().unwrap_or(VERIFY_PERIOD_DEFAULT_SECS);
+        (period * VERIFY_PERIODS_MISSED).min(crate::scanner::VERIFIED_TTL_SECS)
     }
 
     /// The window past which `token`'s silence is death.

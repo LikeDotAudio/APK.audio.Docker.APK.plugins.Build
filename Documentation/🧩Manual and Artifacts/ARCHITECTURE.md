@@ -20,7 +20,7 @@
 ## The engine inside (`SRC/ENGINE/src/`)
 
 - `boot/` — load `EngineConfig` (env + compiled-in `config.ini`), connect the `Reporter` (MQTT, last will on `_engine/status`), start sniffers, watchers, the HTTP server and the health stamp.
-- Wire listeners — `mdns.rs`, `ptp.rs`, `sap.rs`, `ping.rs`, `serial.rs` (sysfs watch), and bus readers `visa_bus.rs`, `midi_bus.rs`, `ravenna_bus.rs`, `ptp_bus.rs`, `hardware_bus.rs`, `dante/`; `agent_bus.rs` reads every plugin's un-retained `incoming/telemetry` pulse and the `liveness.tick_s` of its `incoming/api`; `bus_reader/` subscribes to all of them.
+- Wire listeners — `mdns.rs`, `ptp.rs`, `sap.rs`, `ping.rs`, `serial.rs` (sysfs watch), and bus readers `discovery_bus.rs` (every `reported` thing's `Discovery/+/+` status, `…/record` identity and `…/verified` proof — the one input for the VISA serial, MIDI, RAVENNA, Plugin-PTP and NIC/Wi-Fi/Bluetooth tables since ROAD-3437 step 3, folded by `state/wires/reported.rs`) and `dante/`; `agent_bus.rs` reads every plugin's un-retained `incoming/telemetry` pulse and the `liveness.tick_s` of its `incoming/api`; `bus_reader/` subscribes to all of them.
 - `scanner/` — active circling: candidates from PLUGIN.PING hosts, `/proc/net/arp` and a port sweep of candidate /24s on TCP 5025 (`*IDN?`), 111 (VXI-11), 80 (LXI); `subnets.rs` derives the host's own /24s.
 - `coordinator/` — the single event loop: every listener sends a `DiscoveryMsg` over an `mpsc` channel; `tick/` runs every 10 s for TTL checks.
 - `state/` — the live tables, roster (`res:`/`mac:`/`addr:` keys), trust, graveyard, capture points, events.

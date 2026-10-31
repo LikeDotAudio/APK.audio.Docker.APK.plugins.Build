@@ -1,11 +1,11 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! Folding a sniffed PTP packet or a Plugin-PTP leaf into the clock maps.
+//! Folding a sniffed PTP packet into the clock maps. Plugin-PTP's clocks are
+//! built from `Discovery/ptp/+/record` by `state/wires/reported.rs`.
 
 use std::collections::BTreeMap;
 
 use crate::ptp::PtpDiscovered;
-use crate::state::lifecycle::{say_field, PluginPtpClock};
 use crate::state::{now_secs, ptp_profile, ptp_role, DiscoveryState, PtpClockDetail, PtpClockEntry, PtpTime, PtpUpdate, PTP_PRESENCE_REFRESH_SECS};
 
 impl DiscoveryState {
@@ -106,33 +106,5 @@ impl DiscoveryState {
         }
         self.note_seen(&seen, "heard on PTP again");
         PtpUpdate { is_new, role_changed, presence_due }
-    }
-
-    /// One leaf of a clock Plugin-PTP heard. A REPORTED thing: it is on the
-    /// table from its `clock_id`, leaves it when Plugin-PTP retracts that
-    /// (`reason` names the agent), and otherwise dies when Plugin-PTP stops
-    /// restating it (PTP_PLUGIN_TTL_SECS) or with Plugin-PTP itself
-    /// (`reap_reported`). Returns the death it caused, already buried.
-    pub fn record_ptp_bus(&mut self, leaf: crate::ptp_bus::PtpLeaf) -> Option<crate::state::DeathRecord> {
-        let now = now_secs();
-        if leaf.leaf == "clock_id" && leaf.value.is_empty() {
-            let death = self.ptp_plugin_clocks.retract(&leaf.seg, now, "Plugin-PTP retracted the clock".to_string())?;
-            return self.bury(vec![death]).pop();
-        }
-        if leaf.leaf != "clock_id" && !self.ptp_plugin_clocks.contains_key(&leaf.seg) {
-            // A leaf of a clock not yet named: nothing to hold it on.
-            return None;
-        }
-        let seg = leaf.seg.clone();
-        let (entry, seen) = self.ptp_plugin_clocks.see_with(leaf.seg, || PluginPtpClock {
-            seg,
-            leaves: BTreeMap::new(),
-            first_seen: now,
-            last_seen: now,
-        });
-        entry.last_seen = now;
-        say_field(&mut entry.leaves, leaf.leaf, leaf.value);
-        self.note_seen(&seen, "Plugin-PTP restates it again");
-        None
     }
 }

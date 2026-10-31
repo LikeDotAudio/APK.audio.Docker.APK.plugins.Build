@@ -20,11 +20,13 @@ mod agents;
 mod bury;
 mod kinds;
 mod retained;
+mod reported;
 #[cfg(test)]
 mod tests;
 
 pub use model::{Death, Discovered, KnownBy, Seen};
 pub use table::LiveTable;
 pub use agents::AgentPulses;
-pub use kinds::{PluginPtpClock, SerialInstrument, HARDWARE_TTL_SECS, PTP_PLUGIN_TTL_SECS};
-pub use retained::{say_field, RetainedMirror};
+pub use kinds::{PluginPtpClock, SerialInstrument};
+pub use reported::{ReportedDocs, ReportedThing, RowRef};
+pub use retained::RetainedMirror;

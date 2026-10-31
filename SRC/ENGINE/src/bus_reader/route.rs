@@ -3,10 +3,11 @@
 //! One incoming Publish → the `DiscoveryMsg` arm(s) that claim it.
 //!
 //! Capture sees every device-tree topic and never claims it; then the first
-//! of ping, VISA, MIDI, RAVENNA and PTP that reads it takes it; Dante last.
+//! of ping and the reported things' three documents (`discovery_bus`) that
+//! reads it takes it; Dante last.
 
 use crate::DiscoveryMsg;
-use crate::{capture, dante, hardware_bus, midi_bus, ping, ptp_bus, ravenna_bus, visa_bus};
+use crate::{capture, dante, discovery_bus, ping};
 use std::sync::mpsc::Sender;
 
 pub(crate) fn route(p: &rumqttc::Publish, bus_tx: &Sender<DiscoveryMsg>) {
@@ -23,24 +24,8 @@ pub(crate) fn route(p: &rumqttc::Publish, bus_tx: &Sender<DiscoveryMsg>) {
         let _ = bus_tx.send(DiscoveryMsg::Ping(host));
         return;
     }
-    if let Some(msg) = visa_bus::classify(&p.topic, &p.payload) {
-        let _ = bus_tx.send(DiscoveryMsg::VisaBus(msg));
-        return;
-    }
-    if let Some(leaf) = hardware_bus::classify(&p.topic, &p.payload) {
-        let _ = bus_tx.send(DiscoveryMsg::HardwareBus(leaf));
-        return;
-    }
-    if let Some(msg) = midi_bus::classify(&p.topic, &p.payload) {
-        let _ = bus_tx.send(DiscoveryMsg::MidiBus(msg));
-        return;
-    }
-    if let Some(msg) = ravenna_bus::classify(&p.topic, &p.payload) {
-        let _ = bus_tx.send(DiscoveryMsg::RavennaBus(msg));
-        return;
-    }
-    if let Some(leaf) = ptp_bus::classify(&p.topic, &p.payload) {
-        let _ = bus_tx.send(DiscoveryMsg::PtpBus(leaf));
+    if let Some(word) = discovery_bus::classify(&p.topic, &p.payload) {
+        let _ = bus_tx.send(DiscoveryMsg::Discovery(word));
         return;
     }
     match dante::classify(&p.topic, &p.payload, p.retain) {

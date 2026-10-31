@@ -1074,7 +1074,7 @@
       </button>
       <!-- THIS MACHINE'S NETWORK CARDS, WI-FI AND BLUETOOTH, as Plugin-NIC,
            Plugin-WIFI and Plugin-BLUETOOTH describe them on the bus
-           (hardware_bus.rs): what is there, what is connected, MAC and IP. -->
+           (their Discovery/…/record, discovery_bus.rs): what is there, what is connected, MAC and IP. -->
       <button class="tab-btn" onclick="switchTab('tab-nic')">
         <span>🖧 Network</span>
         <span class="tab-count" id="count-badge-nic">0</span>
@@ -1548,8 +1548,8 @@
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
         What the RAVENNA browser (<code>apk-ravenna</code>, container <code>Plugin-RAVENNA</code>) found: nodes
         announcing <code>_ravenna._tcp</code> / <code>_rtsp._tcp</code> on mDNS, and each stream's SDP read with an
-        RTSP DESCRIBE, at <code>APK.audio/System/Protocols/ravenna/Device/…</code>. Nothing there is retained —
-        the plugin restates every 30&nbsp;s, so a stream unsaid for 90&nbsp;s is shown as gone.
+        RTSP DESCRIBE — each node's streams as its record at <code>APK.audio/Discovery/ravenna/…/record</code>,
+        alive while the plugin's proof at <code>…/verified</code> is inside its window and the plugin pulses.
         <span id="ravenna-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">RAVENNA Streams</h3>
@@ -1677,7 +1677,7 @@
     <div id="tab-midi" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
         What the MIDI bridge (<code>apk-midi</code>, container <code>Plugin-MIDI</code>) has attached on this
-        machine's ALSA sequencer and published at <code>APK.audio/System/Protocols/midi/Device/…</code>, with each
+        machine's ALSA sequencer, as each port's record at <code>APK.audio/Discovery/midi/…/record</code>, with each
         port's presence document from <code>APK.audio/Discovery/midi/…</code>. <em>Midi Through</em> is the
         kernel's loopback and is always there; it is not a device.
         <span id="midi-plugin-line"></span>
@@ -1718,10 +1718,10 @@
       </div>
     </div>
 
-    <!-- Tab: nic (read back off the bus, hardware_bus.rs) -->
+    <!-- Tab: nic (each thing's Discovery/…/record, discovery_bus.rs) -->
     <div id="tab-nic" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        This machine&#39;s network cards as <code>apk-nic</code> (container <code>Plugin-NIC</code>) restates them at <code>APK.audio/System/Protocols/nic/Device/…</code>: every interface with its MAC, IPs, link and counters; every neighbour it has an ARP/NDP entry for; and the switch port at the far end of each cable, from LLDP/CDP. A row leaves when the plugin stops restating it.
+        This machine&#39;s network cards as <code>apk-nic</code> (container <code>Plugin-NIC</code>) reports them, each as its record at <code>APK.audio/Discovery/{nic,lldp}/…/record</code>: every interface with its MAC, IPs and link (counters are on the plugin's own panel); every neighbour it has an ARP/NDP entry for; and the switch port at the far end of each cable, from LLDP/CDP. A row leaves when the plugin withdraws it or stops proving it.
         <span id="nic-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Interfaces</h3>
@@ -1747,10 +1747,10 @@
       </div>
     </div>
 
-    <!-- Tab: wifi (read back off the bus, hardware_bus.rs) -->
+    <!-- Tab: wifi (each thing's Discovery/…/record, discovery_bus.rs) -->
     <div id="tab-wifi" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        This machine&#39;s Wi-Fi radios and every access point they hear, as <code>apk-wifi</code> (container <code>Plugin-WIFI</code>) restates them from nl80211 at <code>APK.audio/System/Protocols/wifi/…</code>.
+        This machine&#39;s Wi-Fi radios and every access point they hear, as <code>apk-wifi</code> (container <code>Plugin-WIFI</code>) reports them from nl80211, each as its record at <code>APK.audio/Discovery/wifi/…/record</code> (signal is on the plugin's own panel).
         <span id="wifi-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Radios</h3>
@@ -1769,10 +1769,10 @@
       </div>
     </div>
 
-    <!-- Tab: bluetooth (read back off the bus, hardware_bus.rs) -->
+    <!-- Tab: bluetooth (each thing's Discovery/…/record, discovery_bus.rs) -->
     <div id="tab-bluetooth" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) restates them from the kernel and BlueZ at <code>APK.audio/System/Protocols/bluetooth/…</code>. A peer is shown only while it is actually heard.
+        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) reports them from the kernel and BlueZ, each as its record at <code>APK.audio/Discovery/bluetooth/…/record</code>. A peer is shown only while it is actually heard.
         <span id="bluetooth-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Controllers</h3>
@@ -3608,7 +3608,8 @@
        document (ISO stamps, not epoch seconds), then the presence documents
        no current port claims — ports that were here and left. */
     /* NETWORK, WI-FI, BLUETOOTH: what Plugin-NIC, Plugin-WIFI and
-       Plugin-BLUETOOTH restate on the bus (`hardware` in /api/status). Every
+       Plugin-BLUETOOTH report in each thing's Discovery/…/record (`hardware`
+       in /api/status). Every
        row is a flat field map; the columns below are the ones worth a glance,
        and the last cell opens every field the plugin said. */
     const HARDWARE_TABLES = [

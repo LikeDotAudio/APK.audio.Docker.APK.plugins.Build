@@ -18,14 +18,6 @@ use crate::state::{
     RavennaStreamEntry, SapSessionEntry, SerialPortEntry, UsbDeviceEntry,
 };
 
-/// Plugin-PTP restates every clock each `heartbeat_s` (30 s, its config.ini);
-/// three missed restatements is gone.
-pub const PTP_PLUGIN_TTL_SECS: u64 = 90;
-
-/// Plugin-NIC restates every 10 s, Plugin-BLUETOOTH every 5 s, Plugin-WIFI
-/// every 30 s (each one's config.ini): three of the slowest.
-pub const HARDWARE_TTL_SECS: u64 = 90;
-
 // ── LAN instruments: the scanner probes them ─────────────────────────────────
 impl Discovered for DiscoveredDevice {
     fn kind(&self) -> String {
@@ -108,7 +100,7 @@ impl Discovered for SerialInstrument {
     fn stamp(&mut self, now: u64) {
         self.last_seen = now;
     }
-    /// None: the document is the VISA agent's tree.
+    /// None: its documents are the VISA agent's.
     fn owned_topics(&self) -> Vec<String> {
         Vec::new()
     }
@@ -389,7 +381,7 @@ impl Discovered for MidiPortEntry {
     }
     /// Midi Through is the kernel's loopback, always there: never a reason.
     fn serves(&self, _now: u64) -> bool {
-        !self.name.is_empty() && !crate::midi_bus::is_through(&self.name)
+        !self.name.is_empty() && !crate::state::wires::midi::is_through(&self.name)
     }
     fn can_probe(&self) -> bool {
         false
@@ -433,7 +425,7 @@ impl Discovered for RavennaStreamEntry {
     }
     /// Restated inside the TTL — what the tab calls live.
     fn serves(&self, now: u64) -> bool {
-        now.saturating_sub(self.last_seen) <= crate::ravenna_bus::STREAM_TTL_SECS
+        now.saturating_sub(self.last_seen) <= crate::state::wires::ravenna::STREAM_TTL_SECS
     }
     fn can_probe(&self) -> bool {
         false

@@ -2,9 +2,9 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! The lifecycle's own tests, and one block per kind that used to have no
 //! death: MIDI ports, RAVENNA streams, Plugin-PTP's clocks, ping hosts, and
-//! NIC / Wi-Fi / Bluetooth things. Each dies by its TTL (where its agent
-//! restates), by retraction (where its wire has one), with its agent, and
-//! comes back from the graveyard on a fresh sighting.
+//! NIC / Wi-Fi / Bluetooth things. Each dies when its proof ages past its
+//! agent's window, when its agent withdraws it, with its agent, and comes
+//! back from the graveyard when its agent proves it again.
 
 use super::agents::AgentPulses;
 use super::model::DEATHS_KEPT;
@@ -64,35 +64,38 @@ fn the_graveyard_keeps_one_number_of_deaths() {
 }
 
 // ── MIDI ports ───────────────────────────────────────────────────────────────
+// Every reported kind below is fed as its agent says it on the bus since
+// ROAD-3437 step 3: a record and a proof (`state/wires/reported.rs`).
 
-fn midi(st: &mut DiscoveryState, leaf: &str, value: &str) -> Option<crate::state::DeathRecord> {
-    let t = format!("APK.audio/System/Protocols/midi/Device/Input/Dev1/{leaf}");
-    st.record_midi_bus(crate::midi_bus::classify(&t, value.as_bytes()).unwrap())
+use crate::state::wires::reported::test_feed::{record, say, say_now, withdraw};
+
+const KEYS: &str = "Keystation 88 MK3:Keystation 88 MK3 MIDI 1 20:0";
+
+fn midi_rec(name: &str) -> serde_json::Value {
+    record("midi", &format!("midi:{}", name.replace([' ', ':'], "_")), name, name,
+        serde_json::json!({"midi": {"direction": "input", "portIndex": 1}}))
 }
 
 #[test]
-fn a_retracted_midi_port_is_buried_as_having_left() {
+fn a_withdrawn_midi_port_is_buried_as_having_left() {
     let mut st = test_state(60);
     all_live(&mut st);
-    midi(&mut st, "name", "Keystation 88 MK3:Keystation 88 MK3 MIDI 1 20:0");
+    say_now(&mut st, "midi", &midi_rec(KEYS));
     assert!(st.midi_hardware_present());
-    let rec = midi(&mut st, "name", "").expect("a death");
-    assert!(rec.reason.starts_with("left:"), "{}", rec.reason);
-    assert!(rec.topics.is_empty(), "Plugin-MIDI's leaves are its own");
+    let rec = withdraw(&mut st, "midi", midi_rec(KEYS)["deviceId"].as_str().unwrap()).pop().expect("a death");
+    assert!(rec.reason.contains("withdrew"), "{}", rec.reason);
+    assert!(rec.topics.is_empty(), "Plugin-MIDI's documents are its own");
     assert!(!rec.can_probe);
     assert_eq!(rec.orphaned_service.as_deref(), Some("midi"), "its last real port left");
     assert!(st.midi_ports.is_empty());
     assert_eq!(graves(&st, "midi"), 1);
-    assert!(midi(&mut st, "name", "").is_none(), "already buried");
 }
 
 #[test]
-fn a_midi_port_has_no_ttl_while_plugin_midi_lives_and_dies_with_it() {
+fn a_midi_port_dies_with_plugin_midi() {
     let mut st = test_state(60);
     all_live(&mut st);
-    midi(&mut st, "name", "Keystation 88 MK3:Keystation 88 MK3 MIDI 1 20:0");
-    // Retained and never restated: an old `last_seen` is not silence.
-    st.midi_ports.values_mut().for_each(|p| p.last_seen = now_secs() - 3_600);
+    say_now(&mut st, "midi", &midi_rec(KEYS));
     assert!(st.reap_dead().is_empty());
     agent_gone(&mut st, "midi");
     let dead = st.reap_dead();
@@ -100,94 +103,101 @@ fn a_midi_port_has_no_ttl_while_plugin_midi_lives_and_dies_with_it() {
     assert!(dead[0].reason.contains("Plugin-MIDI is not live"), "{}", dead[0].reason);
     assert_eq!(dead[0].orphaned_service, None, "a dead agent is the watchdog's, never orphaned");
     assert!(st.midi_ports.is_empty());
-}
-
-#[test]
-fn a_buried_midi_port_described_again_leaves_the_graveyard() {
-    let mut st = test_state(60);
+    // The agent is back and proves it again: on the table, out of the graveyard.
     all_live(&mut st);
-    midi(&mut st, "name", "Keystation");
-    midi(&mut st, "name", "");
-    assert_eq!(graves(&st, "midi"), 1);
-    midi(&mut st, "name", "Keystation");
+    say_now(&mut st, "midi", &midi_rec(KEYS));
     assert_eq!(graves(&st, "midi"), 0);
     assert_eq!(st.midi_ports.len(), 1);
 }
 
 // ── RAVENNA streams ──────────────────────────────────────────────────────────
 
-fn ravenna(st: &mut DiscoveryState) {
-    let t = "APK.audio/System/Protocols/ravenna/Device/WBS-32ME_local/STREAM-1/destination";
-    st.record_ravenna_bus(crate::ravenna_bus::classify(t, b"239.1.44.176").unwrap());
+fn ravenna_rec() -> serde_json::Value {
+    record("ravenna", "ravenna:WBS-32ME.local", "WBS-32ME.local", "WBS-32ME.local",
+        serde_json::json!({"ravenna": {"streams": [{"session": "STREAM-1", "destination": "239.1.44.176"}]}}))
 }
 
 #[test]
-fn a_ravenna_stream_unsaid_past_its_ttl_is_buried_not_dropped() {
+fn a_ravenna_stream_whose_proof_ages_past_its_window_is_buried_not_dropped() {
     let mut st = test_state(60);
     all_live(&mut st);
-    ravenna(&mut st);
-    st.ravenna_streams.values_mut().for_each(|s| s.last_seen = now_secs() - crate::ravenna_bus::STREAM_TTL_SECS);
-    assert!(st.reap_dead().is_empty(), "inside the TTL");
-    st.ravenna_streams.values_mut().for_each(|s| s.last_seen = now_secs() - crate::ravenna_bus::STREAM_TTL_SECS - 1);
-    let dead = st.reap_dead();
-    assert_eq!(dead.len(), 1);
+    let ttl = st.agents.reported_ttl("ravenna");
+    let at = now_secs() - ttl + 2;
+    say(&mut st, "ravenna", &ravenna_rec(), at);
+    assert!(st.reap_dead().is_empty(), "inside the window");
+    // The reaper's next look, after the window has passed with no new proof.
+    let deaths = st.reap_reported_things(at + ttl + 1);
+    let dead = st.bury(deaths);
+    assert_eq!(dead.len(), 1, "{:?}", st.deaths);
     assert_eq!((dead[0].kind.as_str(), dead[0].ip.as_str()), ("ravenna", "239.1.44.176"));
-    assert!(dead[0].reason.contains("stopped restating"), "{}", dead[0].reason);
+    assert!(dead[0].reason.contains("has not re-verified it"), "{}", dead[0].reason);
     assert_eq!(dead[0].orphaned_service.as_deref(), Some("ravenna"));
     assert_eq!(graves(&st, "ravenna"), 1);
 }
 
 #[test]
-fn a_ravenna_stream_dies_with_plugin_ravenna_and_comes_back_when_restated() {
+fn a_ravenna_stream_dies_with_plugin_ravenna_and_comes_back_when_proven() {
     let mut st = test_state(60);
     all_live(&mut st);
-    ravenna(&mut st);
+    say_now(&mut st, "ravenna", &ravenna_rec());
     agent_gone(&mut st, "ravenna");
     let dead = st.reap_dead();
     assert!(dead[0].reason.contains("Plugin-RAVENNA is not live"), "{}", dead[0].reason);
     assert_eq!(dead[0].orphaned_service, None);
     all_live(&mut st);
-    ravenna(&mut st);
-    assert_eq!(graves(&st, "ravenna"), 0, "restated: exhumed");
+    say_now(&mut st, "ravenna", &ravenna_rec());
+    assert_eq!(graves(&st, "ravenna"), 0, "proven again: exhumed");
     assert_eq!(st.ravenna_live_streams(now_secs()), 1);
 }
 
-// RAVENNA has no retraction on its wire: a stream leaves by no longer being
-// said (ravenna_bus.rs), which is the TTL death above.
+#[test]
+fn a_reported_thing_whose_agent_comes_back_is_put_back_by_the_reaper() {
+    let mut st = test_state(60);
+    all_live(&mut st);
+    say_now(&mut st, "ravenna", &ravenna_rec());
+    agent_gone(&mut st, "ravenna");
+    st.reap_dead();
+    assert!(st.ravenna_streams.is_empty());
+    // Its proof is still fresh; the agent pulses again.
+    all_live(&mut st);
+    st.reap_dead();
+    assert_eq!(st.ravenna_streams.len(), 1, "alive again by stage 4: back on its table");
+}
 
 // ── Plugin-PTP's clocks ──────────────────────────────────────────────────────
 
-fn ptp_leaf(st: &mut DiscoveryState, leaf: &str, value: &str) -> Option<crate::state::DeathRecord> {
-    let t = format!("APK.audio/System/Protocols/ptp/Device/00_0A_92_FF_FE_01_56_A3-1-d0/{leaf}");
-    st.record_ptp_bus(crate::ptp_bus::classify(&t, value.as_bytes()).unwrap())
+fn ptp_rec() -> serde_json::Value {
+    let mut r = record("ptp", "ptp:00_0A_92_FF_FE_01_56_A3-1-d0", "00_0A_92_FF_FE_01_56_A3-1-d0", "PTP Clock",
+        serde_json::json!({"ptp": {"clockIdentity": "00:0A:92:FF:FE:01:56:A3", "domain": 0}}));
+    r["serial"] = "00_0A_92_FF_FE_01_56_A3-1-d0".into();
+    r
 }
 
 #[test]
-fn a_plugin_ptp_clock_lives_from_its_clock_id_and_dies_by_its_ttl() {
+fn a_plugin_ptp_clock_lives_while_proven_and_dies_past_its_window() {
     let mut st = test_state(60);
     all_live(&mut st);
-    ptp_leaf(&mut st, "domain", "0");
-    assert!(st.ptp_plugin_clocks.is_empty(), "a leaf of an unnamed clock holds nothing");
-    ptp_leaf(&mut st, "clock_id", "00:0A:92:FF:FE:01:56:A3");
-    ptp_leaf(&mut st, "domain", "0");
+    st.agents.declare_verify_period("ptp", Some(90));
+    say_now(&mut st, "ptp", &ptp_rec());
     assert_eq!(st.ptp_plugin_clocks.len(), 1);
-    st.ptp_plugin_clocks.values_mut().for_each(|c| c.last_seen = now_secs() - super::PTP_PLUGIN_TTL_SECS - 1);
-    let dead = st.reap_dead();
+    assert_eq!(st.agents.reported_ttl("ptp"), 90);
+    // A proof restated 91 s ago is already past the window: buried as it is read.
+    let dead = say(&mut st, "ptp", &ptp_rec(), now_secs() - 91);
     assert_eq!(dead.len(), 1);
     assert_eq!(dead[0].kind, "ptp-plugin");
-    assert!(dead[0].reason.contains("Plugin-PTP stopped restating"), "{}", dead[0].reason);
+    assert!(dead[0].reason.contains("Plugin-PTP has not re-verified it"), "{}", dead[0].reason);
     assert_eq!(dead[0].orphaned_service, None, "PTP is always on: never orphaned");
 }
 
 #[test]
-fn a_retracted_plugin_ptp_clock_is_buried_and_back_when_said_again() {
+fn a_withdrawn_plugin_ptp_clock_is_buried_and_back_when_said_again() {
     let mut st = test_state(60);
     all_live(&mut st);
-    ptp_leaf(&mut st, "clock_id", "00:0A:92:FF:FE:01:56:A3");
-    let rec = ptp_leaf(&mut st, "clock_id", "").expect("a death");
-    assert!(rec.reason.contains("Plugin-PTP retracted"));
+    say_now(&mut st, "ptp", &ptp_rec());
+    let rec = withdraw(&mut st, "ptp", "ptp:00_0A_92_FF_FE_01_56_A3-1-d0").pop().expect("a death");
+    assert!(rec.reason.contains("withdrew"));
     assert_eq!(graves(&st, "ptp-plugin"), 1);
-    ptp_leaf(&mut st, "clock_id", "00:0A:92:FF:FE:01:56:A3");
+    say_now(&mut st, "ptp", &ptp_rec());
     assert_eq!(graves(&st, "ptp-plugin"), 0);
 }
 
@@ -195,7 +205,7 @@ fn a_retracted_plugin_ptp_clock_is_buried_and_back_when_said_again() {
 fn a_plugin_ptp_clock_dies_with_plugin_ptp() {
     let mut st = test_state(60);
     all_live(&mut st);
-    ptp_leaf(&mut st, "clock_id", "00:0A:92:FF:FE:01:56:A3");
+    say_now(&mut st, "ptp", &ptp_rec());
     agent_gone(&mut st, "ptp");
     let dead = st.reap_dead();
     assert_eq!(dead.len(), 1);
@@ -248,20 +258,22 @@ fn ping_hosts_die_with_plugin_ping_and_come_back_with_it() {
 
 // ── NIC / Wi-Fi / Bluetooth ──────────────────────────────────────────────────
 
-fn hw(st: &mut DiscoveryState, topic: &str, value: &str) {
-    st.record_hardware_bus(crate::hardware_bus::classify(topic, value.as_bytes()).unwrap());
+fn peer() -> serde_json::Value {
+    record("bluetooth", "bluetooth:D2-cd", "D2:cd", "Headphones",
+        serde_json::json!({"bluetoothPeer": {"key": "D2-cd", "name": "Headphones"}}))
 }
 
-const PEER: &str = "APK.audio/System/Protocols/bluetooth/Peer/D2-cd/name";
-const NIC: &str = "APK.audio/System/Protocols/nic/Device/Interface/aa:bb/name";
+fn nic() -> serde_json::Value {
+    record("nic", "nic:aa-bb", "aa:bb", "eth0", serde_json::json!({"nicInterface": {"key": "aa:bb", "name": "eth0"}}))
+}
 
 #[test]
-fn a_bluetooth_peer_gone_quiet_left_and_is_not_worded_as_a_failure() {
+fn a_bluetooth_peer_the_plugin_says_offline_left_and_is_not_worded_as_a_failure() {
     let mut st = test_state(60);
     all_live(&mut st);
-    hw(&mut st, PEER, "Headphones");
-    st.hardware.values_mut().for_each(|e| e.last_seen = now_secs() - super::HARDWARE_TTL_SECS - 1);
-    let dead = st.reap_dead();
+    say_now(&mut st, "bluetooth", &peer());
+    let off = br#"{"lastDiscovered":"2026-10-31T10:00:00.000Z","lastOffline":"2026-10-31T10:01:00.000Z","lastOnline":"2026-10-31T10:00:00.000Z"}"#;
+    let dead = st.record_discovery(crate::discovery_bus::classify("APK.audio/Discovery/bluetooth/bluetooth:D2-cd", off).unwrap());
     assert_eq!(dead.len(), 1);
     assert_eq!(dead[0].kind, "bluetooth");
     assert!(dead[0].reason.starts_with("left:"), "{}", dead[0].reason);
@@ -270,29 +282,32 @@ fn a_bluetooth_peer_gone_quiet_left_and_is_not_worded_as_a_failure() {
 }
 
 #[test]
-fn a_hardware_thing_dies_with_its_plugin_and_returns_when_restated() {
+fn a_hardware_thing_dies_with_its_plugin_and_returns_when_proven() {
     let mut st = test_state(60);
     all_live(&mut st);
-    hw(&mut st, NIC, "eth0");
-    hw(&mut st, PEER, "Headphones");
+    say_now(&mut st, "nic", &nic());
+    say_now(&mut st, "bluetooth", &peer());
     agent_gone(&mut st, "nic");
     let dead = st.reap_dead();
     assert_eq!(dead.len(), 1, "only Plugin-NIC's things");
     assert!(dead[0].reason.contains("Plugin-NIC is not live"));
     assert_eq!(st.hardware.len(), 1);
     all_live(&mut st);
-    hw(&mut st, NIC, "eth0");
+    say_now(&mut st, "nic", &nic());
     assert_eq!(graves(&st, "nic"), 0);
-    assert_eq!(st.hardware_count("nic", "interfaces", now_secs(), 120), 1);
+    assert_eq!(st.hardware_count("nic", "interfaces"), 1);
 }
 
 #[test]
-fn a_cleared_hardware_field_is_not_a_death() {
+fn a_record_that_drops_a_field_is_not_a_death() {
     let mut st = test_state(60);
     all_live(&mut st);
-    hw(&mut st, NIC, "eth0");
-    hw(&mut st, NIC, "");
-    assert_eq!(st.hardware.len(), 1, "an empty payload clears one field, not the thing");
+    let mut r = nic();
+    r["extra"]["nicInterface"]["ipv4"] = "10.0.0.2/24".into();
+    say_now(&mut st, "nic", &r);
+    say_now(&mut st, "nic", &nic());
+    assert_eq!(st.hardware.len(), 1, "a changed record changes the row, not the thing");
+    assert!(st.hardware_json(now_secs())["nic"]["interfaces"][0].get("ipv4").is_none());
     assert!(st.reap_dead().is_empty());
 }
 
@@ -304,9 +319,9 @@ fn serving_is_one_question_across_the_tables() {
     all_live(&mut st);
     let now = now_secs();
     assert!(!st.serving("midi", now));
-    midi(&mut st, "name", "Midi Through:Midi Through Port-0 14:0");
+    say_now(&mut st, "midi", &midi_rec("Midi Through:Midi Through Port-0 14:0"));
     assert!(!st.serving("midi", now), "Midi Through is never a reason");
-    ravenna(&mut st);
+    say_now(&mut st, "ravenna", &ravenna_rec());
     assert!(st.serving("ravenna", now));
     assert!(st.serving_plugins(now).contains("ravenna"));
     assert!(!st.serving_plugins(now).contains("ping"), "nothing raises Plugin-PING on a sighting");

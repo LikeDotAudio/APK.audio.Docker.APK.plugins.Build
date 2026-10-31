@@ -178,14 +178,19 @@ fn test_live_http_server_endpoints() {
     assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "got: {resp}");
     assert!(resp.contains("no instrument with id"));
     {
-        // Verified NOW: a document the agent last verified long ago is not an
-        // instrument on the table any more (state/wires/visa_serial.rs).
-        let doc = format!(r#"{{"resource":"ASRL/dev/ttyUSB0::INSTR","port":"/dev/ttyUSB0","model":"34401A",
-            "manufacturer":"HEWLETT-PACKARD","raw_idn":"HEWLETT-PACKARD,34401A,0,11-5-3",
-            "connected":1,"verified_at":{},"usb_serial":"EGCQb2A8J14"}}"#, crate::state::now_secs());
-        let msg = crate::visa_bus::classify("APK.audio/System/Protocols/visa/Device/DMM/34401A/Dev0", doc.as_bytes())
-            .expect("a serial instrument document");
-        let _ = state.lock().unwrap().record_visa_bus(msg);
+        // Proven NOW: a record whose proof is long past is not an instrument
+        // on the table any more (state/wires/reported.rs).
+        let t = "APK.audio/Discovery/visa/visa:ASRL-dev-ttyUSB0::INSTR";
+        let rec = r#"{"schemaVersion":1,"protocol":"visa","deviceId":"visa:ASRL-dev-ttyUSB0::INSTR","deviceClass":"DMM",
+            "make":"HEWLETT-PACKARD","model":"34401A","address":"ASRL/dev/ttyUSB0::INSTR","rawIdn":"HEWLETT-PACKARD,34401A,0,11-5-3",
+            "status":"identified","firstSeen":"2026-10-31T10:00:00.000Z","lastSeen":"2026-10-31T10:00:00.000Z",
+            "extra":{"visa":{"resource":"ASRL/dev/ttyUSB0::INSTR","port":"/dev/ttyUSB0","usbSerial":"EGCQb2A8J14"}}}"#;
+        let proof = format!(r#"{{"verifiedAt":"{}","by":"visa"}}"#,
+            apkaudio_contracts::time::iso_from_unix_ms(crate::state::now_secs() as i64 * 1000));
+        let mut st = state.lock().unwrap();
+        st.agents.pulse("visa", crate::state::now_secs());
+        let _ = st.record_discovery(crate::discovery_bus::classify(&format!("{t}/record"), rec.as_bytes()).unwrap());
+        let _ = st.record_discovery(crate::discovery_bus::classify(&format!("{t}/verified"), proof.as_bytes()).unwrap());
     }
     let resp = post(r#"{"id": "usb:EGCQb2A8J14"}"#);
     assert!(resp.starts_with("HTTP/1.1 503 Service Unavailable"), "got: {resp}");

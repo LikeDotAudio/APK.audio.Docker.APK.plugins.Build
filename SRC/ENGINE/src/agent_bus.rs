@@ -20,6 +20,9 @@ pub enum AgentWord {
     Pulse(String),
     /// Its api document's `liveness.tick_s` (`None`: it declares none).
     Tick(String, Option<u64>),
+    /// Its api document's `presence_inactive_after_s` (`None`: it declares
+    /// none) — how often it proves a live thing (`state/lifecycle/agents.rs`).
+    VerifyPeriod(String, Option<u64>),
     /// Its api document's top-level `raise` (as written; the launcher judges
     /// it) and `serves` (contracts/DISCOVERY-LIFECYCLE.md, stage 2).
     Declares { token: String, raise: Option<String>, serves: Vec<String> },
@@ -38,6 +41,20 @@ pub fn tick_of(token: &str, payload: &[u8]) -> AgentWord {
         .ok()
         .and_then(|d| d.get("liveness")?.get("tick_s")?.as_u64());
     AgentWord::Tick(token.to_string(), tick)
+}
+
+/// The `presence_inactive_after_s` an api document's config declares, in
+/// whichever section: `{"config": {"value": {"<section>": {"presence_inactive_after_s": "90"}}}}`.
+/// The runner restates a live thing's `…/verified` proof every third of it.
+pub fn verify_period_of(token: &str, payload: &[u8]) -> AgentWord {
+    let secs = serde_json::from_slice::<serde_json::Value>(payload).ok().and_then(|d| {
+        let sections = d.get("config")?.get("value")?.as_object()?.clone();
+        sections.values().find_map(|s| {
+            let v = s.get("presence_inactive_after_s")?;
+            v.as_u64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
+        })
+    });
+    AgentWord::VerifyPeriod(token.to_string(), secs)
 }
 
 /// How an api document says its plugin is raised and what it serves, or
@@ -66,6 +83,11 @@ mod tests {
         assert_eq!(*TELEMETRY, "APK.audio/System/Protocols/+/incoming/telemetry");
         assert_eq!(tick_of("ping", br#"{"liveness":{"tick_s":15}}"#), AgentWord::Tick("ping".into(), Some(15)));
         assert_eq!(tick_of("ping", b""), AgentWord::Tick("ping".into(), None));
+        assert_eq!(
+            verify_period_of("ptp", br#"{"config":{"value":{"ptp":{"presence_inactive_after_s":"90"}}}}"#),
+            AgentWord::VerifyPeriod("ptp".into(), Some(90))
+        );
+        assert_eq!(verify_period_of("midi", b"{}"), AgentWord::VerifyPeriod("midi".into(), None));
     }
 
     #[test]

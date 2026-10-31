@@ -219,7 +219,7 @@ impl DiscoveryState {
                 SupervisedPluginTarget {
                     service_name: "osc".to_string(),
                     container_name: "Plugin-OSC".to_string(),
-                    trigger: "Always on: a UDP listener cannot hear the packet that would raise it (APK_ALWAYS_ON_PLUGINS)".to_string(),
+                    trigger: "Always on: a UDP listener cannot hear the packet that would raise it (compose label audio.apk.raise: always-on, or its incoming/api raise)".to_string(),
                 },
                 SupervisedPluginTarget {
                     service_name: "playstation".to_string(),
@@ -229,7 +229,7 @@ impl DiscoveryState {
                 SupervisedPluginTarget {
                     service_name: "milan".to_string(),
                     container_name: "Plugin-MILAN".to_string(),
-                    trigger: "Always on: AVDECC is Layer 2, so only apk-milan itself can hear the entity that would raise it (APK_ALWAYS_ON_PLUGINS)".to_string(),
+                    trigger: "Always on: AVDECC is Layer 2, so only apk-milan itself can hear the entity that would raise it (compose label audio.apk.raise: always-on, or its incoming/api raise)".to_string(),
                 },
                 SupervisedPluginTarget {
                     service_name: serial::SERVICE.to_string(),
@@ -257,28 +257,22 @@ impl DiscoveryState {
                     description: "One event per controller hook (device appeared/left/renamed, subscription changed, command completed, control error)".to_string(),
                 },
                 BusSubscriptionTarget {
-                    topic: crate::midi_bus::SUBSCRIPTIONS[0].to_string(),
+                    topic: crate::discovery_bus::SUBSCRIPTIONS[0].to_string(),
                     retained: true,
-                    source: "MIDI bridge (apk-midi, Plugin-MIDI)".to_string(),
-                    description: "One retained name/type/presence_topic per ALSA sequencer port the bridge attached, at {Input|Output}/Dev{n}; an empty name retracts the port".to_string(),
+                    source: "every discovery plugin, through the runner's presence (VISA, MIDI, RAVENNA, PTP, NIC/LLDP, Wi-Fi, Bluetooth, …)".to_string(),
+                    description: "Each thing's transition-only status (lastOnline / lastOffline / lastDiscovered); the MIDI and RAVENNA tabs show it, and an offline one is dead".to_string(),
                 },
                 BusSubscriptionTarget {
-                    topic: crate::midi_bus::SUBSCRIPTIONS[1].to_string(),
+                    topic: crate::discovery_bus::SUBSCRIPTIONS[1].to_string(),
                     retained: true,
-                    source: "MIDI bridge (apk-midi, Plugin-MIDI)".to_string(),
-                    description: "One presence document per MIDI port name (lastOnline / lastOffline / lastDiscovered); outlives the port, so a departed port is still listed".to_string(),
+                    source: "every discovery plugin, through the runner's presence".to_string(),
+                    description: "Each thing's identity (DeviceRecord with its typed extra) — the one document every reported table is built from; cleared when the thing goes offline (contracts 0.5.0, ROAD-3437)".to_string(),
                 },
                 BusSubscriptionTarget {
-                    topic: crate::ravenna_bus::SUBSCRIPTIONS[0].to_string(),
-                    retained: false,
-                    source: "RAVENNA browser (apk-ravenna, Plugin-RAVENNA)".to_string(),
-                    description: "One field per topic per stream at {host}/{stream}/{key} (format, destination, rtp_port, ptime_ms, clock_domain, refclk, …), from each stream's SDP; unretained and restated every 30s, so a stream unsaid for 90s is gone".to_string(),
-                },
-                BusSubscriptionTarget {
-                    topic: crate::ravenna_bus::SUBSCRIPTIONS[1].to_string(),
+                    topic: crate::discovery_bus::SUBSCRIPTIONS[2].to_string(),
                     retained: true,
-                    source: "RAVENNA browser (apk-ravenna, Plugin-RAVENNA)".to_string(),
-                    description: "One presence document per RAVENNA device (lastOnline / lastOffline / lastDiscovered)".to_string(),
+                    source: "every discovery plugin, through the runner's presence".to_string(),
+                    description: "Each thing's proof {verifiedAt, by}: alive while younger than the agent's restatement period x3 (<= 300s) and the agent pulses".to_string(),
                 },
             ],
         }
