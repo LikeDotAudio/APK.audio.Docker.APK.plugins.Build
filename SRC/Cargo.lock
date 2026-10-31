@@ -318,7 +318,7 @@ version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
- "apkaudio-snmp 0.2.0 (git+https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP?tag=snmp-v0.2.0)",
+ "apkaudio-snmp",
  "rumqttc",
 ]
 
@@ -550,14 +550,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "apkaudio-snmp"
-version = "0.2.0"
-source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP?tag=snmp-v0.2.0#316a286c76d4f06954ebc4d52b426345d5ff7e97"
-dependencies = [
- "apkaudio-contracts",
-]
-
-[[package]]
 name = "apkaudio-soundcard-to-webrtc"
 version = "0.1.0"
 dependencies = [
@@ -595,7 +587,7 @@ version = "0.1.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
- "apkaudio-snmp 0.2.0 (git+https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP?tag=snmp-v0.2.0)",
+ "apkaudio-snmp",
  "clap",
  "rumqttc",
  "serde_json",
