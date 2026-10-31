@@ -216,10 +216,10 @@ apkaudio-bench = { path = "members/LIB.BENCH" }
 apkaudio-ravenna = { path = "members/PLUGIN.RAVENNA" }
 [patch."https://github.com/LikeDotAudio/APK.plugin.instruments.VISA"]
 apkaudio-known-devices = { path = "../../INSTRUMENTS/_komand" }
-[patch."https://github.com/LikeDotAudio/APK.plugin.modules.ESP32"]
-apkaudio-ocabin = { path = "members/DATA.ESP32/ocabin" }
 [patch."https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP"]
 apkaudio-maclookup = { path = "members/LIB.MAC_LOOKUP" }
 [patch."https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS"]
 apkaudio-nmos = { path = "members/PLUGIN.NMOS" }
+[patch."https://github.com/LikeDotAudio/APK.plugin.modules.ESP32"]
+apkaudio-ocabin = { path = "members/DATA.ESP32/ocabin" }
 # <<< plugin_standalone.py
