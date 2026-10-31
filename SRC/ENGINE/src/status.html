@@ -1721,7 +1721,7 @@
     <!-- Tab: nic (each thing's Discovery/…/record, discovery_bus.rs) -->
     <div id="tab-nic" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        This machine&#39;s network cards as <code>apk-nic</code> (container <code>Plugin-NIC</code>) reports them, each as its record at <code>APK.audio/Discovery/{nic,lldp}/…/record</code>: every interface with its MAC, IPs and link (counters are on the plugin's own panel); every neighbour it has an ARP/NDP entry for; and the switch port at the far end of each cable, from LLDP/CDP. A row leaves when the plugin withdraws it or stops proving it.
+        This machine&#39;s network cards as <code>apk-nic</code> (container <code>Plugin-NIC</code>) reports them, each as its record at <code>APK.audio/Discovery/{nic_interface,nic,lldp}/…/record</code>: every interface with its MAC, IPs and link (counters are on the plugin's own panel); every neighbour it has an ARP/NDP entry for (its ARP state is on the plugin's panel); and the switch port at the far end of each cable, from LLDP/CDP. A row leaves when the plugin withdraws it or stops proving it.
         <span id="nic-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Interfaces</h3>
@@ -1772,7 +1772,7 @@
     <!-- Tab: bluetooth (each thing's Discovery/…/record, discovery_bus.rs) -->
     <div id="tab-bluetooth" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) reports them from the kernel and BlueZ, each as its record at <code>APK.audio/Discovery/bluetooth/…/record</code>. A peer is shown only while it is actually heard.
+        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) reports them from the kernel and BlueZ, each as its record at <code>APK.audio/Discovery/bluetooth/…/record</code> (RSSI and the raw manufacturer data are on the plugin's own panel; Company is the Bluetooth SIG company id). A peer is shown only while it is actually heard.
         <span id="bluetooth-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Controllers</h3>
@@ -3611,15 +3611,18 @@
        Plugin-BLUETOOTH report in each thing's Discovery/…/record (`hardware`
        in /api/status). Every
        row is a flat field map; the columns below are the ones worth a glance,
-       and the last cell opens every field the plugin said. */
+       and the last cell opens every field the plugin said. Only what a record
+       holds is a column: readings that move every sweep (Wi-Fi signal and
+       quality, Bluetooth RSSI, ARP state, NIC counters) live on each plugin's
+       own panel, not here (ROAD-3458, owner 2026-10-31). */
     const HARDWARE_TABLES = [
       ['nic', 'interfaces', 'nic-interfaces', [['name','Interface'],['role','Role'],['mac','MAC'],['ipv4','IPv4'],['ipv6','IPv6'],['gateway4','Gateway'],['operstate','State'],['speed','Speed'],['driver','Driver'],['neighbours','Neighbours'],['partner_system','Switch'],['partner_port','Port']]],
-      ['nic', 'neighbors', 'nic-neighbors', [['mac','MAC'],['ips','IP'],['name','Name'],['interface','Via'],['state','State'],['gateway','Gateway']]],
+      ['nic', 'neighbors', 'nic-neighbors', [['mac','MAC'],['ips','IP'],['name','Name'],['interface','Via'],['gateway','Gateway']]],
       ['nic', 'partners', 'nic-partners', [['name','System'],['port_id','Port'],['port_description','Port Description'],['protocol','Protocol'],['management','Management'],['vlan','VLAN'],['interface','Our Interface'],['chassis_id','Chassis']]],
-      ['wifi', 'radios', 'wifi-radios', [['name','Radio'],['interface','Interface'],['mac','MAC'],['status','Status'],['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['signal_dbm','Signal dBm'],['driver','Driver'],['networks_heard','Heard']]],
-      ['wifi', 'networks', 'wifi-networks', [['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['signal_dbm','Signal dBm'],['quality_pct','Quality %'],['security','Security'],['standards','Standards'],['oui','OUI'],['heard_by','Heard By']]],
+      ['wifi', 'radios', 'wifi-radios', [['name','Radio'],['interface','Interface'],['mac','MAC'],['status','Status'],['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['driver','Driver'],['networks_heard','Heard']]],
+      ['wifi', 'networks', 'wifi-networks', [['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['security','Security'],['standards','Standards'],['oui','OUI'],['heard_by','Heard By']]],
       ['bluetooth', 'controllers', 'bluetooth-controllers', [['adapter','Adapter'],['name','Name'],['address','Address'],['status','Status'],['powered','Powered'],['discovering','Discovering'],['bus','Bus'],['bluez','BlueZ'],['peers','Peers'],['errors','Errors']]],
-      ['bluetooth', 'peers', 'bluetooth-peers', [['name','Name'],['address','Address'],['address_type','Type'],['rssi','RSSI'],['icon','Kind'],['manufacturer','Manufacturer Data'],['paired','Paired'],['connected','Connected'],['source','Heard Via'],['adapter','Adapter']]],
+      ['bluetooth', 'peers', 'bluetooth-peers', [['name','Name'],['address','Address'],['address_type','Type'],['icon','Kind'],['manufacturer','Company'],['paired','Paired'],['connected','Connected'],['source','Heard Via'],['adapter','Adapter']]],
     ];
     const HARDWARE_PLUGIN = { nic: 'Plugin-NIC', wifi: 'Plugin-WIFI', bluetooth: 'Plugin-BLUETOOTH' };
 
