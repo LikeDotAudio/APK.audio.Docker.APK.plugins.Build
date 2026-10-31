@@ -173,7 +173,6 @@ members = [
     "members/PLUGIN.PRINTERS",
     "members/PLUGIN.RAVENNA",
     "members/PLUGIN.SAP",
-    "../../INSTRUMENTS/SRC",
     "../../DATA/DATA.ESP32/SRC",
     "../../DATA/DATA.NETWORK/SRC",
     "members/PLUGIN.APPLETV",

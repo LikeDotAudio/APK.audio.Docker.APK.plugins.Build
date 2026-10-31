@@ -468,16 +468,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "apkaudio-plugin-instruments-visa"
-version = "0.1.0"
-dependencies = [
- "apkaudio-contracts",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "apkaudio-plugin-modules-esp32"
 version = "0.1.0"
 dependencies = [
