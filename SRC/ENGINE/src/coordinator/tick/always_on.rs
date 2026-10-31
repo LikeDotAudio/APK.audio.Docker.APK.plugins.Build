@@ -13,12 +13,15 @@
 //!     socket that hears it, so only apk-milan can — and the
 //!     reaper took it 300s after every start while a Milan entity
 //!     sat on enp5s0f0 (Plugin-MILAN Exited 137, 2026-10-27).
-//!     The list itself is `launcher::always_on_services`.
+//!     The set is DECLARED, not listed: every plugin stack whose
+//!     compose service says `audio.apk.raise: always-on` (or whose
+//!     incoming/api says so once it has run) — launcher/declared.rs.
 
 use super::super::context::Ctx;
 
 pub(super) fn keep_raised(ctx: &Ctx) {
-    for service in crate::launcher::always_on_services() {
-        ctx.excite(service.as_str(), "always on (APK_ALWAYS_ON_PLUGINS)");
+    let services = ctx.launcher.lock().unwrap().always_on();
+    for service in services {
+        ctx.excite(service.as_str(), "always on (declared raise = always-on)");
     }
 }

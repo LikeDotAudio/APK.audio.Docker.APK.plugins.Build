@@ -43,6 +43,11 @@ pub(crate) fn spawn(
                             // …and the tick its agent declares, for the
                             // liveness of what it reports (agent_bus.rs).
                             let _ = bus_tx.send(DiscoveryMsg::Agent(crate::agent_bus::tick_of(token, &p.payload)));
+                            // …and how it is raised and what it serves, which
+                            // overrides its compose label (launcher/declared.rs).
+                            if let Some(word) = crate::agent_bus::declares_of(token, &p.payload) {
+                                let _ = bus_tx.send(DiscoveryMsg::Agent(word));
+                            }
                             continue;
                         }
                         route(&p, &bus_tx);

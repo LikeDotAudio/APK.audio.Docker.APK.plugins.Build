@@ -23,11 +23,22 @@ fn report(ctx: &Ctx, tag: &str, death: Option<state::DeathRecord>) {
 /// One plugin's pulse or self-description: who is alive to vouch for what
 /// it reported (`state/lifecycle/agents.rs`).
 pub(crate) fn on_agent(ctx: &Ctx, word: agent_bus::AgentWord) {
+    // How it is raised is the launcher's, not the state's (launcher/declared.rs).
+    if let agent_bus::AgentWord::Declares { token, raise, serves } = word {
+        let mut launcher = ctx.launcher.lock().unwrap();
+        if launcher.declare_from_api(&token, raise.as_deref(), &serves) {
+            let plugins = launcher.status_snapshot();
+            drop(launcher);
+            ctx.state.lock().unwrap().plugins = plugins;
+        }
+        return;
+    }
     let mut st = ctx.state.lock().unwrap();
     let now = state::now_secs();
     match word {
         agent_bus::AgentWord::Pulse(token) => st.agents.pulse(&token, now),
         agent_bus::AgentWord::Tick(token, tick_s) => st.agents.declare_tick(&token, tick_s),
+        agent_bus::AgentWord::Declares { .. } => {}
     }
 }
 

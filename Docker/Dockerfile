@@ -120,6 +120,21 @@ RUN mkdir -p /bench \
  && find . -type f \( -name '*.gui' -o -name '*.komand' \) -exec cp --parents {} /bench/ \; \
  && find /bench -type f | wc -l
 
+# ---------- compose: the launch table the engine reads, and nothing else ----------
+# The engine builds its plugin table from the `audio.apk.raise` / `audio.apk.serves`
+# labels of every plugin service (ENGINE/src/launcher/declared.rs, ROAD-3437
+# step 3A), read off this stack's compose file and the files it includes. The
+# container has no checkout, so the tree is carried in at its checkout paths
+# (the includes are relative) — compose files only, a few kB. PLUGINS/ is
+# already here; this stack's own two files are added in this stage, after the
+# cargo layer, so a compose edit never reruns the build.
+FROM build AS compose
+COPY ["PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml", "PODS/POD.THICK/DISCOVERY.Engine/Docker/plugin-volumes.yml", "./PODS/POD.THICK/DISCOVERY.Engine/Docker/"]
+RUN mkdir -p /compose \
+ && cp --parents PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml PODS/POD.THICK/DISCOVERY.Engine/Docker/plugin-volumes.yml /compose/ \
+ && find PODS/POD.THICK/PLUGINS -path '*/Docker/docker-compose.yml' -exec cp --parents {} /compose/ \; \
+ && find /compose -type f | wc -l
+
 # ---------- plugins: the Rust runtime ----------
 FROM debian:bookworm-slim AS plugins
 
@@ -128,8 +143,12 @@ FROM debian:bookworm-slim AS plugins
 # out to them for its live GET/WALK/SET — the one plugin that WRITES a switch,
 # which the read-only BER client in apkaudio-trendnet cannot. It used to carry
 # its own image for this alone (LOOSE-sdk-plugin-snmp).
+# espeak-ng: apk-trunk_sim (PLUGIN.TRUNK_SIM) speaks each simulated frame's
+# ident and its live connections as voice chunks (ROAD-3453), tones without it.
+# Measured on bookworm-slim: 25 packages, +24.2 MB on a 504 MB image (~5 %),
+# one shared layer — cheaper than a second runtime image for one binary.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libasound2 libopus0 ca-certificates libcap2-bin snmp \
+        libasound2 libopus0 ca-certificates libcap2-bin snmp espeak-ng \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/ /usr/local/bin/
@@ -186,6 +205,11 @@ ENV APK_INSTRUMENTS_DIR=/opt/apk/Instruments
 # The TEG-240WS fixture is the first; a bench fronting another switch mounts
 # its .mib and names it with APK_PLUGIN_CONFIG.
 COPY ["PODS/POD.THICK/PLUGINS/PLUGIN.SNMP/SRC/tests/fixtures/", "/opt/apk/mib/"]
+
+# THE LAUNCH TABLE'S SOURCE (stage `compose` above). APK_COMPOSE_PATH is the
+# first place boot/compose_file.rs looks; harmless to every other binary.
+COPY --from=compose /compose/ /opt/apk/compose/
+ENV APK_COMPOSE_PATH=/opt/apk/compose/PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml
 
 USER 1000:1000
 WORKDIR /var/lib/apkaudio

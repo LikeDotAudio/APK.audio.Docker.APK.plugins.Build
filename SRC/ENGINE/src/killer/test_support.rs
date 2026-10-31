@@ -3,7 +3,6 @@
 //! Fixtures the killer tests share: an in-memory Docker that records what it
 //! executed, and the state/reporter/launcher rig every sentinel test builds.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rumqttc::Connection;
@@ -56,7 +55,7 @@ pub(super) fn rig() -> Rig {
     let (reporter, conn) = Reporter::new("127.0.0.1", 1883);
     let reporter = Arc::new(reporter);
     let launcher = Arc::new(Mutex::new(Launcher::with_docker(
-        PathBuf::from("docker-compose.yml"),
+        crate::launcher::fixture_compose(),
         300,
         60,
         mock_docker.clone(),

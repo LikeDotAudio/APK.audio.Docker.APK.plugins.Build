@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::declared::Raise;
 use super::docker::clock::docker_time_secs;
 use super::events::LifecycleEvent;
 use super::facts::ContainerFacts;
@@ -13,10 +14,16 @@ use super::registry::Launcher;
 impl Launcher {
     /// The source this plugin exists for has died on the wire. There is nothing
     /// left for it to talk to, so it goes now — not in `inactivity_secs`.
+    /// An always-on plugin is never orphaned: nothing on the wire raised it,
+    /// so nothing leaving the wire retires it (declared.rs).
     pub fn on_source_death(&mut self, service_name: &str, reason: &str) -> Option<LifecycleEvent> {
         let grave_period = self.grave_period;
         let docker = Arc::clone(&self.docker);
-        let target = self.plugins.get_mut(service_name)?;
+        let service = self.resolve(service_name)?;
+        if self.raise_of(&service) == Raise::AlwaysOn {
+            return None;
+        }
+        let target = self.plugins.get_mut(&service)?;
 
         // Forget the traffic that justified it, so nothing relaunches it.
         target.last_seen = None;
@@ -51,14 +58,16 @@ impl Launcher {
 
     /// Periodically check and stop plugins that have seen no traffic past the
     /// inactivity window. Idle is not death: these are stopped politely and kept.
+    /// An always-on plugin is never idle: no wire touches it, by definition.
     pub fn reap_idle(&mut self) -> Vec<LifecycleEvent> {
         let mut stopped = Vec::new();
         let now = Instant::now();
         let timeout = self.inactivity_timeout;
         let docker = Arc::clone(&self.docker);
+        let always_on = self.always_on();
 
         for target in self.plugins.values_mut() {
-            if !target.is_active {
+            if !target.is_active || always_on.contains(&target.service_name) {
                 continue;
             }
             if let Some(last) = target.last_seen {
@@ -140,22 +149,22 @@ mod tests {
             let s = t % 86400;
             format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.5Z", s / 3600, s / 60 % 60, s % 60)
         };
-        docker.set("Plugin-PTP", ContainerFacts {
+        docker.set("Plugin-DANTE", ContainerFacts {
             exists: true, running: true, status: "running".into(), health: "healthy".into(),
             started_at: just_now(10), ..Default::default()
         });
-        launcher.register("ptp", "Plugin-PTP");
+        launcher.register("dante", "Plugin-DANTE");
         // The clock it inherited is long past the window.
-        launcher.plugins.get_mut("ptp").unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
+        launcher.plugins.get_mut("dante").unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
         assert!(launcher.reap_idle().is_empty(), "ten seconds up is not five minutes quiet");
         assert!(docker.stopped().is_empty());
 
         // Up longer than the window and quiet all along: stopped as before.
-        docker.set("Plugin-PTP", ContainerFacts {
+        docker.set("Plugin-DANTE", ContainerFacts {
             exists: true, running: true, status: "running".into(), health: "healthy".into(),
             started_at: just_now(900), ..Default::default()
         });
-        launcher.plugins.get_mut("ptp").unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
+        launcher.plugins.get_mut("dante").unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
         assert_eq!(launcher.reap_idle().len(), 1);
     }
 
@@ -182,6 +191,23 @@ mod tests {
         assert!(launcher.on_traffic_seen("dante", "late mDNS echo").is_none());
         assert!(!launcher.plugins.get("dante").unwrap().is_active);
         assert_eq!(docker.started().len(), 1);
+    }
+
+    /// always-on: never orphaned, never idle-reaped (rule book, Death step 5).
+    #[test]
+    fn an_always_on_plugin_is_neither_orphaned_nor_idled_out() {
+        let (mut launcher, docker) = fake_launcher(1, 60);
+        launcher.on_traffic_seen("ptp", "always on");
+        launcher.on_traffic_seen("avb", "always on, by MILAN's token");
+        assert!(launcher.plugins["milan"].is_active);
+        for s in ["ptp", "milan"] {
+            launcher.plugins.get_mut(s).unwrap().last_seen = Some(Instant::now() - Duration::from_secs(900));
+        }
+        assert!(launcher.reap_idle().is_empty());
+        assert!(launcher.on_source_death("ptp", "last clock gone").is_none());
+        assert!(launcher.on_source_death("avb", "last entity gone").is_none());
+        assert!(docker.stopped().is_empty() && docker.executed().is_empty());
+        assert!(launcher.plugins["ptp"].is_active && launcher.plugins["milan"].is_active);
     }
 
     #[test]

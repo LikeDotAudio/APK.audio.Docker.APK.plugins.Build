@@ -182,10 +182,22 @@ nothing on screen. It does now.
    container is **SIGKILLed and force-removed** (`kill -s KILL` then `rm -f -v`) —
    not stopped, not kept. It has nothing left to talk to. Idle is different: a
    plugin that has merely gone quiet past `APK_INACTIVITY_SECS` is still stopped
-   politely and kept on disk — except the listeners in `APK_ALWAYS_ON_PLUGINS`
-   (default `ptp,sap,osc,milan`, `launcher/always_on.rs`, kept raised by
-   `coordinator/tick/always_on.rs`), which nothing on the wire can raise again once
-   stopped, so the reaper never takes them. Each `/api/status` `plugins[]` row says
+   politely and kept on disk — except the always-on listeners (PTP, SAP, OSC,
+   Milan today), which nothing on the wire can raise again once stopped, so the
+   reaper never takes them and no death orphans them (kept raised by
+   `coordinator/tick/always_on.rs`).
+
+   **The launch table is declared, not listed** (ROAD-3437 step 3A,
+   `ENGINE/src/launcher/declared.rs`). Every plugin service in the compose tree
+   carries `audio.apk.raise` (`on-sighting` | `always-on` | `compose`) and
+   `audio.apk.serves` (its protocol tokens), equal to its own config.ini
+   `[token]` `raise`/`serves` — `.apk.scripts/check.sh raise-labels` holds the two
+   together. The engine reads them from its compose file and every file it
+   `include:`s (in the image: `/opt/apk/compose`, `APK_COMPOSE_PATH`); once a plugin
+   has run, the `raise`/`serves` of its retained `incoming/api` override the label.
+   `on-sighting` and `always-on` are supervised, `compose` is left alone. The key
+   is the compose service name (`milan`); a token that differs (`avb`) finds it
+   through `serves`. Each `/api/status` `plugins[]` row says
    `always_on`, so a reader (`.apk.scripts/smoke.py`) tells a parked on-demand plugin
    from an always-on one that is down.
 
@@ -254,7 +266,7 @@ sweep probes beyond the host's own interfaces' (which are derived, not listed).
 
 **Environment** (`ENGINE/src/boot/config.rs`): `MQTT_HOST` (default `127.0.0.1`), `MQTT_PORT` (1883),
 `APK_DISCOVERY_HTTP_PORT` (8120), `APK_DISCOVERY_INTERVAL_SECS` (30, the circling interval),
-`APK_INACTIVITY_SECS` (300, the idle reaper), `APK_ALWAYS_ON_PLUGINS` (`ptp,sap,osc,milan`, never reaped), `APK_PRESENCE_TTL_SECS` (120), `APK_PLUGIN_GRAVE_SECS` (60).
+`APK_INACTIVITY_SECS` (300, the idle reaper), `APK_COMPOSE_PATH` (the compose file whose labels are the launch table), `APK_PRESENCE_TTL_SECS` (120), `APK_PLUGIN_GRAVE_SECS` (60).
 
 **No presence for serial ports or USB devices.** The Serial tab and
 `/api/status` list them; nothing is written under `Discovery/serial_com/` or

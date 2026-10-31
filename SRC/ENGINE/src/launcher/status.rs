@@ -12,7 +12,7 @@ pub struct PluginStatusSnapshot {
     pub service_name: String,
     pub container_name: String,
     pub is_active: bool,
-    /// Kept raised every tick (`APK_ALWAYS_ON_PLUGINS`). Exited and `true`
+    /// Kept raised every tick (declared `always-on` — declared.rs). Exited and `true`
     /// is down; exited and `false` may be an on-demand plugin parked idle.
     pub always_on: bool,
     pub last_seen_secs_ago: Option<u64>,
@@ -32,7 +32,7 @@ pub struct PluginStatusSnapshot {
 impl Launcher {
     pub fn status_snapshot(&self) -> Vec<PluginStatusSnapshot> {
         let now = Instant::now();
-        let always_on = super::always_on_services();
+        let always_on = self.always_on();
         let mut list = Vec::new();
         for target in self.plugins.values() {
             let last_seen_secs_ago = target.last_seen.map(|t| now.duration_since(t).as_secs());
@@ -111,7 +111,8 @@ mod tests {
     #[test]
     fn the_row_says_whether_the_plugin_is_always_on() {
         let (launcher, _docker) = fake_launcher(300, 60);
-        let always = super::super::always_on_services();
+        let always = launcher.always_on();
+        assert!(always.contains(&"ptp".to_string()) && !always.contains(&"dante".to_string()));
         for row in launcher.status_snapshot() {
             assert_eq!(row.always_on, always.contains(&row.service_name), "{}", row.service_name);
         }

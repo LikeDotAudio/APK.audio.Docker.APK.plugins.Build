@@ -9,11 +9,13 @@ use super::events::{KickOutcome, LifecycleEvent};
 use super::registry::Launcher;
 
 impl Launcher {
-    /// Invoked whenever network traffic or a device is discovered for this service.
+    /// Invoked whenever network traffic or a device is discovered for this
+    /// service — named by its compose service or by a token it `serves`.
     pub fn on_traffic_seen(&mut self, service_name: &str, detail: &str) -> Option<LifecycleEvent> {
         let docker = Arc::clone(&self.docker);
         let compose_path = self.compose_path.clone();
-        let target = self.plugins.get_mut(service_name)?;
+        let service = self.resolve(service_name)?;
+        let target = self.plugins.get_mut(&service)?;
 
         target.last_seen = Some(Instant::now());
 
@@ -72,7 +74,7 @@ impl Launcher {
     pub fn kick(&mut self, service_name: &str) -> KickOutcome {
         let docker = Arc::clone(&self.docker);
         let compose_path = self.compose_path.clone();
-        let Some(target) = self.plugins.get_mut(service_name) else {
+        let Some(target) = self.resolve(service_name).and_then(|s| self.plugins.get_mut(&s)) else {
             return KickOutcome::Unknown;
         };
 
@@ -117,7 +119,7 @@ impl Launcher {
     /// plugin that could start itself by talking would make the grave period
     /// meaningless. Returns whether the timer moved.
     pub fn touch(&mut self, service_name: &str) -> bool {
-        match self.plugins.get_mut(service_name) {
+        match self.resolve(service_name).and_then(|s| self.plugins.get_mut(&s)) {
             Some(target) if target.is_active => {
                 target.last_seen = Some(Instant::now());
                 true
@@ -137,20 +139,20 @@ mod tests {
         let (mut launcher, docker) = fake_launcher(1, 60);
 
         let ev = launcher
-            .on_traffic_seen("ptp", "PTP packet from 192.168.1.5")
+            .on_traffic_seen("ravenna", "RAVENNA stream from 192.168.1.5")
             .expect("first sighting launches the plugin");
         assert_eq!(ev.action, "launched");
-        assert_eq!(docker.started(), vec!["Plugin-PTP".to_string()]);
+        assert_eq!(docker.started(), vec!["Plugin-RAVENNA".to_string()]);
 
         // Quiet, not dead: stopped with grace, and not force-removed.
-        launcher.plugins.get_mut("ptp").unwrap().last_seen =
+        launcher.plugins.get_mut("ravenna").unwrap().last_seen =
             Some(Instant::now() - Duration::from_secs(5));
         let stopped = launcher.reap_idle();
         assert_eq!(stopped.len(), 1);
         assert_eq!(stopped[0].action, "stopped");
-        assert_eq!(docker.stopped(), vec!["Plugin-PTP".to_string()]);
+        assert_eq!(docker.stopped(), vec!["Plugin-RAVENNA".to_string()]);
         assert!(docker.executed().is_empty(), "idle plugins are not executed");
-        assert!(!launcher.plugins.get("ptp").unwrap().is_active);
+        assert!(!launcher.plugins.get("ravenna").unwrap().is_active);
     }
 
     /// The Dante controller's own reports keep it from idling out, and can

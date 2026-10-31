@@ -7,7 +7,7 @@ use super::context::Ctx;
 use crate::launcher::{ContainerFacts, Docker, Launcher};
 use crate::reporter::Reporter;
 use crate::state::DiscoveryState;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Every plugin already up: excite adopts and touches nothing.
@@ -23,7 +23,7 @@ impl Docker for AllUp {
 
 pub(crate) fn ctx() -> (Ctx, rumqttc::Connection) {
     let (reporter, conn) = Reporter::new("127.0.0.1", 1);
-    let launcher = Launcher::with_docker(PathBuf::from("/nonexistent/docker-compose.yml"), 300, 30, Arc::new(AllUp));
+    let launcher = Launcher::with_docker(crate::launcher::fixture_compose(), 300, 30, Arc::new(AllUp));
     (
         Ctx {
             state: Arc::new(Mutex::new(DiscoveryState::new(8120, "127.0.0.1".into(), 1883, 30, 300, 60, "compose.yml".into()))),
