@@ -94,10 +94,11 @@ fn presence_identity_is_written_only_when_it_changes() {
     sighted(&mut s, &printer(), Some(DETAIL), T0);
     ticked(&mut s, T0 + 3_000);
 
-    // Identity leaves only: the `…/verified` proof (ROAD-3437) is its own,
-    // period-limited tick and is held by the tracker's verified_* tests.
+    // Identity leaves under the hunter's prefix only: the `…/verified` proof
+    // (ROAD-3437) and the `…/record` document (contracts 0.5.0) are the
+    // tracker's, held by its verified_* and record tests.
     let identity = |out: Vec<Publication>| -> Vec<Publication> {
-        out.into_iter().filter(|p| !p.topic.ends_with("/verified")).collect()
+        out.into_iter().filter(|p| !p.topic.ends_with("/verified") && !p.topic.ends_with("/record")).collect()
     };
     let again = identity(sighted(&mut s, &printer(), Some(DETAIL), T0 + 10_000));
     assert!(again.is_empty(), "an unchanged sighting writes nothing, got {again:?}");
@@ -136,4 +137,20 @@ fn presence_retire_relinks_the_row_and_keeps_its_identity() {
     let out = retired(&mut s, &by_name.device_id(), &by_mac);
     assert_eq!(leaf(&out, "presence_topic"), Some(link_of(&by_mac).as_str()), "{out:?}");
     assert!(leaf(&out, "model").is_none(), "identity did not change, so it is not rewritten");
+}
+
+/// The `…/record` beside the status: said once the read-back closes, silent
+/// while nothing changes, said again when the model does.
+#[test]
+fn the_record_follows_the_sighting_through_the_hunter() {
+    let mut s = connected_and_due();
+    sighted(&mut s, &printer(), Some(DETAIL), T0);
+    ticked(&mut s, T0 + 3_000);
+    let records = |out: Vec<Publication>| -> Vec<Publication> { out.into_iter().filter(|p| p.topic.ends_with("/record")).collect() };
+    let first = records(sighted(&mut s, &printer(), Some(DETAIL), T0 + 4_000));
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first[0].payload.contains("HL-L2405W series"));
+    assert!(records(sighted(&mut s, &printer(), Some(DETAIL), T0 + 5_000)).is_empty());
+    let renamed = printer().made_by("Brother", "HL-L2405W");
+    assert_eq!(records(sighted(&mut s, &renamed, Some(DETAIL), T0 + 6_000)).len(), 1);
 }

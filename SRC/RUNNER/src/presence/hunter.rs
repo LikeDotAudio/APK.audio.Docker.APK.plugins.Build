@@ -59,6 +59,11 @@ pub(super) fn sighted(s: &mut Shared, sighting: &Sighting, detail_topic: Option<
     // The proof beside it (ROAD-3437): restated at most every verify period.
     let token = s.token.clone();
     out.extend(s.tracker.verify(&sighting.device_id(), &token, now));
+    // And its identity (contracts 0.5.0): only when the record changed shape.
+    match s.tracker.record(sighting, now) {
+        Ok(p) => out.extend(p),
+        Err(e) => eprintln!("   ⚠️  [{}] {} has no record: {e}", s.token, sighting.address),
+    }
     if let (Some(detail), Ok(topic)) = (detail_topic, sighting.topic()) {
         s.orphans.remove(detail);
         let mut want = identity_of(sighting, detail);
