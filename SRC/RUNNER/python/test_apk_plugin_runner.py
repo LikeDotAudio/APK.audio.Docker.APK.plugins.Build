@@ -210,6 +210,55 @@ class TheSessionAnswersTheBus(unittest.TestCase):
         self.assertNotEqual(self.client.last(device), "-1")
 
 
+class ThePahoSessionIsCallbackApiTwo(unittest.TestCase):
+    """LOOSE-bluetooth-paho-v1: 2.x is asked for VERSION2, never the deprecated
+    VERSION1, and a VERSION2 connect (ReasonCode + properties) still drives
+    the session as 1.x's int rc does."""
+
+    def setUp(self):
+        try:
+            import paho.mqtt.client as mqtt
+        except ImportError:
+            self.skipTest("no paho on this host")
+        self.mqtt = mqtt
+
+    def test_the_client_is_version2_and_warns_of_nothing(self):
+        import warnings
+        if not hasattr(self.mqtt, "CallbackAPIVersion"):
+            self.skipTest("paho 1.x has a single callback API")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            client = runner.mqtt_client("apk-test-%d" % os.getpid())
+        self.assertEqual(client._callback_api_version, self.mqtt.CallbackAPIVersion.VERSION2)
+
+    def test_a_reason_code_or_an_int_says_whether_the_broker_refused(self):
+        self.assertFalse(runner.connect_failed(0))
+        self.assertTrue(runner.connect_failed(5))
+        if not hasattr(self.mqtt, "CallbackAPIVersion"):
+            return
+        from paho.mqtt.packettypes import PacketTypes
+        from paho.mqtt.reasoncodes import ReasonCode
+        self.assertFalse(runner.connect_failed(ReasonCode(PacketTypes.CONNACK, "Success")))
+        self.assertTrue(runner.connect_failed(ReasonCode(PacketTypes.CONNACK, "Not authorized")))
+
+    def test_a_version2_connect_publishes_config_like_a_version1_one(self):
+        if not hasattr(self.mqtt, "CallbackAPIVersion"):
+            self.skipTest("paho 1.x has a single callback API")
+        from paho.mqtt.packettypes import PacketTypes
+        from paho.mqtt.reasoncodes import ReasonCode
+        api = runner.apk_plugin_api.PluginApi("zz")
+        session = runner.Session("zz", runner.ini_to_json("[zz]\n"), "config.ini",
+                                 lambda d: "{}", api, [])
+        client = FakeClient()
+        session.client = client
+        session.on_connect(client, None, self.mqtt.ConnectFlags(False),
+                           ReasonCode(PacketTypes.CONNACK, "Not authorized"), None)
+        self.assertEqual(client.sent, [])
+        session.on_connect(client, None, self.mqtt.ConnectFlags(False),
+                           ReasonCode(PacketTypes.CONNACK, "Success"), None)
+        self.assertEqual(client.last("APK.audio/System/Protocols/zz/status"), "online")
+
+
 class TheWatchdogClocks(unittest.TestCase):
     def test_the_stalest_armed_clock_is_judged_and_unarmed_ones_are_not(self):
         self.assertEqual(runner.stalest([("browse", 995), ("control", 800), ("idle", 0)], 1000), ("control", 200))

@@ -364,23 +364,33 @@ def machine_name() -> Optional[str]:
 def mqtt_client(client_id: str):
     """A paho client on either API generation (Debian ships 1.6, pip 2.x).
 
-    The callbacks below are written to the VERSION1 signatures, which 2.x still
-    accepts when asked for by name.
+    LOOSE-bluetooth-paho-v1: on 2.x the client is asked for callback API
+    VERSION2 — VERSION1 is deprecated there, and a release that drops it would
+    raise here and leave a plugin silently standalone. 1.x has no
+    CallbackAPIVersion and speaks its only API. Every callback in the runner
+    and the plugins is written to fit both: `on_connect(client, userdata,
+    flags, rc, *rest)` (rc an int on 1.x, a ReasonCode on 2.x — read it with
+    `connect_failed`) and `on_message(client, userdata, message)`, the same in
+    both.
     """
-    import warnings
     import paho.mqtt.client as mqtt
-    try:
-        with warnings.catch_warnings():
-            # 2.x warns that VERSION1 is deprecated; it is the one both speak.
-            warnings.simplefilter("ignore", DeprecationWarning)
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, client_id=client_id)
-    except AttributeError:
+    version = getattr(mqtt, "CallbackAPIVersion", None)
+    if version is not None:
+        client = mqtt.Client(version.VERSION2, client_id=client_id)
+    else:
         client = mqtt.Client(client_id=client_id)
     pair = credentials()
     if pair:
         client.username_pw_set(*pair)
     client.reconnect_delay_set(min_delay=1, max_delay=30)
     return client
+
+
+def connect_failed(rc) -> bool:
+    """True when a CONNACK refused the session: rc is an int on paho 1.x, a
+    ReasonCode (with `is_failure`) on the 2.x VERSION2 API."""
+    failure = getattr(rc, "is_failure", None)
+    return bool(failure) if failure is not None else rc != 0
 
 
 def agent_client(token: str, name: str):
@@ -522,10 +532,10 @@ class Session:
     def publish_api(self) -> None:
         self.api.publish(self.client, **self.api_fields())
 
-    # -- the callbacks (paho VERSION1 signatures)
+    # -- the callbacks (signatures both paho 1.x and VERSION2 call)
 
     def on_connect(self, client, userdata, flags, rc, *rest):
-        if rc != 0:
+        if connect_failed(rc):
             print("⚠️  [%s] broker refused the session (rc=%s); paho retries" % (self.token, rc), file=sys.stderr)
             return
         # Every (re)connect: the broker may have lost its retained store, and a
