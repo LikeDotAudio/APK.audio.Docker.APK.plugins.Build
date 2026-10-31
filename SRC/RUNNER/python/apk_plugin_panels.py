@@ -32,8 +32,45 @@ import sys
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
-PANELS_TOPIC_ROOT = "APK.audio/System/Gui/Panels"
-MODULE_ROOT = "APK.audio/System/Protocols"
+def _contract_families():
+    """`apkaudio_contracts.families` when importable (the image, the monorepo),
+    else None — the SDK carries runner/ and not contracts/python, and a probe
+    must start either way (the rule apk_plugin_api.py states)."""
+    try:
+        from apkaudio_contracts import families
+        return families
+    except ImportError:
+        candidate = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                  *[".."] * 6, "contracts", "python"))
+        if os.path.isdir(candidate) and candidate not in sys.path:
+            sys.path.append(candidate)
+            try:
+                from apkaudio_contracts import families
+                return families
+            except ImportError:
+                pass
+    return None
+
+
+_FAMILIES = _contract_families()
+
+# The contract's guiPanels / protocols families when they are importable; the
+# same strings spelled out otherwise (test_apk_plugin_panels.py pins them to
+# the Rust contract either way).
+PANELS_TOPIC_ROOT = (_FAMILIES.topic("guiPanels", key="_").rsplit("/", 1)[0] if _FAMILIES
+                     else "APK.audio/System/Gui/Panels")
+MODULE_ROOT = (_FAMILIES.topic("protocols", proto="_", path=[]).rsplit("/", 1)[0] if _FAMILIES
+               else "APK.audio/System/Protocols")
+
+
+def panel_topic(key: str) -> str:
+    """`APK.audio/System/Gui/Panels/<key>` through the contract builder."""
+    if _FAMILIES:
+        try:
+            return _FAMILIES.topic("guiPanels", key=key)
+        except Exception:                                # noqa: BLE001 — never stop a hunter
+            pass
+    return "%s/%s" % (PANELS_TOPIC_ROOT, key)
 DEVICE_CONTROL_LEAF = "Control"
 # presence::ADOPT_GRACE in RUNNER/src/presence/mod.rs (the tests read it there).
 ADOPT_GRACE_S = 120
@@ -247,6 +284,11 @@ class Book:
         return bool(self.shapes)
 
     def device_root(self) -> str:
+        if _FAMILIES:
+            try:
+                return _FAMILIES.topic("protocols", proto=self.token, path=["Device"]) + "/"
+            except Exception:                            # noqa: BLE001 — a bad token is the plugin's bug
+                pass
         return "%s/%s/Device/" % (MODULE_ROOT, self.token)
 
     def filter(self) -> str:
@@ -321,7 +363,7 @@ class Book:
         return out
 
     def restate(self) -> List[Publication]:
-        return [("%s/%s" % (PANELS_TOPIC_ROOT, k), t) for k, t in sorted(self.ledger.items())]
+        return [(panel_topic(k), t) for k, t in sorted(self.ledger.items())]
 
     def _key_of(self, device: _Device) -> str:
         return sanitize_segment("%s-%s" % (self.token, "-".join(device.segments)))
@@ -329,7 +371,7 @@ class Book:
     def _clear(self, key: str) -> List[Publication]:
         ours = self.ledger.pop(key, None) is not None
         inherited = self.inherited.pop(key, None) is not None
-        return [("%s/%s" % (PANELS_TOPIC_ROOT, key), "")] if ours or inherited else []
+        return [(panel_topic(key), "")] if ours or inherited else []
 
     def _reconcile(self, base: str) -> List[Publication]:
         device = self.devices.get(base)
@@ -343,7 +385,7 @@ class Book:
             return []
         self.inherited.pop(key, None)
         self.ledger[key] = text
-        return [("%s/%s" % (PANELS_TOPIC_ROOT, key), text)]
+        return [(panel_topic(key), text)]
 
     def document(self, base: str, device: _Device, key: str) -> Dict[str, Any]:
         """The `present.rs` shape: `{key, folder, device, source, placements}`."""

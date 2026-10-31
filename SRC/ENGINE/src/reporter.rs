@@ -85,14 +85,15 @@ impl Presence {
 /// Where the counters live on the bus.
 static COUNTER_TOPIC: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| engine_topic("_Counter"));
 
-/// `APK.audio/Discovery/_engine/<leaf>` — the engine's own retained facts.
+/// `APK.audio/Discovery/_engine/<leaf>[/<path…>]` — the engine's own retained
+/// facts, the contract's `discoveryEngine` family (SDK audit BM-06). Every
+/// caller passes literals, so a refusal is a bug here.
 fn engine_topic(leaf: &str) -> String {
-    crate::bus_topics::presence_topic("_engine", leaf)
+    engine_path(leaf, &[])
 }
 
-/// `APK.audio/Discovery/<leaf>` — the engine's event topics (`_lifecycle`, `_death`).
-fn discovery_topic(leaf: &str) -> String {
-    format!("{}{leaf}", *crate::bus_topics::DISCOVERY)
+fn engine_path(leaf: &str, path: &[&str]) -> String {
+    apkaudio_contracts::topics::discovery_engine(leaf, path).unwrap_or_else(|e| panic!("engine topic literal: {e}"))
 }
 
 /// The leaf names under [`COUNTER_TOPIC`], in publish order.
@@ -189,7 +190,7 @@ impl Reporter {
     /// then be unable to say whether the device was up. Identity is the topic
     /// path, and the address belongs on the `System/Protocols/…` mirror.
     pub fn report_presence(&self, protocol: &str, device_id: &str, _ip: Option<&str>) {
-        self.set_presence(&crate::bus_topics::presence_topic(protocol, device_id), true);
+        self.set_presence(&crate::bus_topics::discovery_topic(protocol, device_id), true);
     }
 
     /// One retained publish (an empty payload is the erase).
@@ -329,7 +330,7 @@ impl Reporter {
 
     /// Publish plugin launch/stop lifecycle notification
     pub fn publish_lifecycle(&self, service: &str, container: &str, action: &str, reason: &str) {
-        let topic = discovery_topic("_lifecycle");
+        let topic = apkaudio_contracts::topics::discovery_lifecycle();
         let payload = json!({
             "service": service,
             "container": container,
@@ -357,7 +358,7 @@ impl Reporter {
     pub fn report_device(&self, device: &crate::scanner::DiscoveredDevice) {
         let device_id = presence_device_id(device);
         self.set_presence(
-            &crate::bus_topics::presence_topic(&device.protocol, &device_id),
+            &crate::bus_topics::discovery_topic(&device.protocol, &device_id),
             device.is_online,
         );
         // NOTHING under `System/Protocols/visa/Device/…`. That tree belongs to
@@ -390,7 +391,7 @@ impl Reporter {
         });
 
         let _ = self.client.try_publish(
-            discovery_topic("_death"),
+            apkaudio_contracts::topics::discovery_death(),
             QoS::AtLeastOnce,
             false,
             payload.to_string(),
@@ -449,7 +450,7 @@ impl Reporter {
     fn clear_retained_counters(&self) {
         let _ = self.client.try_publish(COUNTER_TOPIC.as_str(), QoS::AtLeastOnce, true, Vec::<u8>::new());
         for sub in COUNTER_FIELDS {
-            let _ = self.client.try_publish(format!("{}/{sub}", *COUNTER_TOPIC), QoS::AtLeastOnce, true, Vec::<u8>::new());
+            let _ = self.client.try_publish(engine_path("_Counter", &[sub]), QoS::AtLeastOnce, true, Vec::<u8>::new());
         }
     }
 
@@ -531,7 +532,7 @@ impl Reporter {
         ];
 
         for (sub, val) in fields {
-            let topic = format!("{base_topic}/{sub}");
+            let topic = engine_path("_Counter", &[sub]);
             let _ = self
                 .client
                 .try_publish(&topic, QoS::AtMostOnce, false, val);

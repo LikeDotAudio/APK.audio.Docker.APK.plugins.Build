@@ -91,16 +91,16 @@ fn transport() -> &'static Transport {
         // The runner's session constructor: credentials and a client id unique
         // per node and process (the id is also this engine's reply segment).
         // An inspect is a few KiB; a big one must not drop the connection.
-        let session = apk_plugin_runner::session::Session::new("discovery_engine", "docker")
+        let mut session = apk_plugin_runner::session::Session::new("discovery_engine", "docker")
             .to(&host, port)
             .keep_alive(Duration::from_secs(15))
             .max_packet(1 << 20);
+        if let Some(pair) = operator_credentials() {
+            session = session.credentials(Some(pair));
+        }
         let client_id = session.client_id().to_string();
         let mut opts = session.options();
         opts.set_clean_session(true);
-        if let Some((username, password)) = operator_credentials() {
-            opts.set_credentials(username, password);
-        }
         let (client, mut connection) = Client::new(opts, 64);
         let t: &'static Transport = Box::leak(Box::new(Transport {
             client,

@@ -25,6 +25,9 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 /// The plugin token — bus spelling, compose service and launcher key alike.
+/// PLUGIN.SERIAL_COM publishes it as its service's `audio.apk.launcher` label;
+/// `the_launcher_key_is_the_plugins_own_label` reads that label and fails when
+/// the two part (a const, because statics and `match` arms name it).
 pub const SERVICE: &str = "serial_com";
 
 /// One interface of a USB device — where the drivers actually bind.
@@ -404,6 +407,18 @@ pub fn start_watching<T: Send + 'static>(tx: Sender<T>, wrap: fn(SerialScan) -> 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_launcher_key_is_the_plugins_own_label() {
+        let compose = include_str!("../../members/PLUGIN.SERIAL_COM/../Docker/docker-compose.yml");
+        let label = compose
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("audio.apk.launcher:"))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .expect("PLUGIN.SERIAL_COM's compose names an audio.apk.launcher label");
+        assert_eq!(label, SERVICE);
+    }
+
     use super::*;
     use std::os::unix::fs::symlink;
 

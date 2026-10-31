@@ -58,7 +58,12 @@ class TheVectorsHold(unittest.TestCase):
 class TheConstantsAreTheRustOnes(unittest.TestCase):
     @unittest.skipIf(not os.path.isfile(PANELS_RS), "no RUNNER/src beside this tree (the image)")
     def test_root_and_grace(self):
-        self.assertIn('PANELS_TOPIC_ROOT: &str = "%s"' % panels.PANELS_TOPIC_ROOT, read(PANELS_RS))
+        self.assertIn("PANELS_TOPIC_ROOT: &str = apkaudio_contracts::topics::GUI_PANELS_ROOT", read(PANELS_RS))
+        topics_rs = next((p for p in (os.path.join(HERE, *[".."] * 6, "contracts", "rust", "src", "topics.rs"),
+                                      os.path.join(HERE, "..", "..", "contracts", "rust", "src", "topics.rs"))
+                          if os.path.isfile(p)), None)
+        if topics_rs:
+            self.assertIn('GUI_PANELS_ROOT: &str = "%s"' % panels.PANELS_TOPIC_ROOT, read(topics_rs))
         grace = re.search(r"ADOPT_GRACE: Duration = Duration::from_secs\((\d+)\)", read(PRESENCE_RS))
         self.assertEqual(int(grace.group(1)), panels.ADOPT_GRACE_S)
 

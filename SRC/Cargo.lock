@@ -179,6 +179,7 @@ dependencies = [
  "alsa 0.9.1",
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-ravenna",
  "cpal",
  "libc",
  "mdns-sd",
@@ -190,13 +191,12 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-aes70"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
  "nom",
  "pyo3",
- "rumqttc",
  "serde",
  "serde_json",
  "tokio",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-contracts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regress",
  "serde",
@@ -295,7 +295,7 @@ version = "0.1.0"
 
 [[package]]
 name = "apkaudio-machine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -313,15 +313,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "apkaudio-midi"
-version = "0.1.0"
+name = "apkaudio-mib"
+version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
- "crossbeam-channel",
+ "rumqttc",
+]
+
+[[package]]
+name = "apkaudio-midi"
+version = "0.2.0"
+dependencies = [
+ "apk-plugin-runner",
+ "apkaudio-contracts",
  "midir",
  "once_cell",
- "pyo3",
  "regex",
  "rumqttc",
  "serde",
@@ -412,14 +419,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkaudio-ocabin"
+version = "0.1.0"
+dependencies = [
+ "apkaudio-contracts",
+ "serde_json",
+]
+
+[[package]]
 name = "apkaudio-osc"
 version = "0.1.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
- "pyo3",
  "rosc",
- "rumqttc",
  "serde",
  "serde_json",
  "tokio",
@@ -452,22 +465,18 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-plugin-modules-esp32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "apkaudio-contracts",
- "serde",
- "serde_json",
- "tokio",
+ "apkaudio-ocabin",
 ]
 
 [[package]]
 name = "apkaudio-plugin-modules-network"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apkaudio-contracts",
- "serde",
+ "apkaudio-ocabin",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -479,6 +488,7 @@ dependencies = [
  "apkaudio-maclookup",
  "mdns-sd",
  "rumqttc",
+ "serde_json",
 ]
 
 [[package]]
@@ -488,21 +498,22 @@ dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
  "apkaudio-maclookup",
+ "apkaudio-ravenna",
  "libc",
- "parking_lot",
- "pyo3",
  "rumqttc",
+ "serde_json",
  "socket2 0.6.4",
 ]
 
 [[package]]
 name = "apkaudio-ravenna"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
  "mdns-sd",
  "rumqttc",
+ "serde",
 ]
 
 [[package]]
@@ -527,16 +538,6 @@ dependencies = [
  "libc",
  "rumqttc",
  "serde_json",
-]
-
-[[package]]
-name = "apkaudio-smpte2138"
-version = "0.1.0"
-dependencies = [
- "apkaudio-contracts",
- "prost",
- "prost-build",
- "pyo3",
 ]
 
 [[package]]
@@ -598,10 +599,8 @@ dependencies = [
  "apkaudio-bench",
  "apkaudio-contracts",
  "apkaudio-known-devices",
- "futures",
  "libc",
  "mdns-sd",
- "pyo3",
  "regex",
  "rumqttc",
  "serde",
@@ -617,6 +616,7 @@ dependencies = [
  "anyhow",
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-soundcard-to-webrtc",
  "audiopus",
  "bytes",
  "clap",
@@ -1148,15 +1148,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crossbeam-channel"
-version = "0.5.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
-dependencies = [
- "crossbeam-utils",
-]
-
-[[package]]
 name = "crossbeam-utils"
 version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1426,12 +1417,6 @@ name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
-
-[[package]]
-name = "fixedbitset"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 
 [[package]]
 name = "flate2"
@@ -1996,12 +1981,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "linux-raw-sys"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
-
-[[package]]
 name = "litemap"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2132,12 +2111,6 @@ dependencies = [
  "wasi",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "multimap"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "munge"
@@ -2427,16 +2400,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "petgraph"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c5cc86750666a3ed20bdaf5ca2a0344f9c67674cae0515bec2da16fbaa47db"
-dependencies = [
- "fixedbitset",
- "indexmap",
-]
-
-[[package]]
 name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2527,16 +2490,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prettyplease"
-version = "0.2.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
-dependencies = [
- "proc-macro2",
- "syn 2.0.118",
-]
-
-[[package]]
 name = "primeorder"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2574,27 +2527,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prost-build"
-version = "0.12.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22505a5c94da8e3b7c2996394d1c933236c4d743e81a410bcca4e6989fc066a4"
-dependencies = [
- "bytes",
- "heck 0.5.0",
- "itertools",
- "log",
- "multimap",
- "once_cell",
- "petgraph",
- "prettyplease",
- "prost",
- "prost-types",
- "regex",
- "syn 2.0.118",
- "tempfile",
-]
-
-[[package]]
 name = "prost-derive"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2605,15 +2537,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
-]
-
-[[package]]
-name = "prost-types"
-version = "0.12.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9091c90b0a32608e984ff2fa4091273cbdd755d54935c51d520887f4a1dbd5b0"
-dependencies = [
- "prost",
 ]
 
 [[package]]
@@ -2996,19 +2919,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
 dependencies = [
  "nom",
-]
-
-[[package]]
-name = "rustix"
-version = "1.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
-dependencies = [
- "bitflags 2.13.0",
- "errno",
- "libc",
- "linux-raw-sys",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3480,19 +3390,6 @@ name = "target-lexicon"
 version = "0.12.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
-
-[[package]]
-name = "tempfile"
-version = "3.27.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
-dependencies = [
- "fastrand",
- "getrandom 0.4.3",
- "once_cell",
- "rustix",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "thiserror"

@@ -61,6 +61,9 @@ pub struct Session {
     max_packet: Option<usize>,
     will: Option<LastWill>,
     client_id: String,
+    /// `None` = `broker_auth::credentials()`; `Some(None)` = anonymous;
+    /// `Some(Some(pair))` = this identity.
+    credentials: Option<Option<(String, String)>>,
 }
 
 impl Session {
@@ -78,6 +81,7 @@ impl Session {
             max_packet: None,
             will: None,
             client_id: client_id(token, role),
+            credentials: None,
         }
     }
 
@@ -127,6 +131,14 @@ impl Session {
         self
     }
 
+    /// A second identity instead of `broker_auth::credentials()` — an
+    /// ACL-scoped agent (PLUGIN.MACHINE's ear as `apkaudio-machine`, the
+    /// engine's DockTor transport). `None` connects anonymously.
+    pub fn credentials(mut self, pair: Option<(String, String)>) -> Self {
+        self.credentials = Some(pair);
+        self
+    }
+
     pub fn client_id(&self) -> &str {
         &self.client_id
     }
@@ -144,7 +156,11 @@ impl Session {
         if let Some(bytes) = self.max_packet {
             options.set_max_packet_size(bytes, bytes);
         }
-        if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
+        let pair = match &self.credentials {
+            Some(chosen) => chosen.clone(),
+            None => apkaudio_contracts::broker_auth::credentials(),
+        };
+        if let Some((username, password)) = pair {
             options.set_credentials(username, password);
         }
         if let Some(will) = &self.will {
@@ -273,6 +289,9 @@ mod tests {
         assert!(will.retain);
         assert_eq!(o.client_id(), s.client_id());
         assert_eq!(s.label(), "ptp:agent");
+        let ear = Session::new("machine", "ear").credentials(Some(("apkaudio-machine".into(), "pw".into()))).options();
+        assert_eq!(ear.credentials(), Some(("apkaudio-machine".to_string(), "pw".to_string())));
+        assert_eq!(Session::new("a", "b").credentials(None).options().credentials(), None);
         let fixed = Session::new("x", "y").with_client_id("exact");
         assert_eq!(fixed.options().client_id(), "exact");
     }

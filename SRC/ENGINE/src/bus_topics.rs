@@ -55,6 +55,17 @@ pub fn presence_wildcard(proto: &str) -> String {
     topics::discovery_wildcard(Some(proto)).unwrap_or_else(|e| panic!("engine topic literal: {e}"))
 }
 
+/// `APK.audio/Discovery/<proto>/<deviceId>` through `topics::discovery` (SDK
+/// audit BM-06), for what the engine itself announces. An id the contract
+/// refuses is logged and still published at [`presence_topic`], so a device
+/// is never silently dropped; `identity::device_id_for` makes valid ones.
+pub fn discovery_topic(proto: &str, device_id: &str) -> String {
+    topics::discovery(proto, device_id).unwrap_or_else(|e| {
+        eprintln!("⚠️  [discovery] {e}; publishing presence under the raw id");
+        presence_topic(proto, device_id)
+    })
+}
+
 /// `APK.audio/Discovery/<proto>/<id>` with no validation of `id` — for the
 /// patrol and the graveyard, which erase what a plugin wrote whatever it
 /// wrote (an id that `topics::discovery` would refuse must still be erasable).
@@ -85,6 +96,7 @@ mod tests {
         assert_eq!(presence_prefix("ravenna"), "APK.audio/Discovery/ravenna/");
         assert_eq!(presence_wildcard("midi"), "APK.audio/Discovery/midi/+");
         assert_eq!(presence_topic("sap", "sap:1.2.3.4"), "APK.audio/Discovery/sap/sap:1.2.3.4");
+        assert_eq!(discovery_topic("sap", "sap:1.2.3.4"), "APK.audio/Discovery/sap/sap:1.2.3.4");
         assert_eq!(*ALL_MODULE_API, "APK.audio/System/Protocols/+/incoming/api");
     }
 }

@@ -26,11 +26,12 @@
 # ---------- build ----------
 FROM rust:1.94-bookworm AS build
 
-# midir and cpal want ALSA headers; smpte2138's prost-build wants protoc;
-# audiopus (soundcard-in/out) links libopus rather than compiling it with cmake.
+# midir and cpal want ALSA headers; audiopus (soundcard-in/out) links libopus
+# rather than compiling it with cmake. No protoc: its one user, LIB.SMPTE2138's
+# prost-build, left the workspace (audit 2026-10-30; nothing linked it).
 # jq reads `cargo metadata` below, to know which binaries SHOULD have been built.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libasound2-dev pkg-config protobuf-compiler libopus-dev jq \
+        libasound2-dev pkg-config libopus-dev jq \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -123,8 +124,12 @@ RUN mkdir -p /bench \
 FROM debian:bookworm-slim AS plugins
 
 # libcap2-bin only long enough to set the two file capabilities below.
+# snmp (net-snmp's snmpget / snmpwalk / snmpset): apk-snmp (PLUGIN.SNMP) shells
+# out to them for its live GET/WALK/SET — the one plugin that WRITES a switch,
+# which the read-only BER client in apkaudio-trendnet cannot. It used to carry
+# its own image for this alone (LOOSE-sdk-plugin-snmp).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libasound2 libopus0 ca-certificates libcap2-bin \
+        libasound2 libopus0 ca-certificates libcap2-bin snmp \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/ /usr/local/bin/
@@ -164,7 +169,8 @@ RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
 # aes67/ likewise for `aes67-state`, where PLUGIN.AES67 saves its settings.
 # (No gate/ any more: the engine asks DockTor over the bus for Docker, and
 # DockTor keeps the inspects — LOOSE-documentation-philosophy-dockers-goldenrule.)
-RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 \
+# snmp/ likewise for `snmp-state`, where PLUGIN.SNMP keeps its push log.
+RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 /var/lib/apkaudio/snmp \
  && chown -R 1000:1000 /var/lib/apkaudio
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 
@@ -174,6 +180,11 @@ ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 # captures and datasheets. Picked in the build stage, which already holds it.
 COPY --from=bench /bench/ /opt/apk/Instruments/
 ENV APK_INSTRUMENTS_DIR=/opt/apk/Instruments
+
+# THE MIBs apk-snmp BUILDS ITS UI FROM (`mib_file` in PLUGIN.SNMP's config.ini).
+# The TEG-240WS fixture is the first; a bench fronting another switch mounts
+# its .mib and names it with APK_PLUGIN_CONFIG.
+COPY ["PODS/POD.THICK/PLUGINS/PLUGIN.SNMP/SRC/tests/fixtures/", "/opt/apk/mib/"]
 
 USER 1000:1000
 WORKDIR /var/lib/apkaudio
