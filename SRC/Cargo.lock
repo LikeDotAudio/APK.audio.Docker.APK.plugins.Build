@@ -243,11 +243,12 @@ dependencies = [
  "prost",
  "rumqttc",
  "rustls 0.23.41",
+ "ureq",
 ]
 
 [[package]]
 name = "apkaudio-contracts"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "regress",
  "serde",
