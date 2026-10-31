@@ -54,20 +54,40 @@ const ENRICH_ONLY: [&str; 3] = ["ping", "nic", "dnssd"];
 /// Devices a media stream is cast to: one input each.
 const MEDIA_SINKS: [&str; 4] = ["chromecast", "appletv", "airplay", "googlecast"];
 
-/// A record's name as a person would say it: its notes when they are a name,
-/// else its id without the protocol and `.local`, else make and model.
-fn record_name(proto: &str, device_id: &str, notes: &str, make: &str, model: &str) -> String {
-    let n = notes.trim();
-    if !n.is_empty() && !n.starts_with("reachable at") && n.len() <= 60 {
-        return n.to_string();
-    }
-    let tail = device_id.strip_prefix(&format!("{proto}:")).unwrap_or(device_id);
-    let tail = tail.trim_end_matches(".local").replace(['-', '_'], " ");
-    let uuidish = tail.chars().filter(|c| c.is_ascii_hexdigit()).count() >= 24;
-    if !tail.is_empty() && !uuidish {
-        return tail;
-    }
-    format!("{make} {model}").trim().to_string()
+/// A record's name as a person would say it, or None when it carries none.
+/// Per protocol where the protocol says where the name lives; then a device
+/// that says its own name first (`PS5-760 at 44.44.44.166`); then make and
+/// model; then the id, when the id is a word rather than a serial.
+fn record_name(proto: &str, device_id: &str, notes: &str, make: &str, model: &str) -> Option<String> {
+    let make = match make.trim() { "-" => "", m => m };
+    let model = model.split_whitespace().collect::<Vec<_>>().join(" ");
+    let notes = notes.trim();
+    let tail = device_id.strip_prefix(&format!("{proto}:")).unwrap_or(device_id).trim_end_matches(".local");
+    let serialish = |s: &str| s.chars().filter(|c| c.is_ascii_hexdigit()).count() >= 12 && !s.contains(' ');
+    let word = |s: &str| (!s.is_empty() && !serialish(s)).then(|| s.replace(['-', '_'], " "));
+    let own = match proto {
+        // A cast device's notes are the friendly name its owner gave it.
+        "chromecast" | "googlecast" => (!notes.is_empty()).then(|| notes.to_string()),
+        // Apple's id is the name it advertises (`Living-Room.local`).
+        "appletv" | "airplay" => word(tail),
+        // A MIDI model is `client:port <client>:<port>`; the port is the name.
+        "midi" => model.split(':').nth(1).map(|p| match p.trim().rsplit_once(' ') {
+            Some((name, n)) if n.chars().all(|c| c.is_ascii_digit()) => name.to_string(),
+            _ => p.trim().to_string(),
+        }),
+        _ => None,
+    };
+    own.filter(|n| !n.is_empty())
+        .or_else(|| notes.split_once(" at ").map(|(n, _)| n.trim()).filter(|n| !n.is_empty() && !n.contains(' ')).map(str::to_string))
+        .or_else(|| {
+            let mm = if make.is_empty() || model.to_lowercase().contains(&make.to_lowercase()) || make.len() > 12 {
+                model.clone()
+            } else {
+                format!("{make} {model}")
+            };
+            (!mm.trim().is_empty()).then(|| mm.trim().to_string())
+        })
+        .or_else(|| word(tail))
 }
 
 fn lower(s: &str) -> String {
@@ -103,6 +123,10 @@ struct Draft {
     inputs: Vec<Value>,
     control: Option<String>,
     last_seen: u64,
+    /// How sure the name is: 0 an address (or nothing), 1 ping/NIC/dnssd,
+    /// 2 a roster hostname, 3 the device's own identity (Dante, a VISA *IDN?,
+    /// a plugin's record). A name is only ever replaced by a surer one.
+    name_rank: u8,
 }
 
 impl Draft {
@@ -200,6 +224,7 @@ impl DiscoveryState {
                     &["Device", &apkaudio_contracts::topics::sanitize_segment(&e.name), "Control"],
                 )),
                 last_seen: fresh,
+                name_rank: 3,
             });
         }
 
@@ -215,6 +240,7 @@ impl DiscoveryState {
                 continue;
             }
             let mut draft = Draft {
+                name_rank: if d.identity.is_some() { 3 } else if d.name.parse::<std::net::IpAddr>().is_ok() { 0 } else { 2 },
                 name: d.name.clone(),
                 make: d.vendor.clone().unwrap_or_default(),
                 mac: mac.clone(),
@@ -314,6 +340,7 @@ impl DiscoveryState {
                     wires: ["aes67".to_string()].into_iter().collect(),
                     outputs: vec![output],
                     last_seen: s["last_seen"].as_u64().unwrap_or(now),
+                    name_rank: 1,
                     ..Draft::default()
                 }),
             }
@@ -353,6 +380,7 @@ impl DiscoveryState {
             let serial = rec.serial.clone().unwrap_or_default();
             let mac = mac_of(Some(&serial));
             let name = record_name(&proto, rec.device_id.as_str(), &notes, &rec.make, &rec.model);
+            let make = if rec.make.trim() == "-" { String::new() } else { rec.make.trim().to_string() };
             let at = drafts.iter().position(|d| {
                 mac.is_some() && d.mac == mac
                     || addrs.iter().any(|a| lower(&d.address) == *a || host_stem(&d.name) == host_stem(a))
@@ -366,21 +394,25 @@ impl DiscoveryState {
                     drafts.push(Draft {
                         id: mac.as_ref().map(|m| format!("mac:{m}")).unwrap_or_else(|| rec.device_id.to_string()),
                         address: addrs.first().cloned().unwrap_or_default(),
+                        name: addrs.first().cloned().unwrap_or_default(),
                         last_seen: now,
                         ..Draft::default()
                     });
                     drafts.last_mut().expect("just pushed")
                 }
             };
-            // Named by the record when the device has no name of its own (the
-            // roster's IP), or when an identifying record — not ping, NIC or
-            // dnssd — speaks for a device nothing has given a make yet.
-            let unnamed = d.name.is_empty() || d.name.parse::<std::net::IpAddr>().is_ok();
-            if unnamed || (!ENRICH_ONLY.contains(&proto.as_str()) && d.make.is_empty()) {
-                d.name = name.clone();
+            // A name only ever gives way to a surer one (see Draft::name_rank):
+            // the device's own record beats a roster hostname, which beats what
+            // ping, a NIC neighbour or dnssd happened to say.
+            let rank = if ENRICH_ONLY.contains(&proto.as_str()) { 1 } else { 3 };
+            if let Some(n) = &name {
+                if rank > d.name_rank {
+                    d.name = n.clone();
+                    d.name_rank = rank;
+                }
             }
-            if d.make.is_empty() { d.make = rec.make.clone(); }
-            if d.model.is_empty() { d.model = rec.model.clone(); }
+            if d.make.is_empty() { d.make = make.clone(); }
+            if d.model.is_empty() { d.model = rec.model.split_whitespace().collect::<Vec<_>>().join(" "); }
             // The record's own serial is the one its panel carries (device.serial);
             // a MAC stays in `mac`, where it already is.
             if !serial.is_empty() && mac.is_none() { d.serial = serial.clone(); }
@@ -554,6 +586,20 @@ mod tests {
         assert!(st.setup_json(now_secs()).iter().any(|d| d["id"] == id));
         crate::state::wires::reported::test_feed::withdraw(&mut st, "chromecast", id);
         assert!(!st.setup_json(now_secs()).iter().any(|d| d["id"] == id));
+    }
+
+    /// The names the bench's own records carry (measured 2026-10-31) — not the
+    /// sentences in their notes.
+    #[test]
+    fn records_are_named_as_a_person_would_say_them() {
+        use super::record_name as n;
+        assert_eq!(n("snmp", "snmp:00:14:d1:1e:a0:5f", "answers SNMP at 44.44.44.161", "", "TEG-240WS                                3.02.03").as_deref(), Some("TEG-240WS 3.02.03"));
+        assert_eq!(n("playstation", "playstation:b4:1f:4d:47:7c:99", "PS5-760 at 44.44.44.166, on", "Sony Interactive Entertainment Inc.", "PlayStation 5").as_deref(), Some("PS5-760"));
+        assert_eq!(n("midi", "midi:Midi-Through:Midi-Through-Port-0-14:0", "MIDI input and output port", "-", "Midi Through:Midi Through Port-0 14:0").as_deref(), Some("Midi Through Port-0"));
+        assert_eq!(n("appletv", "appletv:Living-Room.local", "reachable at 44.44.44.152", "Apple", "Apple TV HD (4th gen)").as_deref(), Some("Living Room"));
+        assert_eq!(n("chromecast", "chromecast:9ea09f3e-b810-4113-87ad-c9c7d3764d3a", "Basement TV And Tannoys", "Google", "Google Cast Group").as_deref(), Some("Basement TV And Tannoys"));
+        assert_eq!(n("printer", "printer:e3248000-80ce-11db-8000-44fa66e42fbf", "Brother HL-L2405W", "Brother", "HL-L2405W").as_deref(), Some("Brother HL-L2405W"));
+        assert_eq!(n("nic", "nic:b4-1f-4d-47-7c-99", "on enp12s0", "", "").as_deref(), None, "a NIC neighbour's notes are not a name");
     }
 
     /// An instrument is a device with a reading, named by its contract id.
