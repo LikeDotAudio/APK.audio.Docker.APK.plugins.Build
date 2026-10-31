@@ -6,7 +6,7 @@
 //! of ping, VISA, MIDI, RAVENNA and PTP that reads it takes it; Dante last.
 
 use crate::DiscoveryMsg;
-use crate::{capture, dante, midi_bus, ping, ptp_bus, ravenna_bus, visa_bus};
+use crate::{capture, dante, hardware_bus, midi_bus, ping, ptp_bus, ravenna_bus, visa_bus};
 use std::sync::mpsc::Sender;
 
 pub(crate) fn route(p: &rumqttc::Publish, bus_tx: &Sender<DiscoveryMsg>) {
@@ -21,6 +21,10 @@ pub(crate) fn route(p: &rumqttc::Publish, bus_tx: &Sender<DiscoveryMsg>) {
     }
     if let Some(msg) = visa_bus::classify(&p.topic, &p.payload) {
         let _ = bus_tx.send(DiscoveryMsg::VisaBus(msg));
+        return;
+    }
+    if let Some(leaf) = hardware_bus::classify(&p.topic, &p.payload) {
+        let _ = bus_tx.send(DiscoveryMsg::HardwareBus(leaf));
         return;
     }
     if let Some(msg) = midi_bus::classify(&p.topic, &p.payload) {

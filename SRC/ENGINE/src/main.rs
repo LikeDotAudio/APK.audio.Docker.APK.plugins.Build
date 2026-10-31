@@ -19,6 +19,7 @@ mod sap;
 mod serial;
 mod visa_bus;
 mod midi_bus;
+mod hardware_bus;
 mod ravenna_bus;
 mod ptp_bus;
 mod capture;

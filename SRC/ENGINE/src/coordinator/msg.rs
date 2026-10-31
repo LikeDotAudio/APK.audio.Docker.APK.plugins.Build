@@ -6,7 +6,7 @@ use crate::mdns::MdnsDiscovered;
 use crate::ptp::PtpDiscovered;
 use crate::sap::SapDiscovered;
 use crate::scanner::ScannerEvent;
-use crate::{dante, midi_bus, ping, ptp_bus, ravenna_bus, serial, visa_bus};
+use crate::{dante, hardware_bus, midi_bus, ping, ptp_bus, ravenna_bus, serial, visa_bus};
 
 #[derive(Debug)]
 pub enum DiscoveryMsg {
@@ -22,6 +22,8 @@ pub enum DiscoveryMsg {
     VisaBus(visa_bus::VisaBusMsg),
     /// Read back off the bus: a MIDI port attribute or presence document.
     MidiBus(midi_bus::MidiBusMsg),
+    /// Read back off the bus: one field of a NIC, Wi-Fi or Bluetooth thing.
+    HardwareBus(hardware_bus::HardwareLeaf),
     /// Read back off the bus: a RAVENNA stream field or presence document.
     RavennaBus(ravenna_bus::RavennaBusMsg),
     /// Read back off the bus: one attribute of a clock Plugin-PTP heard.

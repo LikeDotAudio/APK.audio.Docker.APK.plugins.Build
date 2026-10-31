@@ -9,7 +9,7 @@ use crate::launcher::PluginStatusSnapshot;
 use crate::net_utils::{list_host_ips, read_arp_macs};
 use crate::scanner::{parse_arp_table, DiscoveredDevice};
 use crate::state::{
-    now_secs, DeathRecord, DiscoveryEventEntry, MdnsServiceEntry, MidiPortEntry, PingHostEntry, PtpClockEntry,
+    now_secs, DeathRecord, DiscoveryEventEntry, HardwareEntry, MdnsServiceEntry, MidiPortEntry, PingHostEntry, PtpClockEntry,
     RavennaStreamEntry, SapSessionEntry, SerialPortEntry, UsbDeviceEntry,
 };
 
@@ -52,6 +52,9 @@ pub struct DiscoveryState {
     pub midi_ports: BTreeMap<String, MidiPortEntry>,
     /// Plugin-MIDI's presence documents, keyed by topic. They outlive the port.
     pub midi_presence: BTreeMap<String, serde_json::Value>,
+    /// ── NETWORK CARDS, WI-FI AND BLUETOOTH, READ OFF THE BUS (`hardware_bus.rs`),
+    /// keyed (proto, family, key). Unretained and restated: `last_seen` is the liveness.
+    pub hardware: BTreeMap<(String, String, String), HardwareEntry>,
     /// ── RAVENNA STREAMS, READ OFF THE BUS (`ravenna_bus.rs`), keyed `{host}/{stream}`.
     /// Unretained and restated every 30 s: `last_seen` is the liveness.
     pub ravenna_streams: BTreeMap<String, RavennaStreamEntry>,
@@ -150,6 +153,7 @@ impl DiscoveryState {
             serial_last_scan: None,
             midi_ports: BTreeMap::new(),
             midi_presence: BTreeMap::new(),
+            hardware: BTreeMap::new(),
             ravenna_streams: BTreeMap::new(),
             ravenna_host_presence: BTreeMap::new(),
             ravenna_presence: BTreeMap::new(),

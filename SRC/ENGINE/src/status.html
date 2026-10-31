@@ -1072,6 +1072,21 @@
         <span>🎹 MIDI</span>
         <span class="tab-count" id="count-badge-midi">0</span>
       </button>
+      <!-- THIS MACHINE'S NETWORK CARDS, WI-FI AND BLUETOOTH, as Plugin-NIC,
+           Plugin-WIFI and Plugin-BLUETOOTH describe them on the bus
+           (hardware_bus.rs): what is there, what is connected, MAC and IP. -->
+      <button class="tab-btn" onclick="switchTab('tab-nic')">
+        <span>🖧 Network</span>
+        <span class="tab-count" id="count-badge-nic">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-wifi')">
+        <span>📶 Wi-Fi</span>
+        <span class="tab-count" id="count-badge-wifi">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('tab-bluetooth')">
+        <span>🦷 Bluetooth</span>
+        <span class="tab-count" id="count-badge-bluetooth">0</span>
+      </button>
       <!-- DANTE IS NOT A FOURTH LISTENER. The three tabs before it are wires
            the engine hears itself; this one is what the Dante CONTROLLER
            (Plugin-DANTE) found by talking to each box over ARC and published
@@ -1703,6 +1718,79 @@
       </div>
     </div>
 
+    <!-- Tab: nic (read back off the bus, hardware_bus.rs) -->
+    <div id="tab-nic" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine&#39;s network cards as <code>apk-nic</code> (container <code>Plugin-NIC</code>) restates them at <code>APK.audio/System/Protocols/nic/Device/…</code>: every interface with its MAC, IPs, link and counters; every neighbour it has an ARP/NDP entry for; and the switch port at the far end of each cable, from LLDP/CDP. A row leaves when the plugin stops restating it.
+        <span id="nic-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Interfaces</h3>
+      <div class="table-container">
+        <table>
+          <thead id="nic-interfaces-head"></thead>
+          <tbody id="nic-interfaces-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Connected Neighbours</h3>
+      <div class="table-container">
+        <table>
+          <thead id="nic-neighbors-head"></thead>
+          <tbody id="nic-neighbors-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Link Partners (LLDP / CDP)</h3>
+      <div class="table-container">
+        <table>
+          <thead id="nic-partners-head"></thead>
+          <tbody id="nic-partners-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: wifi (read back off the bus, hardware_bus.rs) -->
+    <div id="tab-wifi" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine&#39;s Wi-Fi radios and every access point they hear, as <code>apk-wifi</code> (container <code>Plugin-WIFI</code>) restates them from nl80211 at <code>APK.audio/System/Protocols/wifi/…</code>.
+        <span id="wifi-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Radios</h3>
+      <div class="table-container">
+        <table>
+          <thead id="wifi-radios-head"></thead>
+          <tbody id="wifi-radios-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Networks Heard</h3>
+      <div class="table-container">
+        <table>
+          <thead id="wifi-networks-head"></thead>
+          <tbody id="wifi-networks-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: bluetooth (read back off the bus, hardware_bus.rs) -->
+    <div id="tab-bluetooth" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) restates them from the kernel and BlueZ at <code>APK.audio/System/Protocols/bluetooth/…</code>. A peer is shown only while it is actually heard.
+        <span id="bluetooth-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Controllers</h3>
+      <div class="table-container">
+        <table>
+          <thead id="bluetooth-controllers-head"></thead>
+          <tbody id="bluetooth-controllers-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Devices Heard</h3>
+      <div class="table-container">
+        <table>
+          <thead id="bluetooth-peers-head"></thead>
+          <tbody id="bluetooth-peers-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- Tab: Dante (read back off the bus) -->
     <div id="tab-dante" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
@@ -2293,6 +2381,10 @@
         `${stats.serial_ports || 0}/${stats.usb_devices || 0}`;
       document.getElementById('count-badge-dante').textContent = stats.dante_devices || 0;
       document.getElementById('count-badge-midi').textContent = stats.midi_ports || 0;
+      const hw = stats.hardware || {};
+      document.getElementById('count-badge-nic').textContent = `${hw.nic_interfaces || 0}/${hw.nic_neighbors || 0}`;
+      document.getElementById('count-badge-wifi').textContent = `${hw.wifi_radios || 0}/${hw.wifi_networks || 0}`;
+      document.getElementById('count-badge-bluetooth').textContent = `${hw.bluetooth_controllers || 0}/${hw.bluetooth_peers || 0}`;
       document.getElementById('count-badge-events').textContent = (data.events || []).length;
       document.getElementById('count-badge-deaths').textContent = (data.deaths || []).length;
 
@@ -2324,6 +2416,7 @@
       renderSerial(data.serial);
       renderDante(data.dante);
       renderMidi(data.midi, data.plugins);
+      renderHardware(data.hardware, data.plugins);
       renderRavenna(data.ravenna, data.plugins);
       renderSdpKnown(data.ptp_referenced, data.sdp_sessions, data.ptp_clocks, data.sap_sessions);
       renderBusTargets(data.what_looking_for ? data.what_looking_for.bus_subscriptions : []);
@@ -3514,6 +3607,53 @@
     /* MIDI: the ports Plugin-MIDI attached, each joined to its presence
        document (ISO stamps, not epoch seconds), then the presence documents
        no current port claims — ports that were here and left. */
+    /* NETWORK, WI-FI, BLUETOOTH: what Plugin-NIC, Plugin-WIFI and
+       Plugin-BLUETOOTH restate on the bus (`hardware` in /api/status). Every
+       row is a flat field map; the columns below are the ones worth a glance,
+       and the last cell opens every field the plugin said. */
+    const HARDWARE_TABLES = [
+      ['nic', 'interfaces', 'nic-interfaces', [['name','Interface'],['role','Role'],['mac','MAC'],['ipv4','IPv4'],['ipv6','IPv6'],['gateway4','Gateway'],['operstate','State'],['speed','Speed'],['driver','Driver'],['neighbours','Neighbours'],['partner_system','Switch'],['partner_port','Port']]],
+      ['nic', 'neighbors', 'nic-neighbors', [['mac','MAC'],['ips','IP'],['name','Name'],['interface','Via'],['state','State'],['gateway','Gateway']]],
+      ['nic', 'partners', 'nic-partners', [['name','System'],['port_id','Port'],['port_description','Port Description'],['protocol','Protocol'],['management','Management'],['vlan','VLAN'],['interface','Our Interface'],['chassis_id','Chassis']]],
+      ['wifi', 'radios', 'wifi-radios', [['name','Radio'],['interface','Interface'],['mac','MAC'],['status','Status'],['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['signal_dbm','Signal dBm'],['driver','Driver'],['networks_heard','Heard']]],
+      ['wifi', 'networks', 'wifi-networks', [['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['signal_dbm','Signal dBm'],['quality_pct','Quality %'],['security','Security'],['standards','Standards'],['oui','OUI'],['heard_by','Heard By']]],
+      ['bluetooth', 'controllers', 'bluetooth-controllers', [['adapter','Adapter'],['name','Name'],['address','Address'],['status','Status'],['powered','Powered'],['discovering','Discovering'],['bus','Bus'],['bluez','BlueZ'],['peers','Peers'],['errors','Errors']]],
+      ['bluetooth', 'peers', 'bluetooth-peers', [['name','Name'],['address','Address'],['address_type','Type'],['rssi','RSSI'],['icon','Kind'],['manufacturer','Manufacturer Data'],['paired','Paired'],['connected','Connected'],['source','Heard Via'],['adapter','Adapter']]],
+    ];
+    const HARDWARE_PLUGIN = { nic: 'Plugin-NIC', wifi: 'Plugin-WIFI', bluetooth: 'Plugin-BLUETOOTH' };
+
+    function renderHardware(hardware, plugins) {
+      hardware = hardware || {};
+      for (const proto of Object.keys(HARDWARE_PLUGIN)) {
+        const line = document.getElementById(`${proto}-plugin-line`);
+        const plugin = (plugins || []).find(p => p.service_name === proto);
+        if (line) line.innerHTML = plugin
+          ? ` ${HARDWARE_PLUGIN[proto]} is <strong>${plugin.is_active ? 'running' : 'stopped'}</strong>.`
+          : '';
+      }
+      for (const [proto, family, id, cols] of HARDWARE_TABLES) {
+        const head = document.getElementById(`${id}-head`);
+        const body = document.getElementById(`${id}-body`);
+        if (!head || !body) continue;
+        head.innerHTML = `<tr>${cols.map(([, label]) => `<th>${escapeHtmlSafe(label)}</th>`).join('')}<th>Seen</th><th>All</th></tr>`;
+        const rows = ((hardware[proto] || {})[family] || []).slice()
+          .sort((a, b) => String(a[cols[0][0]] || a.key).localeCompare(String(b[cols[0][0]] || b.key)));
+        if (!rows.length) {
+          body.innerHTML = `<tr><td colspan="${cols.length + 2}" class="empty-state">${HARDWARE_PLUGIN[proto]} has not described any yet.</td></tr>`;
+          continue;
+        }
+        body.innerHTML = rows.map(r => {
+          const cells = cols.map(([field]) => {
+            const v = r[field];
+            return `<td>${v === undefined || v === '' ? '—' : `<code>${escapeHtmlSafe(String(v))}</code>`}</td>`;
+          }).join('');
+          const all = Object.keys(r).filter(k => !['first_seen', 'age_secs'].includes(k)).sort()
+            .map(k => `<dt>${escapeHtmlSafe(k)}</dt><dd><code>${escapeHtmlSafe(String(r[k]))}</code></dd>`).join('');
+          return `<tr>${cells}<td>${r.age_secs || 0}s ago</td><td><details><summary>fields</summary><dl>${all}</dl></details></td></tr>`;
+        }).join('');
+      }
+    }
+
     function renderMidi(midi, plugins) {
       const portsBody = document.getElementById('midi-ports-body');
       const goneBody = document.getElementById('midi-departed-body');

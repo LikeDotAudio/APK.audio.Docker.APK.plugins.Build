@@ -4,7 +4,7 @@
 //! which only asks the VISA hunter to follow).
 
 use super::context::Ctx;
-use crate::{capture, midi_bus, ping, ptp_bus, ravenna_bus, state, visa_bus};
+use crate::{capture, hardware_bus, midi_bus, ping, ptp_bus, ravenna_bus, state, visa_bus};
 
 pub(crate) fn on_ping(ctx: &Ctx, host: ping::PingSeen) {
     ctx.state.lock().unwrap().record_ping(host);
@@ -16,6 +16,10 @@ pub(crate) fn on_visa_bus(ctx: &Ctx, msg: visa_bus::VisaBusMsg) {
 
 pub(crate) fn on_midi_bus(ctx: &Ctx, msg: midi_bus::MidiBusMsg) {
     ctx.state.lock().unwrap().record_midi_bus(msg);
+}
+
+pub(crate) fn on_hardware_bus(ctx: &Ctx, leaf: hardware_bus::HardwareLeaf) {
+    ctx.state.lock().unwrap().record_hardware_bus(leaf);
 }
 
 pub(crate) fn on_ravenna_bus(ctx: &Ctx, msg: ravenna_bus::RavennaBusMsg) {

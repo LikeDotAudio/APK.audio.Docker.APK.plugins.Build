@@ -28,6 +28,7 @@ pub use events::DiscoveryEventEntry;
 pub use wires::passive::{MdnsServiceEntry, PingHostEntry, SapSessionEntry};
 pub use wires::serial::{SerialPortEntry, UsbDeviceEntry, SerialChanges, serial_label, usb_label, topic_segment, serial_port_key};
 pub use wires::midi::MidiPortEntry;
+pub use wires::hardware::HardwareEntry;
 pub use wires::ravenna::RavennaStreamEntry;
 pub use wires::dante::record::DanteOutcome;
 pub use roster::place::is_gateway_bus_resource;

@@ -71,6 +71,11 @@ impl DiscoveryState {
         let online_devices_count = self.devices.values().filter(|d| self.device_trusted(d, now)).count();
         let active_plugins_count = self.plugins.iter().filter(|p| p.is_active).count();
 
+        // Counted outside the json! below, which is at serde_json's recursion limit.
+        let hardware_counts: serde_json::Map<String, serde_json::Value> = crate::hardware_bus::FAMILIES
+            .iter()
+            .map(|(proto, _, family)| (format!("{proto}_{family}"), self.hardware_count(proto, family, now, ttl).into()))
+            .collect();
         serde_json::json!({
             "engine": {
                 "name": "apk-discovery-engine",
@@ -110,6 +115,7 @@ impl DiscoveryState {
                     "ravenna_streams": self.ravenna_live_streams(now),
                     "ptp_known": self.sdp_clocks_json(now).len(),
                     "sap_known": self.ravenna_live_streams(now),
+                    "hardware": hardware_counts,
                     "midi_ports": self.midi_ports.values().filter(|p| !p.name.is_empty() && !crate::midi_bus::is_through(&p.name)).count(),
                 }
             },
@@ -132,6 +138,9 @@ impl DiscoveryState {
             "dante": self.dante_json(now),
             // What Plugin-MIDI has told the bus — see `midi_json`.
             "midi": self.midi_json(),
+            // What Plugin-NIC, Plugin-WIFI and Plugin-BLUETOOTH have told the
+            // bus, still restated within the TTL — see `hardware_json`.
+            "hardware": self.hardware_json(now, ttl),
             // What Plugin-RAVENNA has told the bus — see `ravenna_json`.
             "ravenna": self.ravenna_json(now),
             // Clocks and sessions known from stream SDPs, not heard — see

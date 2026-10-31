@@ -18,6 +18,7 @@ pub(crate) fn run(rx: Receiver<DiscoveryMsg>, ctx: Ctx) {
             DiscoveryMsg::Ping(host) => bus_records::on_ping(&ctx, host),
             DiscoveryMsg::VisaBus(msg) => bus_records::on_visa_bus(&ctx, msg),
             DiscoveryMsg::MidiBus(msg) => bus_records::on_midi_bus(&ctx, msg),
+            DiscoveryMsg::HardwareBus(leaf) => bus_records::on_hardware_bus(&ctx, leaf),
             DiscoveryMsg::RavennaBus(msg) => bus_records::on_ravenna_bus(&ctx, msg),
             DiscoveryMsg::PtpBus(leaf) => bus_records::on_ptp_bus(&ctx, leaf),
             DiscoveryMsg::Capture(topic, payload, retained) => bus_records::on_capture(&ctx, topic, payload, retained),
