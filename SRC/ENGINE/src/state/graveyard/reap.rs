@@ -204,6 +204,9 @@ impl DiscoveryState {
             }
         }
 
+        // ── Serial / USB VISA instruments the agent stopped re-verifying ────
+        records.extend(self.reap_serial_instruments(now));
+
         // ── Who is now serving nothing? See `mark_orphans`.
         self.mark_orphans(&mut records, &dante_departures);
 

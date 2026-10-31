@@ -51,17 +51,6 @@ impl DiscoveryState {
         entry.last_seen = now;
     }
 
-    pub fn record_visa_bus(&mut self, msg: crate::visa_bus::VisaBusMsg) {
-        match msg {
-            crate::visa_bus::VisaBusMsg::Seen(topic, dev) => {
-                self.serial_instruments.insert(topic, dev);
-            }
-            crate::visa_bus::VisaBusMsg::Gone(topic) => {
-                self.serial_instruments.remove(&topic);
-            }
-        }
-    }
-
     pub fn record_ping(&mut self, host: PingSeen) {
         let now = now_secs();
         let entry = self.ping_hosts.entry(host.ip.clone()).or_insert_with(|| PingHostEntry {

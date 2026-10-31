@@ -19,6 +19,9 @@ impl DiscoveryState {
         self.deaths
             .iter()
             .filter(|d| !d.ip.trim().is_empty() && d.ip != "—")
+            // A serial / USB instrument's address is a tty or a USB key, not a
+            // host: there is nothing to probe. The VISA agent brings it back.
+            .filter(|d| d.kind != crate::state::wires::visa_serial::SERIAL_KIND)
             .map(|d| (d.id.clone(), d.ip.clone(), d.protocol.clone()))
             .collect()
     }
@@ -64,6 +67,19 @@ impl DiscoveryState {
             let d = &self.deaths[index];
             (d.ip.clone(), d.kind.clone(), d.label.clone(), d.protocol.clone())
         };
+
+        if kind == crate::state::wires::visa_serial::SERIAL_KIND {
+            return ResurrectOutcome {
+                resurrected: false,
+                known: true,
+                kind,
+                label,
+                sweep: false,
+                note: format!(
+                    "{ip} is a serial/USB instrument: only the VISA agent can reach it. It leaves the graveyard by itself when it answers *IDN? again."
+                ),
+            };
+        }
 
         if ip.trim().is_empty() || ip == "—" {
             return ResurrectOutcome {

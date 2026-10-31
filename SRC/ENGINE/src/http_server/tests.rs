@@ -178,12 +178,14 @@ fn test_live_http_server_endpoints() {
     assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "got: {resp}");
     assert!(resp.contains("no instrument with id"));
     {
-        let doc = br#"{"resource":"ASRL/dev/ttyUSB0::INSTR","port":"/dev/ttyUSB0","model":"34401A",
+        // Verified NOW: a document the agent last verified long ago is not an
+        // instrument on the table any more (state/wires/visa_serial.rs).
+        let doc = format!(r#"{{"resource":"ASRL/dev/ttyUSB0::INSTR","port":"/dev/ttyUSB0","model":"34401A",
             "manufacturer":"HEWLETT-PACKARD","raw_idn":"HEWLETT-PACKARD,34401A,0,11-5-3",
-            "connected":1,"verified_at":2000,"usb_serial":"EGCQb2A8J14"}"#;
-        let msg = crate::visa_bus::classify("APK.audio/System/Protocols/visa/Device/DMM/34401A/Dev0", doc)
+            "connected":1,"verified_at":{},"usb_serial":"EGCQb2A8J14"}}"#, crate::state::now_secs());
+        let msg = crate::visa_bus::classify("APK.audio/System/Protocols/visa/Device/DMM/34401A/Dev0", doc.as_bytes())
             .expect("a serial instrument document");
-        state.lock().unwrap().record_visa_bus(msg);
+        let _ = state.lock().unwrap().record_visa_bus(msg);
     }
     let resp = post(r#"{"id": "usb:EGCQb2A8J14"}"#);
     assert!(resp.starts_with("HTTP/1.1 503 Service Unavailable"), "got: {resp}");

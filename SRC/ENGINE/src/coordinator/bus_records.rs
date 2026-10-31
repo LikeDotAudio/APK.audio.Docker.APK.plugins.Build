@@ -11,7 +11,13 @@ pub(crate) fn on_ping(ctx: &Ctx, host: ping::PingSeen) {
 }
 
 pub(crate) fn on_visa_bus(ctx: &Ctx, msg: visa_bus::VisaBusMsg) {
-    ctx.state.lock().unwrap().record_visa_bus(msg);
+    // An instrument the VISA agent reports gone is buried in state; its death
+    // goes out like every other (graveyard counters, death telemetry).
+    let death = ctx.state.lock().unwrap().record_visa_bus(msg);
+    if let Some(rec) = death {
+        println!("💀 [VISA] {} [{}] — {}", rec.label, rec.ip, rec.reason);
+        ctx.reporter.report_death(&rec);
+    }
 }
 
 pub(crate) fn on_midi_bus(ctx: &Ctx, msg: midi_bus::MidiBusMsg) {

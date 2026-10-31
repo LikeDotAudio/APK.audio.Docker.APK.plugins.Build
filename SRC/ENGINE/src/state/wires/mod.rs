@@ -3,6 +3,7 @@
 //! One file per wire the engine hears: the records it keeps and the views it serves.
 
 pub(in crate::state) mod passive;
+pub(crate) mod visa_serial;
 pub(in crate::state) mod serial;
 pub(in crate::state) mod midi;
 pub(in crate::state) mod hardware;
