@@ -410,6 +410,16 @@ impl Reporter {
         }
     }
 
+    /// Publish a set of retained `(topic, payload)` changes — an empty payload
+    /// is the erase. The device setups (`DiscoveryState::setup_publications`).
+    pub fn publish_retained_set(&self, publications: &[(String, Vec<u8>)]) {
+        for (topic, payload) in publications {
+            let _ = self
+                .client
+                .try_publish(topic.as_str(), QoS::AtLeastOnce, true, payload.clone());
+        }
+    }
+
     /// Publish the Dante flow tree's changes (`DiscoveryState::dante_flow_publications`):
     /// each `(topic, payload)` retained, an empty payload being the erase.
     pub fn publish_dante_flows(&self, publications: &[(String, Vec<u8>)]) {

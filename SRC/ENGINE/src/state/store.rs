@@ -106,6 +106,10 @@ pub struct DiscoveryState {
     pub dante_published_flows: BTreeMap<String, String>,
     /// The last `dante::FLOWS_SUMMARY_TOPIC` payload published.
     pub dante_published_flow_summary: Option<String>,
+    /// What the engine last published under `Discovery/_engine/setup/`, topic →
+    /// payload, so a setup goes out only when it changed and one whose device
+    /// died is erased exactly once. See `setup_publications`.
+    pub setup_published: BTreeMap<String, String>,
 
     /// Address → MAC, complete ARP entries only, as of the last sweep. What
     /// the roster asks "who is at this address now". Written by
@@ -181,6 +185,7 @@ impl DiscoveryState {
             dante_events: Vec::new(),
             dante_published_flows: BTreeMap::new(),
             dante_published_flow_summary: None,
+            setup_published: BTreeMap::new(),
             arp_macs: HashMap::new(),
             arp_history: HashMap::new(),
             trust_epoch: 0,

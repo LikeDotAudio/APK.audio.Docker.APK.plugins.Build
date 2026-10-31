@@ -30,6 +30,7 @@ fn route(req: &Request, ctx: &Ctx) -> Response {
         ("GET", "/api/devices") => views::devices,
         ("GET", "/api/looking-for") => views::looking_for,
         ("GET", "/api/roster") | ("GET", "/api/bench") => views::roster,
+        ("GET", "/api/setup") => views::setup,
         ("GET", "/api/dante") => views::dante,
         ("GET", "/api/dante/flows") => views::dante_flows,
         ("GET", "/api/deaths") | ("GET", "/api/graveyard") => views::deaths,

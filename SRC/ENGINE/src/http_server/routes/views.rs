@@ -68,6 +68,17 @@ pub(in crate::http_server) fn roster(_req: &Request, ctx: &Ctx) -> Response {
     Response::ok_json(json_data)
 }
 
+/// EVERY LIVE DEVICE AS AN INPUT/OUTPUT LIST — the setup SPOG builds from,
+/// the same documents retained at `Discovery/_engine/setup/<key>`. See
+/// state/report/setup.rs. `GET /api/setup`.
+pub(in crate::http_server) fn setup(_req: &Request, ctx: &Ctx) -> Response {
+    let json_data = {
+        let st = ctx.state.lock().unwrap();
+        serde_json::Value::Array(st.setup_json(crate::state::now_secs())).to_string()
+    };
+    Response::ok_json(json_data)
+}
+
 /// DANTE, AS THE CONTROLLER HAS DESCRIBED IT ON THE BUS: every device
 /// with its liveness, the routing matrix (rx channel <- tx channel@device,
 /// status), the tx side for the matrix's columns, and recent events.

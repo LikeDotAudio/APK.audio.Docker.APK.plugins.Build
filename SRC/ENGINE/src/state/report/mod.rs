@@ -4,3 +4,4 @@
 
 pub(in crate::state) mod counters;
 pub(in crate::state) mod status;
+pub mod setup;
