@@ -3,10 +3,8 @@
 //! Reading a container's state — the socket first, the CLI only when the
 //! socket is not there — into `ContainerFacts`.
 
-use std::path::Path;
-
 use super::cli;
-use super::socket::{docker_socket, docker_socket_request};
+use super::socket::docker_request;
 use crate::launcher::facts::ContainerFacts;
 
 pub(super) fn name_candidates(container_name: &str) -> [String; 2] {
@@ -16,12 +14,12 @@ pub(super) fn name_candidates(container_name: &str) -> [String; 2] {
 /// Ask Docker what it really knows about a container. Never lies by omission:
 /// a container Docker has never heard of comes back as `ContainerFacts::gone()`.
 pub(in crate::launcher) fn inspect_container(container_name: &str) -> ContainerFacts {
-    // 1. Docker Unix socket — the authoritative, no-fork path.
-    if Path::new(docker_socket()).exists() {
+    // 1. The socket, or DockTor over the bus — the authoritative, no-fork path.
+    {
         let mut socket_answered = false;
         for name in name_candidates(container_name) {
             if let Some((status, body)) =
-                docker_socket_request("GET", &format!("/containers/{name}/json"), None)
+                docker_request("GET", &format!("/containers/{name}/json"))
             {
                 socket_answered = true;
                 if status == 200 {
@@ -41,7 +39,7 @@ pub(in crate::launcher) fn inspect_container(container_name: &str) -> ContainerF
         }
     }
 
-    // 2. CLI fallback, only when the socket is missing or unreachable — and
+    // 2. CLI fallback, only when neither the socket nor DockTor answered — and
     //    only where there is a CLI (cli.rs; the image has none).
     if cli::docker().is_none() {
         return ContainerFacts::gone();

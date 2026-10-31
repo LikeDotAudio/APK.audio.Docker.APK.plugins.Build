@@ -2,6 +2,7 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! The one seam between the supervisor's policy and the Docker daemon.
 
+mod bus;
 mod cli;
 pub(super) mod clock;
 mod inspect;
@@ -16,8 +17,9 @@ use lifecycle::{execute_container, start_container, stop_container};
 
 /// Everything the supervisor does to Docker, behind one seam.
 ///
-/// The real implementation talks to `/var/run/docker.sock` (falling back to the
-/// CLI where one is installed — cli.rs); tests supply a fake, because a unit
+/// The real implementation asks DockTor over the bus (bus.rs) — or, run bare
+/// on a host, talks to `/var/run/docker.sock` (falling back to the CLI where
+/// one is installed — cli.rs); tests supply a fake, because a unit
 /// test that can `rm -f` a live container is a unit test that will eventually
 /// do it.
 pub trait Docker: Send + Sync {

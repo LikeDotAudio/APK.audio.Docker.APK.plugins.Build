@@ -19,13 +19,13 @@ PODS/POD.manager/MANAGER.Docktor/K8/up-stack.sh DISCOVERY.Engine                
 
 ## Runs
 
-`APK-Discovery-Engine` (host network, `:8120`) and `APK-Docker-Gate` (no network) under `COMPOSE_PROFILES=discovery`; every plugin container from the same image (Python ones from `apk-plugins-python:local`) under its own profile. On the bench: `http://127.0.0.1:8120/`. There is no public URL.
+`APK-Discovery-Engine` (host network, `:8120`; Docker through DockTor on the bus, so DockTor must be up) under `COMPOSE_PROFILES=discovery`; every plugin container from the same image (Python ones from `apk-plugins-python:local`) under its own profile. On the bench: `http://127.0.0.1:8120/`. There is no public URL.
 
 ## Tested
 
 ```bash
 cd SRC
-cargo test --offline -p apk-discovery-engine -p apk-docker-gate -p apk-plugin-runner
+cargo test --offline -p apk-discovery-engine -p apk-plugin-runner
 python3 RUNNER/python/check-api-shape.py
 python3 -m unittest discover -s RUNNER/python -p 'test_*.py'   # the Python runner against the Rust constants
 ```

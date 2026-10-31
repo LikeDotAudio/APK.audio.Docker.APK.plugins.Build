@@ -8,9 +8,9 @@ The shared plugin image, and the one place every plugin container is started fro
 |---|---|
 | **Recipe** | `Docker/Dockerfile` (target `plugins`), `Docker/Dockerfile.python` (target `plugins-python`, the Python plugins' image), `Docker/plugin-base.yml` (the services every plugin stack `extends:` — `plugin-host`, `plugin-bridge`, `plugin-host-python`), `Docker/docker-compose.yml` (`include:`s every `PLUGINS/PLUGIN.*` stack) |
 | **Image** | `apk-plugins:local` — every binary of the workspace `SRC/Cargo.toml`. No Python: DESKTOP_MONITOR, SERIAL_COM, SPACENAVIGATOR and VISA are runner binaries like the rest; the one Python plugin (BLUETOOTH) runs on `apk-plugins-python:local` (`Dockerfile.python`: python3, paho, `RUNNER/python/apk_plugin_runner.py` — the Python twin of the runner — and an `apk-plugin-health` of the same name; no cargo). Built `--keep-going`: a crate that does not compile is named in `/usr/local/bin/FAILED` and each of its binaries is a stub that logs "not built", leaves "not built: …" in the health file (so `apk-plugin-health` reports "not built") and sleeps, so that one container stays up and reads unhealthy while the others ship (PLAN-3398.01). `--build-arg PLUGIN=<crate>` builds one crate for a development image |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml` and `SRC/Cargo.lock`, and three crates of its own: `SRC/ENGINE` (`apk-discovery-engine`), `SRC/GATE` (`apk-docker-gate`) and `SRC/RUNNER` (`apk-plugin-runner`, plus the `apk-plugin-health` binary); the other members are each `PLUGINS/PLUGIN.*` stack's own `SRC/` (not BLUETOOTH, which is Python, nor SNMP and SQL, which are their own workspaces — SQL since PLAN-3406.01, so the broker image builds it without the plugins) and the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, plus `apkaudio-contracts` from `NODE.BareMetal/SRC/contracts/rust` |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.plugins.Build.git) — the workspace `SRC/Cargo.toml` and `SRC/Cargo.lock`, and two crates of its own: `SRC/ENGINE` (`apk-discovery-engine`) and `SRC/RUNNER` (`apk-plugin-runner`, plus the `apk-plugin-health` binary); the other members are each `PLUGINS/PLUGIN.*` stack's own `SRC/` (not BLUETOOTH, which is Python, nor SNMP and SQL, which are their own workspaces — SQL since PLAN-3406.01, so the broker image builds it without the plugins) and the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, plus `apkaudio-contracts` from `NODE.BareMetal/SRC/contracts/rust` |
 | **SDK** | `SDK/` — the public [APK.plugin.SDK](https://github.com/LikeDotAudio/APK.plugin.SDK)'s own files (root manifest, README, wiki, the reusable plugin CI `plugin-ci.yml`). The SDK repository is published from this monorepo by `.apk.scripts/publish_sdk.py` (runner + contracts, tagged `sdk-vX.Y`); plugins pin the tag, and `SRC/Cargo.toml`'s `[patch]` points it back here (PLAN-3397.01). Plugin members are listed through the `SRC/members/` links for the same reason |
-| **Containers** | `APK-Discovery-Engine` (host network, uid 1000, `NET_BIND_SERVICE` only, serves `:8120`), `APK-Docker-Gate` (no network, `cap_drop: ALL`, read-only, the only one here that mounts `/var/run/docker.sock`) — both `profiles: [discovery]`; `plugins-image` (`profiles: [build]`) only builds the image |
+| **Containers** | `APK-Discovery-Engine` (host network, uid 1000, `NET_BIND_SERVICE` only, serves `:8120`, no Docker socket — it asks DockTor over the bus), `profiles: [discovery]`; `plugins-image` (`profiles: [build]`) only builds the image |
 | **Build context** | repo root — trimmed by `<repo>/.dockerignore`, the only ignore file a repo-root context reads with the legacy builder this bench has |
 | **Capabilities** | file caps on `apk-milan` (net_raw), `apk-ptp` (net_raw, net_bind_service), `apk-ping` (net_raw), `apk-aes67` and `apk-discovery-engine` (net_bind_service), and on nothing else — see the Dockerfile |
 
@@ -29,7 +29,7 @@ A terminal node declares its role, not its plugins:
 
 | Profile | Stacks |
 |---|---|
-| `discovery` | the engine and the gate, DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL, PING (`net_raw`), BLUETOOTH (Python, also under `baremetal`) |
+| `discovery` | the engine, DANTE, RAVENNA, SAP, DNSSD, PRINTERS, NMOS, NMOS_CONTROL, PING (`net_raw`), BLUETOOTH (Python, also under `baremetal`) |
 | `l2` | MILAN, PTP (`net_raw`) |
 | `sound` | SOUNDCARD_IN, SOUNDCARD_OUT (`/dev/snd`), AES67 (also under its own `aes67` profile) |
 | `vendors` | APPLETV, CHROMECAST, PLAYSTATION, NETBOX, NDI |
@@ -210,17 +210,21 @@ still live it is then rebuilt from scratch; a crash loop or a failing healthchec
 is left buried for the grave period instead of being relaunched into the same
 loop. A container someone else started is adopted rather than fought over.
 
-**The Docker socket is the gate's (`APK-Docker-Gate`, `SRC/GATE`).** The engine
-holds no Docker socket and is not in the `docker` group. It talks to
-`apk-docker-gate` on `/run/apk-docker/docker.sock` (the engine's `APK_DOCKER_SOCKET`,
-the gate's `APK_DOCKER_GATE_SOCKET`, on the shared `apk-docker-gate` volume; the gate
-reaches the daemon at `APK_DOCKER_UPSTREAM`). The gate has no network and no capabilities.
-It forwards `GET /containers/<n>/json`, `POST …/start`, `…/stop?t=`,
-`…/kill?signal=` and `DELETE /containers/<n>?force=&v=` for names matching
-`^(Plugin-|APK-|apk-)` (never its own), keeps a container's inspect on its own
-`apk-docker-gate-kept` volume just before it executes it, and raises it again on
-`POST /apk/recreate/<n>`; `GET /apk/health` asks the daemon's `/_ping`. Everything else — any other path, query, name, or
-any request body — is a 403. The engine never sends a create body.
+**Docker is DockTor's, asked over the bus.** The engine holds no Docker socket,
+not even a narrowed one, and is not in the `docker` group: DockTor is the only
+holder (Dockers golden rule, law 9). The launcher publishes each call on
+`APK.audio/System/ContainerManager/docker/request` as `{id, reply, method, path}`
+and DockTor answers on `reply` (under `…/ContainerManager/docker/reply/`) with
+`{id, status, body}` (`ENGINE/src/launcher/docker/bus.rs`;
+MANAGER.Docktor `SRC/manager/docker_bus.py`). DockTor forwards
+`GET /containers/<n>/json`, `POST …/start`, `…/stop?t=`, `…/kill?signal=` and
+`DELETE /containers/<n>?force=&v=` for names matching `^(Plugin-|APK-|apk-)`,
+keeps a container's inspect in its own storage (`docker-kept/` in the
+`docktor-storage` volume) just before it executes it, and raises it again on
+`POST /apk/recreate/<n>`. Everything else is a 403. The engine never sends a
+create body. Unanswered for 8 s, a call is `None` and the next 20 s fail fast;
+DockTor down means no plugin is raised or reaped until it is back. Run bare on a
+host, the engine uses `/var/run/docker.sock` (`APK_DOCKER_SOCKET`) directly.
 
 **Tunables in `ENGINE/config.ini`** (compiled in; `APK_ENGINE_CONFIG` names a
 file to read instead): `[sweep] candidate_subnets`, the /24s the unknown-device
@@ -275,7 +279,7 @@ an unknown field is ignored, a missing one blanks one column.
 
 ```bash
 cd SRC
-cargo test --offline -p apk-discovery-engine -p apk-docker-gate -p apk-plugin-runner   # 129 + 5 + 36 pass, 2026-10-30
+cargo test --offline -p apk-discovery-engine -p apk-plugin-runner   # 133 + 36 pass, 2026-10-30
 docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' --profile build build   # from the repo root
 ```
 
@@ -283,7 +287,7 @@ docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' --
 
 - **Unreachable is dead.** Nothing is presumed alive: every entry has a TTL, a death erases its retained topics with zero-length publishes, and a replayed retained snapshot may create an entry but never refresh one (`ENGINE/src/state/graveyard/`, `ENGINE/src/state/trust.rs`, the Liveness section above).
 - **Identity is not an address.** The roster keys a device by a fixed resource identity, else its MAC, and only last by address (`res:…` / `mac:…` / `addr:…`, `ENGINE/src/state/roster/place.rs`); a MAC contradicted by the ARP table is not trusted.
-- **Least privilege, measured.** The engine is uid 1000 with only `NET_BIND_SERVICE` and no Docker socket; the socket sits behind a gate with no network, no capabilities and a name allow-list that refuses any request body (`SRC/GATE/src/main.rs`, `Docker/docker-compose.yml`); file capabilities go on five binaries and nothing else (`Docker/Dockerfile`, `setcap`).
+- **Least privilege, measured.** The engine is uid 1000 with only `NET_BIND_SERVICE` and no Docker socket; Docker is asked of DockTor over the bus, which applies a name and verb allow-list and accepts no create body (`ENGINE/src/launcher/docker/bus.rs`, MANAGER.Docktor `SRC/manager/docker_bus.py`); file capabilities go on five binaries and nothing else (`Docker/Dockerfile`, `setcap`).
 - **A node declares its role, not its plugins.** Plugins start by compose profile, and the engine raises one only when the wire asks for it (`Docker/docker-compose.yml` header; `ENGINE/src/launcher/`).
 - **One owner per topic family.** The engine writes presence under `Discovery/{proto}/` only where no hunter's `incoming/api` claims `presence_protocols` (`MQTT Discovery Engine Topics` above).
 - **The bus is the only coupling.** Dante is read back off the controller's retained topics, tolerantly — an unknown field is ignored, a missing one blanks a column; the engine does not link `apkaudio-dante`.

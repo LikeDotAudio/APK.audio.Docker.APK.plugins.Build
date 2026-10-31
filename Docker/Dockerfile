@@ -162,10 +162,10 @@ RUN setcap cap_net_raw+eip /usr/local/bin/apk-milan \
 # owned by 1000 so the volume is seeded writable: a fresh named volume copies
 # the image directory's ownership once, and never again.
 # aes67/ likewise for `aes67-state`, where PLUGIN.AES67 saves its settings.
-# gate/ and /run/apk-docker likewise for apk-docker-gate's two volumes: the
-# inspects it keeps, and the socket it shares with the engine.
-RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 /var/lib/apkaudio/gate /run/apk-docker \
- && chown -R 1000:1000 /var/lib/apkaudio /run/apk-docker
+# (No gate/ any more: the engine asks DockTor over the bus for Docker, and
+# DockTor keeps the inspects — LOOSE-documentation-philosophy-dockers-goldenrule.)
+RUN mkdir -p /var/lib/apkaudio/mac /var/lib/apkaudio/aes67 \
+ && chown -R 1000:1000 /var/lib/apkaudio
 ENV APKAUDIO_MAC_CACHE=/var/lib/apkaudio/mac/oui_cache.txt
 
 # THE BENCH'S SHEETS AND VOCABULARY, NOT THE WHOLE LIBRARY: `apk-visa` reads

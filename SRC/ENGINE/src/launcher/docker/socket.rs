@@ -2,12 +2,11 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! One raw HTTP/1.1 request over the Docker socket, its body dechunked.
 //!
-//! IN THE STACK THAT SOCKET IS THE GATE'S, NOT THE DAEMON'S:
-//! `APK_DOCKER_SOCKET=/run/apk-docker/docker.sock`, served by
-//! `apk-docker-gate` (SRC/GATE), which forwards inspect/start/stop/kill/delete
-//! for plugin names, raises an executed plugin on `POST /apk/recreate/<name>`
-//! and refuses everything else. Unset, it is the daemon's own socket — the
-//! engine run bare on a host.
+//! ONLY ON A BARE HOST. In the stack the engine mounts no Docker socket at
+//! all (Dockers golden rule, law 9: DockTor is the only holder), so the
+//! socket path does not exist and [`docker_request`] asks DockTor over the
+//! bus instead (bus.rs). Run bare on a host (`cargo run`), the daemon's own
+//! socket is there and is used directly.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -23,6 +22,16 @@ pub(super) fn docker_socket() -> &'static str {
             .filter(|p| !p.trim().is_empty())
             .unwrap_or_else(|| "/var/run/docker.sock".to_string())
     })
+}
+
+/// One Docker call: the socket when this process can see one, else DockTor
+/// over the bus. `None` when nobody answered.
+pub(super) fn docker_request(method: &str, path: &str) -> Option<(u16, String)> {
+    if std::path::Path::new(docker_socket()).exists() {
+        docker_socket_request(method, path, None)
+    } else {
+        super::bus::request(method, path)
+    }
 }
 
 pub(super) fn docker_socket_request(method: &str, path: &str, body: Option<&str>) -> Option<(u16, String)> {

@@ -4,17 +4,16 @@
 
 ## What it is
 
-1. **The plugin image** `apk-plugins:local` — every binary of the Cargo workspace `SRC/Cargo.toml`: this repo's three crates plus each `PLUGINS/PLUGIN.*/SRC`, the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, and `apkaudio-contracts`.
+1. **The plugin image** `apk-plugins:local` — every binary of the Cargo workspace `SRC/Cargo.toml`: this repo's two crates plus each `PLUGINS/PLUGIN.*/SRC`, the `DATA.ESP32`, `DATA.NETWORK` and `INSTRUMENTS` stub crates, and `apkaudio-contracts`.
 2. **The plugin compose root** `Docker/docker-compose.yml` — `include:`s every `PLUGINS/PLUGIN.*/Docker/docker-compose.yml` that declares `x-apk-plugin: true`; each plugin service `extends:` `Docker/plugin-base.yml`. A node picks plugins by `COMPOSE_PROFILES` (role table in the README).
    Beside it, `apk-plugins-python:local` (`Docker/Dockerfile.python`) for the plugins that are Python scripts (BLUETOOTH): python3, paho and `RUNNER/python/apk_plugin_runner.py`, the Python twin of `apk-plugin-runner` — same config publish, last will, telemetry, self test, `incoming/api`, health file, stall watchdog and exit codes; `RUNNER/python/test_apk_plugin_runner.py` reads the Rust sources and fails when they disagree.
-3. **Two containers of its own** (`profiles: [discovery]`): `APK-Discovery-Engine` and `APK-Docker-Gate`.
+3. **One container of its own** (`profiles: [discovery]`): `APK-Discovery-Engine`. It mounts no Docker socket; DockTor answers its Docker calls over the bus.
 
 ## Crates
 
 | Crate | Binary | Entry | Job |
 |---|---|---|---|
 | `SRC/ENGINE` | `apk-discovery-engine` | `src/main.rs` → `boot::*` | discovery, liveness, plugin supervision, status page on `:8120` |
-| `SRC/GATE` | `apk-docker-gate` | `src/main.rs` (`policy.rs`, `wire.rs`, `keep.rs`) | the only Docker-socket holder the engine talks to |
 | `SRC/RUNNER` | library `apk-plugin-runner` + `apk-plugin-health` | `src/lib.rs`, `api.rs`, `presence/`, `republish.rs`, `panels.rs` | the shared main loop every `apk-*` plugin is built on |
 
 ## The engine inside (`SRC/ENGINE/src/`)
@@ -24,16 +23,16 @@
 - `scanner/` — active circling: candidates from PLUGIN.PING hosts, `/proc/net/arp` and a port sweep of candidate /24s on TCP 5025 (`*IDN?`), 111 (VXI-11), 80 (LXI); `subnets.rs` derives the host's own /24s.
 - `coordinator/` — the single event loop: every listener sends a `DiscoveryMsg` over an `mpsc` channel; `tick/` runs every 10 s for TTL checks.
 - `state/` — roster (`res:`/`mac:`/`addr:` keys), trust, graveyard, capture points, events.
-- `launcher/` — starts, adopts, stops and watchdogs plugin containers through the gate (`launcher/docker/`; Docker 29 chunked replies are dechunked).
+- `launcher/` — starts, adopts, stops and watchdogs plugin containers by asking DockTor over the bus (`launcher/docker/bus.rs`; on a bare host, the daemon's socket directly, Docker 29 chunked replies dechunked).
 - `killer/` — executes a container whose last source died (`kill -s KILL` then `rm -f -v`).
 - `reporter.rs` — the MQTT publisher (presence, `_Counter`, `_lifecycle`, `_death`, Dante flows).
 - `http_server/` — router and routes for `/`, `/api/*`; `status.html` is the dashboard.
 
-Data flow: wire or bus → listener → `DiscoveryMsg` → coordinator → `state/` → reporter (MQTT) and HTTP snapshot; TTL tick → graveyard → zero-length retained erasures → launcher/killer via the gate.
+Data flow: wire or bus → listener → `DiscoveryMsg` → coordinator → `state/` → reporter (MQTT) and HTTP snapshot; TTL tick → graveyard → zero-length retained erasures → launcher/killer via DockTor on the bus.
 
-## The gate
+## Docker over the bus
 
-Listens on `/run/apk-docker/docker.sock` (shared volume `apk-docker-gate`), forwards to `APK_DOCKER_UPSTREAM`. Allowed: `GET /containers/<n>/json`, `POST …/start`, `…/stop?t=`, `…/kill?signal=`, `DELETE /containers/<n>?force=&v=`, `POST /apk/recreate/<n>` (from the inspect kept on `apk-docker-gate-kept`), `GET /apk/health`. Anything else, or any body, is 403.
+Request `APK.audio/System/ContainerManager/docker/request` `{id, reply, method, path}` (not retained); DockTor answers on `reply` (must sit under `APK.audio/System/ContainerManager/docker/reply/`) with `{id, status, body}`. Allowed: `GET /containers/<n>/json`, `POST …/start`, `…/stop?t=`, `…/kill?signal=`, `DELETE /containers/<n>?force=&v=`, `POST /apk/recreate/<n>` (from the inspect DockTor kept in `docker-kept/` of its storage), `GET /apk/health`, for `^(Plugin-|APK-|apk-)` names. Anything else is 403. No reply in 8 s → the call is `None`, and calls fail fast for 20 s.
 
 ## Use
 

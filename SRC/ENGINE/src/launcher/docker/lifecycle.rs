@@ -6,35 +6,33 @@ use std::path::Path;
 
 use super::cli;
 use super::inspect::{inspect_container, name_candidates};
-use super::socket::{docker_socket, docker_socket_request};
+use super::socket::docker_request;
 
-/// Ask the gate to raise an executed container from the inspect it kept.
+/// Ask DockTor to raise an executed container from the inspect it kept.
 /// The daemon itself has no such call (a bare-host run answers 404 here and
 /// falls through to the CLI below).
 fn recreate(container_name: &str) -> bool {
-    match docker_socket_request("POST", &format!("/apk/recreate/{container_name}"), None) {
+    match docker_request("POST", &format!("/apk/recreate/{container_name}")) {
         Some((204, _)) => {
-            println!("♻️  [LAUNCHER] the gate recreated {container_name} from its kept config");
+            println!("♻️  [LAUNCHER] DockTor recreated {container_name} from its kept config");
             true
         }
         Some((404, _)) | None => false,
         Some((code, reply)) => {
-            eprintln!("⚠️ [LAUNCHER] the gate could not recreate {container_name} ({code}): {}", reply.trim());
+            eprintln!("⚠️ [LAUNCHER] DockTor could not recreate {container_name} ({code}): {}", reply.trim());
             false
         }
     }
 }
 
 pub(in crate::launcher) fn start_container(compose_file: &Path, service_name: &str, container_name: &str) -> bool {
-    // 1. If container exists, try starting it over socket
-    if Path::new(docker_socket()).exists() {
-        match docker_socket_request("POST", &format!("/containers/{container_name}/start"), None) {
-            Some((204 | 304, _)) => return true,
-            // Gone: executed earlier. The gate kept its inspect when it was
-            // executed and raises it again — the engine sends no create body.
-            Some((404, _)) if recreate(container_name) => return true,
-            _ => {}
-        }
+    // 1. If container exists, start it (socket, or DockTor over the bus).
+    match docker_request("POST", &format!("/containers/{container_name}/start")) {
+        Some((204 | 304, _)) => return true,
+        // Gone: executed earlier. DockTor kept its inspect when it executed
+        // it and raises it again — the engine sends no create body.
+        Some((404, _)) if recreate(container_name) => return true,
+        _ => {}
     }
 
     // 2. Use docker compose up -d — only where there is a CLI (cli.rs).
@@ -57,13 +55,9 @@ pub(in crate::launcher) fn start_container(compose_file: &Path, service_name: &s
 /// The polite exit: SIGTERM, five seconds of grace, container kept on disk.
 /// Used for plugins that have merely gone quiet.
 pub(in crate::launcher) fn stop_container(container_name: &str) -> bool {
-    if Path::new(docker_socket()).exists() {
-        if let Some((status, _)) =
-            docker_socket_request("POST", &format!("/containers/{container_name}/stop?t=5"), None)
-        {
-            if status == 204 || status == 304 {
-                return true;
-            }
+    if let Some((status, _)) = docker_request("POST", &format!("/containers/{container_name}/stop?t=5")) {
+        if status == 204 || status == 304 {
+            return true;
         }
     }
 
@@ -75,19 +69,14 @@ pub(in crate::launcher) fn stop_container(container_name: &str) -> bool {
 /// No grace period, no corpse in `docker ps -a`, no stale state to resurrect.
 /// Returns true once Docker no longer has the container at all.
 pub(in crate::launcher) fn execute_container(container_name: &str) -> bool {
-    // NOTHING KEPT HERE: the gate keeps the inspect itself, on the DELETE
-    // below, where only it can write it (SRC/GATE/src/keep.rs).
-    if Path::new(docker_socket()).exists() {
+    // NOTHING KEPT HERE: DockTor keeps the inspect itself, on the DELETE
+    // below, where only it can write it (MANAGER.Docktor docker_bus.py).
+    {
         for name in name_candidates(container_name) {
             // SIGKILL first — a running-but-broken container does not get to
             // negotiate its own shutdown. 409 simply means it was not running.
-            let _ = docker_socket_request(
-                "POST",
-                &format!("/containers/{name}/kill?signal=SIGKILL"),
-                None,
-            );
-            if let Some((status, _)) =
-                docker_socket_request("DELETE", &format!("/containers/{name}?force=true&v=true"), None)
+            let _ = docker_request("POST", &format!("/containers/{name}/kill?signal=SIGKILL"));
+            if let Some((status, _)) = docker_request("DELETE", &format!("/containers/{name}?force=true&v=true"))
             {
                 // 204 removed, 404 already gone — either way the daemon has
                 // answered and nothing is left to kill under this name.

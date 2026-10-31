@@ -18,7 +18,6 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-DESKTOP_MONITOR` | ✅ | running, healthy |
 | container | `APK-Discovery-Engine` | ✅ | running, healthy |
 | container | `Plugin-DNSSD` | ✅ | running, healthy |
-| container | `APK-Docker-Gate` | ✅ | running, healthy |
 | container | `Plugin-MACHINE` | ✅ | running, healthy |
 | container | `Plugin-MIDI` | ✅ | running, healthy |
 | container | `Plugin-MILAN` | ✅ | running, healthy |

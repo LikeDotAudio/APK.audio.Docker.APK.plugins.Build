@@ -159,8 +159,6 @@ resolver = "2"
 members = [
     "RUNNER",
     "ENGINE",
-    # The Docker socket, narrowed for the engine (apk-docker-gate).
-    "GATE",
     "members/PLUGIN.AES67",
     "members/PLUGIN.AES70",
     "members/PLUGIN.DANTE",
