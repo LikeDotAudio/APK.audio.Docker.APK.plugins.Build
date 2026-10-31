@@ -1,6 +1,6 @@
 # 🛣Roadmap — DISCOVERY.Engine
 
-Plans are not kept here: every plan is a card in the APK.audio monorepo's `Documentation/🛣Roadmap/roadmap.htm`.
+Nothing to do is kept here: every roadmap item lives in the APK.audio monorepo's `Documentation/🛣Roadmap/roadmap.htm`.
 
 ← [Wiki home](../README.md)
 
