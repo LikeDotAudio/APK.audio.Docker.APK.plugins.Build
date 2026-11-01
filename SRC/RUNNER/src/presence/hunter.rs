@@ -9,7 +9,7 @@
 
 use apkaudio_contracts::device_publish::{Publication, Sighting};
 
-use super::shared::{identity_of, now_ms, say, unsaid, with, Shared};
+use super::shared::{identity_of, now_ms, say, unsaid_rows, with, Shared};
 use super::sweep;
 use super::{KEY_PROTOCOLS, LINK_LEAF};
 
@@ -70,7 +70,7 @@ pub(super) fn sighted(s: &mut Shared, sighting: &Sighting, detail_topic: Option<
         want.insert(LINK_LEAF, topic);
         if s.rows.get(detail).map(|r| &r.want) != Some(&want) {
             s.rows.entry(detail.to_string()).or_default().want = want;
-            out.extend(unsaid(s));
+            out.extend(unsaid_rows(s, [detail]));
         }
     }
     out
@@ -119,12 +119,14 @@ pub(super) fn retired(s: &mut Shared, old_id: &str, by: &Sighting) -> Vec<Public
         out.push(p);
     }
     let old_topic = apkaudio_contracts::topics::discovery(&by.protocol, old_id).ok();
-    for row in s.rows.values_mut() {
+    let mut relinked = Vec::new();
+    for (detail, row) in s.rows.iter_mut() {
         if old_topic.is_some() && row.link() == old_topic.as_ref() {
             row.want.insert(LINK_LEAF, new_topic.clone());
+            relinked.push(detail.clone());
         }
     }
-    out.extend(unsaid(s));
+    out.extend(unsaid_rows(s, relinked.iter().map(String::as_str)));
     out
 }
 
