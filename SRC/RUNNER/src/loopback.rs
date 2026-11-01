@@ -43,6 +43,7 @@ static STARTED: OnceLock<Instant> = OnceLock::new();
 static PORT: OnceLock<u16> = OnceLock::new();
 static UNREAD: OnceLock<Option<u64>> = OnceLock::new();
 static FATAL: Mutex<Option<String>> = Mutex::new(None);
+static DISABLED: OnceLock<String> = OnceLock::new();
 
 static PACKETS_RECEIVED: AtomicU64 = AtomicU64::new(0);
 static MESSAGES_PUBLISHED: AtomicU64 = AtomicU64::new(0);
@@ -102,6 +103,31 @@ pub fn counters() -> Counters {
     }
 }
 
+/// The plugin is switched off in its own config (`enabled = false`, read by
+/// [`serve_group`](crate::serve_group)): it idles without starting an agent,
+/// and every answer says `stub` with this reason instead of `running` — a
+/// switched-off hunter has nothing to hear, and `running` would call it idle
+/// on a quiet segment. The first reason is kept.
+pub fn disable(reason: impl Into<String>) {
+    let _ = DISABLED.set(reason.into());
+}
+
+/// Why this plugin is switched off, or `None` while it is on.
+pub fn disabled() -> Option<&'static str> {
+    DISABLED.get().map(String::as_str)
+}
+
+/// A `/status` or `/telemetry` document with the disabled word laid over it.
+/// The contract's `derive_state` knows `stub` only from the manifest; a
+/// config switch is the runner's to say, so it is said here, after it.
+fn with_disabled(mut document: Value, disabled: Option<&str>) -> Value {
+    if let (Some(reason), Some(object)) = (disabled, document.as_object_mut()) {
+        object.insert("state".into(), json!("stub"));
+        object.insert("reason".into(), json!(reason));
+    }
+    document
+}
+
 fn fatal_reason() -> Option<String> {
     FATAL.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -111,13 +137,16 @@ pub fn telemetry() -> Option<Value> {
     let manifest = MANIFEST.get()?;
     let uptime = STARTED.get().map(|s| s.elapsed().as_secs()).unwrap_or(0);
     let version = VERSION.get().copied().unwrap_or("unknown");
-    Some(telemetry_document(manifest, version, &counters(), fatal_reason().as_deref(), uptime))
+    Some(with_disabled(
+        telemetry_document(manifest, version, &counters(), fatal_reason().as_deref(), uptime),
+        disabled(),
+    ))
 }
 
 /// `GET /status`, or `None` when no manifest was declared.
 pub fn status() -> Option<Value> {
     let manifest = MANIFEST.get()?;
-    Some(status_document(manifest, &counters(), fatal_reason().as_deref()))
+    Some(with_disabled(status_document(manifest, &counters(), fatal_reason().as_deref()), disabled()))
 }
 
 /// What `incoming/api` says about this surface: where to ask, or `null`.
@@ -247,6 +276,22 @@ mod tests {
         let code = text.split_whitespace().nth(1).unwrap().parse().unwrap();
         let body = text.split("\r\n\r\n").nth(1).unwrap();
         (code, serde_json::from_str(body).unwrap())
+    }
+
+    /// `enabled = false` reads `stub` with the reason, whatever the counters
+    /// say; switched on, the document is the contract's, untouched.
+    #[test]
+    fn a_plugin_disabled_in_config_says_stub_with_the_reason() {
+        let manifest = Manifest::parse(MANIFEST_TOML).unwrap();
+        let counters = Counters { packets_received: 3, messages_published: 1, publish_failures: 0, unread_config_keys: None };
+        let doc = telemetry_document(&manifest, "1", &counters, None, 5);
+        assert_eq!(with_disabled(doc.clone(), None), doc);
+        let off = with_disabled(doc, Some("disabled in config"));
+        assert_eq!(off["state"], "stub");
+        assert_eq!(off["reason"], "disabled in config");
+        assert_eq!(apkaudio_contracts::baremetal_telemetry::observed_state(Some(&off)).as_str(), "stub");
+        let status = with_disabled(status_document(&manifest, &counters, None), Some("disabled in config"));
+        assert_eq!((status["state"].as_str(), status["reason"].as_str()), (Some("stub"), Some("disabled in config")));
     }
 
     /// One test, because the counters are process-wide: running until a

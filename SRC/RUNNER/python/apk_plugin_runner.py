@@ -560,7 +560,8 @@ class Manifest:
 
 
 _LOOPBACK: Dict[str, Any] = {"manifest": None, "version": "unknown", "started": None,
-                             "port": None, "unread": None, "fatal": None, "rule": None}
+                             "port": None, "unread": None, "fatal": None, "rule": None,
+                             "disabled": None}
 _COUNTERS = {"packets_received": 0, "messages_published": 0, "publish_failures": 0}
 _COUNTERS_LOCK = threading.Lock()
 
@@ -600,6 +601,25 @@ def counters() -> Dict[str, Any]:
     return snapshot
 
 
+DISABLED_REASON = "disabled in config"
+
+
+def module_enabled(config: Dict[str, Dict[str, str]], token: str) -> bool:
+    """lib.rs `module_enabled`: only an explicit no (`false`/`no`/`off`/`0`, any
+    case) in the token's own section switches the plugin off; absent is on."""
+    section = next((v for k, v in config.items() if k.lower() == token.lower()), None) or {}
+    value = section.get("enabled")
+    return value is None or str(value).strip().lower() not in ("false", "no", "off", "0")
+
+
+def _with_disabled(document: Dict[str, Any]) -> Dict[str, Any]:
+    """lib.rs/loopback.rs `with_disabled`: switched off in config reads `stub`
+    with the reason, whatever the counters say."""
+    if _LOOPBACK["disabled"]:
+        document["state"], document["reason"] = "stub", _LOOPBACK["disabled"]
+    return document
+
+
 def _state(rule, manifest: Manifest, counted: Dict[str, Any]) -> str:
     return rule.derive_state(manifest.is_stub(), _LOOPBACK["fatal"] is not None, counted["packets_received"])
 
@@ -612,11 +632,12 @@ def telemetry_document() -> Optional[Dict[str, Any]]:
         return None
     counted = counters()
     started = _LOOPBACK["started"]
-    return {"schemaVersion": rule.SCHEMA_VERSION, "agent": manifest.name, "kind": manifest.kind,
-            "status": manifest.status, "title": manifest.title, "version": _LOOPBACK["version"],
-            "state": _state(rule, manifest, counted), "reason": _LOOPBACK["fatal"],
-            "uptime_s": int(time.monotonic() - started) if started is not None else 0,
-            "counters": counted}
+    return _with_disabled({
+        "schemaVersion": rule.SCHEMA_VERSION, "agent": manifest.name, "kind": manifest.kind,
+        "status": manifest.status, "title": manifest.title, "version": _LOOPBACK["version"],
+        "state": _state(rule, manifest, counted), "reason": _LOOPBACK["fatal"],
+        "uptime_s": int(time.monotonic() - started) if started is not None else 0,
+        "counters": counted})
 
 
 def status_document() -> Optional[Dict[str, Any]]:
@@ -624,8 +645,8 @@ def status_document() -> Optional[Dict[str, Any]]:
     manifest, rule = _LOOPBACK["manifest"], _LOOPBACK["rule"] or telemetry_rule()
     if manifest is None or rule is None:
         return None
-    return {"schemaVersion": rule.SCHEMA_VERSION, "agent": manifest.name,
-            "state": _state(rule, manifest, counters()), "reason": _LOOPBACK["fatal"]}
+    return _with_disabled({"schemaVersion": rule.SCHEMA_VERSION, "agent": manifest.name,
+                           "state": _state(rule, manifest, counters()), "reason": _LOOPBACK["fatal"]})
 
 
 def loopback_api_section() -> Optional[Dict[str, Any]]:
@@ -785,10 +806,13 @@ def tick_sample(uptime_s: int) -> Dict[str, Any]:
     for key — `counters` is the loopback's block (ROAD-3478), so a bus reader
     applies contracts' rule to the tick as the supervisor does to the loopback."""
     stale = stalest_tick()
-    return {"uptime_s": uptime_s, "pid": os.getpid(),
-            "last_tick_age_s": stale[1] if stale else None,
-            "image_rev": os.environ.get("APK_IMAGE_REV"),
-            "counters": counters()}
+    sample = {"uptime_s": uptime_s, "pid": os.getpid(),
+              "last_tick_age_s": stale[1] if stale else None,
+              "image_rev": os.environ.get("APK_IMAGE_REV"),
+              "counters": counters()}
+    if _LOOPBACK["disabled"]:
+        sample["state"], sample["reason"] = "stub", _LOOPBACK["disabled"]
+    return sample
 
 
 class Session:
@@ -1070,6 +1094,12 @@ def serve(token: str, config_text: str, config_source: str, self_test: Callable[
         apk_plugin_panels.register_from_dir(gui_dir or os.path.join(os.getcwd(), "gui"), family)
     host, port = broker_address()
     stall = stall_after_s()
+    # `enabled = false` (ROAD-3478), as lib.rs serve_group: connect, describe,
+    # tick — but start no agent, and say stub / "disabled in config".
+    if not module_enabled(loaded, token):
+        _LOOPBACK["disabled"] = DISABLED_REASON
+        run = []
+        print("💤 [%s] enabled = false in config.ini — idling, no agent started" % token)
     names = [fn.__name__ for fn in run]
     print("🚀 [%s] plugin runner (python) — broker %s:%d %s" % (
         token, host, port, "as %s" % credentials()[0] if credentials() else "anonymously"))

@@ -444,12 +444,27 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
     // THE LOOPBACK TELEMETRY (ROAD-3472), before the sessions, so the port
     // it bound is in the first `incoming/api` they publish. Nothing happens
     // here for a binary that declared no manifest.
+    //
+    // `enabled = false` (ROAD-3478) is read HERE, once, for every plugin: the
+    // process still connects, describes itself and ticks — so it is seen to be
+    // alive and switched off rather than missing — but starts no agent, and
+    // says `stub` / "disabled in config" on the loopback and in the tick. A
+    // plugin that reads the key itself (nmos-control) is not contradicted: it
+    // is simply never started when the answer is no.
+    let mut disabled = false;
     if let Some(first) = plugins.first() {
         let config_text = override_path
             .as_ref()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .unwrap_or_else(|| first.config_ini.to_string());
-        loopback::start(first.token, &ini_to_json(&config_text));
+        let config = ini_to_json(&config_text);
+        if !module_enabled(&config, first.token) {
+            disabled = true;
+            loopback::disable(DISABLED_REASON);
+            api_context.agents.clear();
+            println!("💤 [{token}] enabled = false in config.ini — idling, no agent started");
+        }
+        loopback::start(first.token, &config);
     }
 
     // 1 + 2 + 3 + 4: one session per module, each on its own thread.
@@ -481,6 +496,7 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
 
     // 5: the agents, each on a named thread so a panic message names it, and
     // each with its own stall clock.
+    let agents = if disabled { Vec::new() } else { agents };
     let _ = AGENT_TICKS.set(agents.iter().map(|(name, _)| (*name, AtomicU64::new(0))).collect());
     handle_termination();
     let mut running: Vec<(&'static str, JoinHandle<()>)> = Vec::new();
@@ -562,7 +578,7 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
 /// document; adding a key is compatible with every reader of the other four.
 pub fn tick_sample(uptime_s: u64) -> Value {
     let counters = loopback::counters();
-    json!({
+    let mut sample = json!({
         "uptime_s": uptime_s,
         "pid": std::process::id(),
         "last_tick_age_s": stalest_tick().map(|(_, age)| age),
@@ -573,7 +589,27 @@ pub fn tick_sample(uptime_s: u64) -> Value {
             "publish_failures": counters.publish_failures,
             "unread_config_keys": counters.unread_config_keys,
         },
-    })
+    });
+    // Switched off in config: the tick says so in the loopback's words, so a
+    // bus reader does not read zero packets as an idle-but-working hunter.
+    if let (Some(reason), Some(object)) = (loopback::disabled(), sample.as_object_mut()) {
+        object.insert("state".into(), json!("stub"));
+        object.insert("reason".into(), json!(reason));
+    }
+    sample
+}
+
+/// What the loopback and the tick say while `enabled = false`.
+pub const DISABLED_REASON: &str = "disabled in config";
+
+/// `enabled` in the token's own section: only an explicit no (`false`, `no`,
+/// `off`, `0`, any case) switches the plugin off. Absent, empty or anything
+/// else is on — the key is a switch, and a typo must not silence a hunter.
+pub fn module_enabled(config: &Value, token: &str) -> bool {
+    match module_key(config, token, "enabled") {
+        Some(value) => !["false", "no", "off", "0"].iter().any(|no| no.eq_ignore_ascii_case(value.trim())),
+        None => true,
+    }
 }
 
 /// The one broker session: config on connect, the self-test inbox, the
@@ -1170,6 +1206,22 @@ macro_rules! stamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `enabled` switches a plugin off only on an explicit no; absent or
+    /// garbled is on (ROAD-3478: the runner, not each plugin, honours it).
+    #[test]
+    fn enabled_is_off_only_on_an_explicit_no() {
+        let config = |v: &str| ini_to_json(&format!("[probe]\nenabled = {v}\n"));
+        for no in ["false", "FALSE", "no", "off", "0", " false "] {
+            assert!(!module_enabled(&config(no), "probe"), "{no:?} switches it off");
+        }
+        for yes in ["true", "yes", "1", "on", "flase", ""] {
+            assert!(module_enabled(&config(yes), "probe"), "{yes:?} leaves it on");
+        }
+        assert!(module_enabled(&ini_to_json("[probe]\nraise = always-on\n"), "probe"), "absent is on");
+        assert!(module_enabled(&config("false"), "other"), "another section's switch is not this one's");
+        assert!(!module_enabled(&ini_to_json("[PROBE]\nenabled = false\n"), "probe"), "section matched without case");
+    }
 
     /// The tick carries the loopback's counters (ROAD-3478), and contracts'
     /// rule reads it as it reads `GET /telemetry`: a number, never absent.

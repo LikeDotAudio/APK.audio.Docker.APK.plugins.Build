@@ -421,6 +421,30 @@ class LoopbackTelemetry(unittest.TestCase):
             runner._LOOPBACK.clear()
             runner._LOOPBACK.update(saved)
 
+    def test_enabled_false_reads_stub_disabled_in_config(self):
+        """lib.rs parity (ROAD-3478): the runner honours `enabled = false`."""
+        for no in ("false", "FALSE", " off ", "no", "0"):
+            self.assertFalse(runner.module_enabled({"probe": {"enabled": no}}, "probe"), no)
+        for yes in ("true", "1", "flase", ""):
+            self.assertTrue(runner.module_enabled({"probe": {"enabled": yes}}, "probe"), yes)
+        self.assertTrue(runner.module_enabled({"probe": {}}, "probe"), "absent is on")
+        self.assertFalse(runner.module_enabled({"PROBE": {"enabled": "false"}}, "probe"))
+        saved = dict(runner._LOOPBACK)
+        try:
+            runner._LOOPBACK.update(manifest=runner.Manifest.parse(self.MANIFEST), started=0.0,
+                                    disabled=runner.DISABLED_REASON)
+            if runner.telemetry_rule() is not None:
+                document = runner.telemetry_document()
+                self.assertEqual((document["state"], document["reason"]), ("stub", "disabled in config"))
+                self.assertEqual(runner.telemetry_rule().observed_state(document), "stub")
+            tick = runner.tick_sample(1)
+            self.assertEqual((tick["state"], tick["reason"]), ("stub", "disabled in config"))
+            runner._LOOPBACK["disabled"] = None
+            self.assertNotIn("state", runner.tick_sample(1), "switched on, the tick is lib.rs's shape")
+        finally:
+            runner._LOOPBACK.clear()
+            runner._LOOPBACK.update(saved)
+
     def test_the_environment_moves_or_disables_the_port(self):
         self.assertEqual(runner.chosen_port(8190, None), 8190)
         self.assertEqual(runner.chosen_port(8190, " 8191 "), 8191)
