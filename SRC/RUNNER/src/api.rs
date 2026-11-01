@@ -196,6 +196,12 @@ pub fn document(token: &str, context: &Context, config: &Value, live: &Liveness)
             "health_file": crate::health_file(),
         },
 
+        // WHERE ITS OWN LOOPBACK TELEMETRY ANSWERS (ROAD-3472): `{bind, port,
+        // routes}`, or null for a binary that declared no manifest. The
+        // address only — the counters are samples and stay off a retained
+        // document; NODE.BareMetal's supervisor asks the port for them.
+        "loopback": crate::loopback::api_section(),
+
         // WHERE IT IS CONNECTED. No credential ever appears here.
         "broker": {
             "host": context.broker_host,

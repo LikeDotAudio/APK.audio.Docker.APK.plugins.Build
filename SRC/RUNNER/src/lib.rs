@@ -68,6 +68,7 @@
 
 pub mod api;
 pub mod jobs;
+pub mod loopback;
 pub mod panels;
 pub mod presence;
 pub mod republish;
@@ -81,6 +82,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apkaudio_contracts::agent_state::AgentReport;
+/// For [`main!`]'s `manifest =`: the contract's `embedded_manifest!`, reached
+/// through this crate so a plugin need not name the contracts crate itself.
+#[doc(hidden)]
+pub use apkaudio_contracts as __contracts;
 use apkaudio_contracts::baremetal_io;
 use apkaudio_contracts::self_test::{Check, Depth, Engaged, Engagement, Report, LEAF_ENGAGE, LEAF_RUN};
 use rumqttc::{Client, Event, Packet, QoS};
@@ -434,6 +439,17 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
     api_context.agents = agents.iter().map(|(name, _)| name.to_string()).collect();
     if let Some(path) = &override_path {
         api_context.config_source = path.clone();
+    }
+
+    // THE LOOPBACK TELEMETRY (ROAD-3472), before the sessions, so the port
+    // it bound is in the first `incoming/api` they publish. Nothing happens
+    // here for a binary that declared no manifest.
+    if let Some(first) = plugins.first() {
+        let config_text = override_path
+            .as_ref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_else(|| first.config_ini.to_string());
+        loopback::start(first.token, &ini_to_json(&config_text));
     }
 
     // 1 + 2 + 3 + 4: one session per module, each on its own thread.
@@ -1020,17 +1036,38 @@ fn unix_now() -> u64 {
 /// own path (LOOSE-runner-kind-pod).
 #[macro_export]
 macro_rules! main {
-    ($(kind = $kind:literal,)? token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?], panels = [$($family:ident),+ $(,)?] $(,)?) => {
+    ($(kind = $kind:literal,)? token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?], panels = [$($family:ident),+ $(,)?] $(, manifest = $manifest:literal)? $(,)?) => {
         fn main() {
             $($crate::stamp_plugin_kind($kind);)?
+            $($crate::__declare_manifest!($manifest);)?
             $($crate::panel!($family);)+
             $crate::__main_body!($token, $lib, [$($run),+]);
         }
     };
-    ($(kind = $kind:literal,)? token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?] $(,)?) => {
+    ($(kind = $kind:literal,)? token = $token:literal, lib = $lib:ident, run = [$($run:ident),+ $(,)?] $(, manifest = $manifest:literal)? $(,)?) => {
         fn main() {
             $($crate::stamp_plugin_kind($kind);)?
+            $($crate::__declare_manifest!($manifest);)?
             $crate::__main_body!($token, $lib, [$($run),+]);
+        }
+    };
+}
+
+/// Compile the CALLING crate's manifest in and declare it to [`loopback`]
+/// (ROAD-3472). [`main!`]'s `manifest = "agent.toml"` writes this; a
+/// hand-written `main` may write `apk_plugin_runner::__declare_manifest!("agent.toml");`
+/// before [`serve`]. A manifest that does not parse is a build defect said at
+/// startup, exit 78 (EX_CONFIG) — the crate's own `cargo test` should parse it first.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __declare_manifest {
+    ($manifest:literal) => {
+        match $crate::__contracts::embedded_manifest!($manifest) {
+            Ok(manifest) => $crate::loopback::declare(manifest, env!("CARGO_PKG_VERSION")),
+            Err(error) => {
+                eprintln!("🛑 {} does not parse: {error}", $manifest);
+                ::std::process::exit(78);
+            }
         }
     };
 }
