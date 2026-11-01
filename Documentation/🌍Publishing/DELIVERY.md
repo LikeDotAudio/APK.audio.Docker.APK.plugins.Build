@@ -97,3 +97,6 @@ Since the audit:
   - NIC / Wi-Fi / Bluetooth: 90 s, where they were forgotten silently at 300 s; a Bluetooth peer going quiet "left".
 
   Every reported thing also dies when its agent's `incoming/telemetry` misses 3 ticks (`agent_bus.rs`, `state/lifecycle/agents.rs`, NODE.BareMetal's judgement); those deaths never orphan the plugin. The graveyard keeps 100 (the reaper kept 50, the patrol 100). Resurrect never probes a thing only its agent can reach (`DeathRecord.can_probe`). The scanner's pass no longer drops a device it stops verifying: the device is shown offline and dies by `device_ttl`. `Ctx::excite` and `serving` replace the per-wire launch calls, `touch_serving_plugins`' special cases and orphans.rs' per-token match. PTP and SAP are always on and are no longer orphaned. Verified: engine `cargo test` 147 → 164; `./.apk.scripts/check.sh lifecycle engine`.
+
+## Releases
+- **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — no SDK pin; every manifest says 2.0.0; GitHub release `v2.0.0`.

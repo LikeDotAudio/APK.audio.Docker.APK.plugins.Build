@@ -150,7 +150,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "apk-discovery-engine"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-aes67"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "alsa 0.9.1",
  "apk-plugin-runner",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-aes70"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-appletv"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-bluetooth"
-version = "0.3.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-chromecast"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-dante"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-desktop-monitor"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -284,14 +284,14 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-desktop-monitor-pi-tree"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apkaudio-ocabin",
 ]
 
 [[package]]
 name = "apkaudio-dnssd"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-ember"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apkaudio-contracts",
  "nom",
@@ -316,7 +316,7 @@ version = "0.1.0"
 
 [[package]]
 name = "apkaudio-machine"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-mib"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-midi"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-milan"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-ndi"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-netbox"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-netgear"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -418,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-nic"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-nmos-control"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-osc"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-ping"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-playstation"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-plugin-modules-network"
-version = "0.2.0"
+version = "2.0.0"
 dependencies = [
  "apkaudio-contracts",
  "apkaudio-ocabin",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-printers"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-ptp"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-sap"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-serial-com"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-spacenavigator"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-trendnet"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-trunk_caster"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-trunk_sim"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-visa"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-bench",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-webrtc-to-soundcard"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "apk-plugin-runner",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-wifi"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
