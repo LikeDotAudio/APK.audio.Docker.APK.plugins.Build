@@ -158,6 +158,8 @@ class PluginApi:
         self.authenticated = authenticated
         self.started = time.monotonic()
         self._client = None
+        # The runner's `loopback_api_section()` once the server is bound.
+        self.loopback: Optional[Dict[str, Any]] = None
 
     # ---------------------------------------------------------------- the doc
 
@@ -210,10 +212,11 @@ class PluginApi:
                 "stall_detection": last_tick_age_s is not None,
                 "health_file": self.health_file,
             },
-            # Where the plugin's own loopback telemetry answers (ROAD-3472).
-            # The Python runner serves none yet, so null: the supervisor reads
-            # a Python plugin as `unknown`, never as serving. api.rs fills it.
-            "loopback": None,
+            # Where the plugin's own loopback telemetry answers (ROAD-3472):
+            # `{bind, port, routes}` when apk_plugin_runner served one (it sets
+            # `self.loopback`, ROAD-3478), else null — a bare probe or a plugin
+            # with no agent.toml, which the supervisor reads as `unknown`.
+            "loopback": self.loopback,
             "broker": {
                 "host": self.broker_host,
                 "port": self.broker_port,

@@ -23,7 +23,10 @@
 #   3. api shape    check-api-shape.py: Rust and Python publish the same keys
 #   4. volumes      Docker/plugin-base.yml declares exactly plugin-volumes.yml's
 #                   volumes (compose hashes the declaration; see that file)
-#   5. includes     the compose `include:` list, the Cargo members and PLUGINS/
+#   5. loopback     check-loopback-ports.py: every agent.toml / agents.json
+#                   telemetry port is inside RUNNER/loopback-ports.ini's range
+#                   and claimed once (ROAD-3478)
+#   6. includes     the compose `include:` list, the Cargo members and PLUGINS/
 #                   agree — DockTor's K8/plugin-includes.sh, run from here too
 #                   (skipped, and said, when DockTor is not checked out beside us)
 set -euo pipefail
@@ -54,6 +57,9 @@ if base != shared:
     sys.exit("plugin-base.yml's volumes differ from plugin-volumes.yml's:\n  " + "\n  ".join(base) + "\n vs\n  " + "\n  ".join(shared))
 print("  identical:", ", ".join(l.strip().rstrip(":") for l in shared if re.match(r"^  \S", l)))
 EOF
+echo "▶ loopback telemetry ports"
+python3 RUNNER/check-loopback-ports.py
+
 echo "▶ include list / members / PLUGINS agree"
 includes="$here/../../../POD.manager/MANAGER.Docktor/K8/plugin-includes.sh"
 if [ -x "$includes" ]; then

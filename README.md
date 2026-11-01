@@ -65,6 +65,15 @@ Python twin of `main!`: config, last will, telemetry, self test, `incoming/api`,
 stall watchdog and the same exit codes; `RUNNER/python/test_apk_plugin_runner.py` checks it against
 `RUNNER/src/lib.rs` and `contracts/rust`. `PLUGINS/_template/python` is the template's Python twin
 (`new-plugin.sh NAME ROLE --python`).
+**Loopback telemetry (ROAD-3472, ROAD-3478).** A binary that says `main!(…, manifest = "agent.toml")` (Python:
+`runner.main(…, manifest="agent.toml")`) serves `GET /status` and `GET /telemetry` on `127.0.0.1` at its
+agent.toml's `[telemetry] port`: `running` until it calls `loopback::packet_received()` (Python
+`runner.packet_received()`) for a packet off its own wire, `serving` after, `failed` after `loopback::fatal`,
+`stub` for a stub manifest; NODE.BareMetal's supervisor polls it. Every runner publish is counted
+(`messages_published` / `publish_failures`), and the `incoming/telemetry` tick carries the same `counters`
+block. Ports come from ONE range, `RUNNER/loopback-ports.ini` (8190–8259); each agent's port lives in its own
+agent.toml, and `RUNNER/check-loopback-ports.py` (run by `SRC/check.sh`; `--next` prints a free one) refuses a
+port outside the range or claimed twice. `APK_TELEMETRY_PORT` moves one process (0 = off).
 Its `kind` is `plugin` unless the binary says `main!(kind = "worker", …)`, and its `pod` is the `POD.*`
 folder on the crate's own source path (stamped by `stamp!`; an unstamped binary takes the runner's) — never
 a constant, so Worker-WIRELESS_CSV reads as a POD.THIN worker in GET /plugins.

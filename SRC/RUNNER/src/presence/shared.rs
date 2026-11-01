@@ -114,7 +114,7 @@ fn speaker() -> &'static Sender<(Client, Vec<Publication>)> {
             .spawn(move || {
                 for (client, publications) in rx {
                     for p in publications {
-                        let _ = client.publish(p.topic, QoS::AtLeastOnce, true, p.payload);
+                        crate::loopback::published(client.publish(p.topic, QoS::AtLeastOnce, true, p.payload).is_ok());
                     }
                 }
             })

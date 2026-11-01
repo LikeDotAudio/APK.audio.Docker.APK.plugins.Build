@@ -550,6 +550,32 @@ pub fn serve_group(plugins: Vec<Plugin>, agents: Vec<Agent>) -> ! {
     }
 }
 
+/// The `incoming/telemetry` tick document.
+///
+/// `counters` is the loopback telemetry's own block (ROAD-3478) — the same
+/// four numbers `GET /telemetry` serves, in every binary whether or not it
+/// declared a manifest (the counters run regardless; only the HTTP surface is
+/// opt-in). So a bus reader can apply contracts' rule
+/// (`baremetal_telemetry::observed_state`, which reads
+/// `counters.packets_received`) to the tick exactly as the supervisor applies
+/// it to the loopback, without a port. No contract schema describes this
+/// document; adding a key is compatible with every reader of the other four.
+pub fn tick_sample(uptime_s: u64) -> Value {
+    let counters = loopback::counters();
+    json!({
+        "uptime_s": uptime_s,
+        "pid": std::process::id(),
+        "last_tick_age_s": stalest_tick().map(|(_, age)| age),
+        "image_rev": std::env::var("APK_IMAGE_REV").ok(),
+        "counters": {
+            "packets_received": counters.packets_received,
+            "messages_published": counters.messages_published,
+            "publish_failures": counters.publish_failures,
+            "unread_config_keys": counters.unread_config_keys,
+        },
+    })
+}
+
 /// The one broker session: config on connect, the self-test inbox, the
 /// telemetry tick. Returns the handle the watchdog polls.
 fn spawn_session(
@@ -604,14 +630,11 @@ fn spawn_session(
             // A silent device's panel leaves on the tick (`panels_expire_after_s`).
             let expired = book.lock().unwrap_or_else(|e| e.into_inner()).expire(Instant::now());
             publish_panels(&client, expired);
-            let sample = json!({
-                "uptime_s": started.elapsed().as_secs(),
-                "pid": std::process::id(),
-                "last_tick_age_s": stalest_tick().map(|(_, age)| age),
-                "image_rev": std::env::var("APK_IMAGE_REV").ok(),
-            });
+            let sample = tick_sample(started.elapsed().as_secs());
             if let Ok((t, retain)) = baremetal_io::module_incoming(token, "telemetry") {
-                let _ = client.try_publish(t, QoS::AtMostOnce, retain, sample.to_string());
+                // Counted like every other publish: a full queue drops this
+                // sample, and the drop is a `publish_failures`, not silence.
+                loopback::published(client.try_publish(t, QoS::AtMostOnce, retain, sample.to_string()).is_ok());
             }
             write_health_file();
             std::thread::sleep(TICK);
@@ -718,13 +741,13 @@ fn publish_config(client: &Client, topic: &str, token: &str, config: &Value, bro
         "path": format!("{token}/config.ini"),
         "source": "plugin",
     });
-    let _ = client.try_publish(format!("{topic}/config"), QoS::AtLeastOnce, true, payload.to_string());
-    let _ = client.try_publish(format!("{topic}/status"), QoS::AtLeastOnce, true, "online");
+    loopback::published(client.try_publish(format!("{topic}/config"), QoS::AtLeastOnce, true, payload.to_string()).is_ok());
+    loopback::published(client.try_publish(format!("{topic}/status"), QoS::AtLeastOnce, true, "online").is_ok());
     // The hostname only to a broker the bench owns — the rule beat.rs and
     // mqtt.rs follow, for the reason mqtt.rs::broker_is_local gives.
     if broker_is_ours {
         if let Some(machine) = machine_name() {
-            let _ = client.try_publish(format!("{topic}/host"), QoS::AtLeastOnce, true, machine);
+            loopback::published(client.try_publish(format!("{topic}/host"), QoS::AtLeastOnce, true, machine).is_ok());
         }
     }
     println!("📡 [{token}] config published retained to {topic}/config (+ /status=online)");
@@ -734,7 +757,7 @@ fn publish_config(client: &Client, topic: &str, token: &str, config: &Value, bro
 /// reason the telemetry tick gives.
 fn publish_panels(client: &Client, out: Vec<panels::Publication>) {
     for (topic, payload) in out {
-        let _ = client.try_publish(topic, QoS::AtLeastOnce, true, payload);
+        loopback::published(client.try_publish(topic, QoS::AtLeastOnce, true, payload).is_ok());
     }
 }
 
@@ -762,7 +785,7 @@ fn publish_api(
     };
     let document = api::document(token, context, config, &live);
     if let Ok((topic, retain)) = baremetal_io::module_api(token) {
-        let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, document.to_string());
+        loopback::published(client.try_publish(topic, QoS::AtLeastOnce, retain, document.to_string()).is_ok());
     }
 }
 
@@ -786,12 +809,12 @@ fn engage(
         return;
     };
     for (topic, payload, retain) in withdrawal.publications().unwrap_or_default() {
-        let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+        loopback::published(client.try_publish(topic, QoS::AtLeastOnce, retain, payload).is_ok());
     }
     if let Some(state) = withdrawal.agent_state() {
         if let Ok(report) = AgentReport::new(token, state, "withdrawn onto the workbench — findings are not live") {
             for (topic, payload, retain) in report.publications().unwrap_or_default() {
-                let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+                loopback::published(client.try_publish(topic, QoS::AtLeastOnce, retain, payload).is_ok());
             }
         }
     }
@@ -799,7 +822,7 @@ fn engage(
         let stamp = withdrawal.device_last_online(unix_now());
         let topics: Vec<String> = presence.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
         for topic in &topics {
-            let _ = client.try_publish(topic.clone(), QoS::AtLeastOnce, true, stamp.clone());
+            loopback::published(client.try_publish(topic.clone(), QoS::AtLeastOnce, true, stamp.clone()).is_ok());
         }
         println!("🧪 [{token}] withdrawn — {} device(s) taken offline", topics.len());
     } else {
@@ -822,12 +845,12 @@ fn perform(client: &Client, register: &Mutex<Engagement>, token: &str, door: fn(
     if let Ok((topic, retain)) =
         baremetal_io::module_incoming(token, apkaudio_contracts::self_test::LEAF_RESULT)
     {
-        let _ = client.try_publish(
+        loopback::published(client.try_publish(
             topic,
             QoS::AtLeastOnce,
             retain,
             apkaudio_contracts::self_test::Verdict::Running.as_str(),
-        );
+        ).is_ok());
     }
     let permitted = register.lock().unwrap_or_else(|e| e.into_inner()).permit(token, depth);
     let mut report = match permitted {
@@ -847,7 +870,7 @@ fn perform(client: &Client, register: &Mutex<Engagement>, token: &str, door: fn(
 
 fn publish_report(client: &Client, report: &Report) {
     for (topic, payload, retain) in report.publications().unwrap_or_default() {
-        let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+        loopback::published(client.try_publish(topic, QoS::AtLeastOnce, retain, payload).is_ok());
     }
 }
 
@@ -1147,6 +1170,20 @@ macro_rules! stamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tick carries the loopback's counters (ROAD-3478), and contracts'
+    /// rule reads it as it reads `GET /telemetry`: a number, never absent.
+    #[test]
+    fn the_telemetry_tick_carries_the_counters_the_rule_reads() {
+        let sample = tick_sample(7);
+        assert_eq!(sample["uptime_s"], 7);
+        for key in ["packets_received", "messages_published", "publish_failures"] {
+            assert!(sample["counters"][key].is_u64(), "counters.{key} is a number");
+        }
+        assert!(sample["counters"].get("unread_config_keys").is_some(), "null when undeclared, never absent");
+        let state = apkaudio_contracts::baremetal_telemetry::observed_state(Some(&sample));
+        assert_ne!(state, apkaudio_contracts::baremetal_telemetry::ServingState::Unknown);
+    }
 
     #[test]
     fn no_argument_starts_the_agent_and_any_argument_stops_it_first() {
