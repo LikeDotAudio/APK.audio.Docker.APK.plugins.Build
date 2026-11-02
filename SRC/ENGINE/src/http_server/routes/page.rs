@@ -45,6 +45,36 @@ mod tests {
         assert!(STATUS_HTML.contains("count-badge-sap"));
         assert!(STATUS_HTML.contains("Sweep Network Now"));
         assert!(STATUS_HTML.contains("Graveyard (Died)"));
+        // Each discovery tab has its graveyard section and matching body id
+        for tab_body in [
+            "graveyard-body-devices",
+            "graveyard-body-visa",
+            "graveyard-body-ips",
+            "graveyard-body-macs",
+            "graveyard-body-vendors",
+            "graveyard-body-plugins",
+            "graveyard-body-mdns",
+            "graveyard-body-ptp",
+            "graveyard-body-sap",
+            "graveyard-body-ravenna",
+            "graveyard-body-ping",
+            "graveyard-body-serial",
+            "graveyard-body-midi",
+            "graveyard-body-nic",
+            "graveyard-body-wifi",
+            "graveyard-body-bluetooth",
+            "graveyard-body-maps",
+            "graveyard-body-dante",
+        ] {
+            assert!(
+                STATUS_HTML.contains(tab_body),
+                "status.html is missing discovery tab graveyard {tab_body}"
+            );
+        }
+        // Wi-Fi & Bluetooth Maps have their own menu item and CAD RF placement section.
+        assert!(STATUS_HTML.contains("Wi-Fi &amp; Bluetooth Maps"));
+        assert!(STATUS_HTML.contains("count-badge-maps"));
+        assert!(STATUS_HTML.contains("wifi-cad-heatmap-section"));
         // The instruments have a tab of their own, and the roster feeds it.
         assert!(STATUS_HTML.contains("Discovered VISA"));
         assert!(STATUS_HTML.contains("visa-table-body"));
@@ -78,6 +108,7 @@ mod tests {
             "function renderPlugins(",
             "function renderDevices(",
             "function renderDeaths(",
+            "function renderDeathRow(",
             "function renderSniffers(",
             "function renderMdnsTargets(",
             "function renderEvents(",
