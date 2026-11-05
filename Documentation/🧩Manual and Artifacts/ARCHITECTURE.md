@@ -30,7 +30,7 @@
 - `reporter.rs` — the MQTT publisher (presence, `_Counter`, `_lifecycle`, `_death`, Dante flows).
 - `bus_topics.rs` — every topic root the readers and the reporter use, built from `apkaudio_contracts::topics` / `baremetal_io` (no root is spelled in this crate outside tests).
 - `scanner/idn.rs` reads the instrument family from `apkaudio-known-devices` (the catalogue), and `scanner/gpib/gateway.rs` holds `bus_is_dark`: the engine links no plugin crate.
-- `http_server/` — router and routes for `/`, `/api/*`; `status.html` is the dashboard.
+- `http_server/` — router and routes for `/`, `/api/*`; `status.html` is the dashboard — the one copy (the OS window's is generated from it by `.apk.scripts/sync_discovery_page.py`). `routes/assets.rs` serves the files it links, compiled in: `cad-wifi-heatmap.js` (byte copy of the OS module), `vendor/apk-table/*`, `vendor/apk-contracts/apk-tokens.css`.
 
 Data flow: wire or bus → listener → `DiscoveryMsg` → coordinator → `state/` → reporter (MQTT) and HTTP snapshot; TTL tick → `reap_dead` (every live table: TTL, agent liveness) → `bury` → graveyard → zero-length retained erasures → launcher/killer via DockTor on the bus.
 

@@ -39,6 +39,13 @@ python3 -m unittest discover -s RUNNER/python -p 'test_*.py'   # 26 (2026-10-31)
 - `--keep-going` means a broken plugin crate does not fail the build; read `/usr/local/bin/FAILED` in the image.
 - `check-api-shape.py` runs by hand here (in `SRC/check.sh`) and in every plugin repo's plugin-ci.yml step 3.
 
+## Delivered 2026-11-04: one status page, the SDK look, the image builds again
+
+- `status.html` and the OS window's copy had drifted ~1,450 lines apart; a three-way merge (base `8c25094`) put both sides here and the OS copy is now generated (`.apk.scripts/sync_discovery_page.py`, lane `discoverypage`, 13 tests).
+- The 900-line inline heatmap and the table kit are linked and served (`routes/assets.rs`); colours come from the brand/state tokens; the last 16 raw tables draw through APKTable; no second brand bar inside an OS window.
+- `Docker/Dockerfile` copies `contracts/problems` (`problems.rs` `include_str!`s it) — without it no image of this workspace built.
+- Verified: `cargo test` 181 passed; image built and mounted; `:8120` and `/discovery/` serve the page and its four files; headless, 65 tables drawn standalone and in an OS window (1080×700).
+
 ## Delivered 2026-10-31: portable file names (no `:` `|` or case twins)
 
 - The monorepo now checks out on Windows and macOS: no tracked name holds `<>:"|?*`, a trailing dot or space, a device name or a case-only twin. Colon folders became dot folders (the POD.x convention).

@@ -116,6 +116,25 @@ curl -s http://127.0.0.1:8120/api/status | jq .
 curl -s -X POST http://127.0.0.1:8120/api/scan
 ```
 
+### One page, two doors
+
+`SRC/ENGINE/src/status.html` is the only copy of this page. The OS window
+(`PODS/POD.THIN/OS/Discovery Engine/index.html`) is written from it — edit
+here, then:
+
+```bash
+python3 .apk.scripts/sync_discovery_page.py          # writes the OS copy (./vendor/ -> ../vendor/) and the heatmap copy
+bash .apk.scripts/check.sh discoverypage             # drift + the page's own tests
+```
+
+The page links, and this server serves, `./cad-wifi-heatmap.js`,
+`./vendor/apk-table/apk-table.{js,css}` and `./vendor/apk-contracts/apk-tokens.css`.
+It reads the brand and state tokens (`var(--apk-accent)`, `var(--apk-state-*)`),
+draws every table with APKTable, finds the engine at `/discovery/api`, then
+`:8120`, then the bundled snapshot, and hides its own brand bar inside an OS
+window. Rebuild `DISCOVERY.Engine`, `WEB.OsApi` and `WEB.Frontend-Assets` to see
+a change on both doors.
+
 ### Endpoints
 
 | Endpoint | Method | Format | Description |
@@ -137,6 +156,7 @@ curl -s -X POST http://127.0.0.1:8120/api/scan
 | `/api/visa/refresh` | `POST` | JSON | Refresh one VISA instrument: `*IDN?` from here for a LAN/GPIB one, or ask the VISA agent on the bus for a serial one; 503 if the engine has no bus |
 | `/api/capture-points` | `GET` | JSON | Capture points as the plugins' topic trees describe them (`?category=protocol/type`) |
 | `/api/capture-points/verify` | `POST` | JSON | Probe one capture point (`id`) from the engine now |
+| `/cad-wifi-heatmap.js`, `/vendor/apk-table/apk-table.{js,css}`, `/vendor/apk-contracts/apk-tokens.css` | `GET` | JS / CSS | The page's kit, compiled in (`routes/assets.rs`) |
 
 ### What the status page shows
 
