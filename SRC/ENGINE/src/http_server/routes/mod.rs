@@ -3,6 +3,7 @@
 //! One file per group of routes. Each handler takes the request and the
 //! context and returns the `Response` the router writes.
 
+pub(super) mod assets;
 pub(super) mod capture;
 pub(super) mod graveyard;
 pub(super) mod kick;

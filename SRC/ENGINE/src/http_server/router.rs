@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::context::Ctx;
 use super::request::Request;
 use super::response::Response;
-use super::routes::{capture, graveyard, kick, page, sweep, views, visa};
+use super::routes::{assets, capture, graveyard, kick, page, sweep, views, visa};
 
 pub(super) fn handle(mut stream: TcpStream, ctx: Ctx) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -26,6 +26,7 @@ fn route(req: &Request, ctx: &Ctx) -> Response {
 
     let handler: fn(&Request, &Ctx) -> Response = match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") | ("GET", "/status") | ("GET", "/index.html") => page::index,
+        ("GET", path) if assets::find(path).is_some() => assets::serve,
         ("GET", "/api/status") => views::status,
         ("GET", "/api/devices") => views::devices,
         ("GET", "/api/looking-for") => views::looking_for,

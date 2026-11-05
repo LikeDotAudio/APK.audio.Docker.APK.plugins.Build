@@ -31,6 +31,11 @@ impl Response {
         Response { code, reason, content_type: HTML, body: body.into() }
     }
 
+    /// A file compiled into the binary, served with its own type.
+    pub(super) fn asset(content_type: &'static str, body: &'static str) -> Self {
+        Response { code: 200, reason: "OK", content_type, body: Cow::Borrowed(body) }
+    }
+
     /// The CORS preflight answer.
     pub(super) fn no_content() -> Self {
         Response { code: 204, reason: "No Content", content_type: "text/plain", body: Cow::Borrowed("") }

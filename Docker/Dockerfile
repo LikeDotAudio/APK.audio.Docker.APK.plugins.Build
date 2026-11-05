@@ -51,6 +51,8 @@ COPY rust-toolchain.toml ./
 # is involved. `tokens/` rides along because tokens.rs compiles brand.json in.
 COPY ["contracts/rust",   "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/rust"]
 COPY ["contracts/tokens", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/tokens"]
+# problems.rs include_str!s ../../problems/problems.json — the errors-and-fixes catalogue.
+COPY ["contracts/problems", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/problems"]
 # EVERY WORKSPACE MEMBER, AT ITS CHECKOUT PATH. The members live in their own
 # stack repos at the pod root, and cargo refuses a workspace with a member
 # missing, so each lands where the manifest's relative path says. A directory

@@ -4,27 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>APK.audio — Discovery Engine Status</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%230b0b12' stroke='%2300e5ff' stroke-width='4'/><circle cx='45' cy='45' r='24' stroke='%2300e5ff' stroke-width='6' fill='none'/><line x1='62' y1='62' x2='82' y2='82' stroke='%23ff9000' stroke-width='8' stroke-linecap='round'/><circle cx='45' cy='45' r='6' fill='%2300ff66'/></svg>">
+  <!-- ONE PAGE, TWO DOORS. This file is the engine's own page (compiled in,
+       served on :8120 and through /discovery/), and the OS window's page is
+       written FROM it by .apk.scripts/sync_discovery_page.py — never edited
+       there. The files beside it come the same way: the brand and state tokens
+       and THE ONE TABLE from the SDK's shared web kit, the Wi-Fi heatmap from
+       the OS module. Paths are ./ here; the OS copy reads ../vendor/. -->
+  <script>if (window.top !== window.self) document.documentElement.classList.add('apk-embedded');</script>
+  <link rel="stylesheet" href="./vendor/apk-contracts/apk-tokens.css">
+  <link rel="stylesheet" href="./vendor/apk-table/apk-table.css">
+  <script src="./cad-wifi-heatmap.js"></script>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%230b0b12' stroke='%23f4902c' stroke-width='4'/><circle cx='45' cy='45' r='24' stroke='%23f4902c' stroke-width='6' fill='none'/><line x1='62' y1='62' x2='82' y2='82' stroke='%23ff9000' stroke-width='8' stroke-linecap='round'/><circle cx='45' cy='45' r='6' fill='%2300ff66'/></svg>">
   <style>
     :root {
-      --ground: #0b0b12;
-      --panel: #141422;
-      --panel-alt: #1a1a2e;
-      --panel-hover: #222238;
-      --edge: #26263a;
-      --edge-bright: #3a3a58;
-      --ink: #e6e9ef;
-      --ink-dim: #8b93a1;
-      --ink-muted: #565d6d;
+      --ground: #121212;
+      --panel: #1a1a1a;
+      --panel-alt: #1f1f1f;
+      --panel-hover: #262626;
+      --edge: #2c2c2c;
+      --edge-bright: #444444;
+      --ink: #e0e0e0;
+      --ink-dim: #888888;
+      --ink-muted: #5c5c5c;
       
-      --accent: #00e5ff;       /* Cyber Cyan */
-      --accent-glow: rgba(0, 229, 255, 0.18);
-      --orange: #ff9000;       /* Signal Orange */
-      --orange-glow: rgba(255, 144, 0, 0.18);
-      --ok: #00ff66;           /* Active Green */
-      --ok-glow: rgba(0, 255, 102, 0.18);
-      --warn: #ffb300;         /* Standby Yellow */
-      --bad: #ff5252;          /* Disabled Red */
+      --accent: var(--apk-accent);
+      --accent-glow: var(--apk-accent-tint);
+      --orange: var(--apk-accent);
+      --orange-glow: var(--apk-accent-tint);
+      --ok: var(--apk-state-good);
+      --ok-glow: var(--apk-state-good-tint);
+      --warn: var(--apk-state-kinda);
+      --bad: var(--apk-state-dead);
       --purple: #b388ff;       /* Protocol Purple */
 
       /* How much room <main> leaves under itself for the fixed counter dock.
@@ -34,12 +44,19 @@
     }
 
     * { box-sizing: border-box; }
+    table, code, pre, .mono, .spec-val, .tab-count { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+
+    /* Inside an OS window the window's own header already carries the icon and
+       the name; a second brand bar under it says the same thing twice (the rule
+       mount-web-app.js keeps for every web display). The actions stay. */
+    .apk-embedded header { position: static; padding: 6px 12px; justify-content: flex-end; }
+    .apk-embedded .brand { display: none; }
     body {
       margin: 0;
       padding: 0;
       background-color: var(--ground);
       color: var(--ink);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 13px;
       line-height: 1.5;
     }
@@ -130,18 +147,18 @@
     }
 
     .btn-primary:hover {
-      background: #ffa726;
-      border-color: #ffa726;
+      background: var(--apk-accent-hover);
+      border-color: var(--apk-accent-hover);
     }
 
     .btn-accent {
-      background: rgba(0, 229, 255, 0.12);
+      background: rgba(var(--apk-accent-rgb), 0.12);
       color: var(--accent);
-      border-color: rgba(0, 229, 255, 0.4);
+      border-color: rgba(var(--apk-accent-rgb), 0.4);
     }
 
     .btn-accent:hover {
-      background: rgba(0, 229, 255, 0.2);
+      background: rgba(var(--apk-accent-rgb), 0.2);
       border-color: var(--accent);
     }
 
@@ -419,7 +436,7 @@
       line-height: 1.3;
     }
     .kick-note.ok { color: var(--ok); }
-    .kick-note.dead { color: var(--bad, #ff6b6b); }
+    .kick-note.dead { color: var(--bad); }
 
     /* The probe's answer, under the button that asked for it. It stays until
        the row goes or the next press replaces it — a result that vanishes on a
@@ -481,9 +498,9 @@
 
     /* Green for the one distributing time, dim for the one consuming it — the
        point of the colour is that they are NOT the same kind of thing. */
-    .role-leader    { color: var(--ok);      border-color: rgba(0,255,102,0.45);  background: rgba(0,255,102,0.12); }
-    .role-announcer { color: var(--warn);    border-color: rgba(255,179,0,0.45);  background: rgba(255,179,0,0.12); }
-    .role-responder { color: var(--accent);  border-color: rgba(0,229,255,0.35);  background: rgba(0,229,255,0.10); }
+    .role-leader    { color: var(--ok);      border-color: rgba(var(--apk-state-good-rgb), 0.45);  background: rgba(var(--apk-state-good-rgb), 0.12); }
+    .role-announcer { color: var(--warn);    border-color: rgba(var(--apk-state-kinda-rgb), 0.45);  background: rgba(var(--apk-state-kinda-rgb), 0.12); }
+    .role-responder { color: var(--accent);  border-color: rgba(var(--apk-accent-rgb), 0.35);  background: rgba(var(--apk-accent-rgb), 0.10); }
     .role-follower  { color: var(--ink-dim); border-color: var(--edge);           background: var(--panel); }
     .role-unknown   { color: var(--ink-muted); border-color: var(--edge);         background: var(--panel); }
 
@@ -527,10 +544,10 @@
       color: var(--ink-dim);
     }
 
-    .svc-wire-visa  { color: var(--ok);     border-color: rgba(0,255,102,0.4); }
-    .svc-wire-mdns  { color: var(--accent); border-color: rgba(0,229,255,0.35); }
+    .svc-wire-visa  { color: var(--ok);     border-color: rgba(var(--apk-state-good-rgb), 0.4); }
+    .svc-wire-mdns  { color: var(--accent); border-color: rgba(var(--apk-accent-rgb), 0.35); }
     .svc-wire-ptp   { color: var(--purple); border-color: rgba(179,136,255,0.4); }
-    .svc-wire-sap   { color: var(--orange); border-color: rgba(255,144,0,0.4); }
+    .svc-wire-sap   { color: var(--orange); border-color: rgba(var(--apk-accent-rgb), 0.4); }
     .svc-wire-ping  { color: var(--ink-dim); border-color: var(--edge-bright); }
 
     .device-name { font-weight: 700; color: var(--ink); }
@@ -557,6 +574,8 @@
     .ext-links a { color: var(--accent); text-decoration: none; font-weight: 600; }
     .ext-links a:visited { color: var(--accent); }
     .ext-links a:hover { text-decoration: underline; }
+    a.run-pad { text-decoration: none; cursor: pointer; }
+    a.run-pad:hover { filter: brightness(1.3); box-shadow: 0 0 0 1px currentColor; }
     tr.flash td { animation: flash-row 1.6s ease-out; }
     @keyframes flash-row { from { background: var(--accent-glow); } to { background: transparent; } }
 
@@ -733,7 +752,7 @@
     }
 
     .filter-pill.active {
-      background: rgba(0, 229, 255, 0.15);
+      background: rgba(var(--apk-accent-rgb), 0.15);
       border-color: var(--accent);
       color: var(--accent);
     }
@@ -790,27 +809,27 @@
     }
 
     .badge-ok {
-      background: rgba(0, 255, 102, 0.12);
+      background: rgba(var(--apk-state-good-rgb), 0.12);
       color: var(--ok);
-      border: 1px solid rgba(0, 255, 102, 0.3);
+      border: 1px solid rgba(var(--apk-state-good-rgb), 0.3);
     }
 
     .badge-offline {
-      background: rgba(255, 82, 82, 0.12);
+      background: rgba(var(--apk-state-dead-rgb), 0.12);
       color: var(--bad);
-      border: 1px solid rgba(255, 82, 82, 0.3);
+      border: 1px solid rgba(var(--apk-state-dead-rgb), 0.3);
     }
 
     .badge-accent {
-      background: rgba(0, 229, 255, 0.12);
+      background: rgba(var(--apk-accent-rgb), 0.12);
       color: var(--accent);
-      border: 1px solid rgba(0, 229, 255, 0.3);
+      border: 1px solid rgba(var(--apk-accent-rgb), 0.3);
     }
 
     .badge-orange {
-      background: rgba(255, 144, 0, 0.12);
+      background: rgba(var(--apk-accent-rgb), 0.12);
       color: var(--orange);
-      border: 1px solid rgba(255, 144, 0, 0.3);
+      border: 1px solid rgba(var(--apk-accent-rgb), 0.3);
     }
 
     .badge-purple {
@@ -820,15 +839,15 @@
     }
 
     .badge-dying {
-      background: rgba(255, 179, 0, 0.12);
+      background: rgba(var(--apk-state-kinda-rgb), 0.12);
       color: var(--warn);
-      border: 1px solid rgba(255, 179, 0, 0.3);
+      border: 1px solid rgba(var(--apk-state-kinda-rgb), 0.3);
     }
 
     .badge-dead {
-      background: rgba(255, 82, 82, 0.16);
+      background: rgba(var(--apk-state-dead-rgb), 0.16);
       color: var(--bad);
-      border: 1px solid rgba(255, 82, 82, 0.45);
+      border: 1px solid rgba(var(--apk-state-dead-rgb), 0.45);
     }
 
     .badge-muted {
@@ -954,900 +973,6 @@
     }
   </style>
 <script>
-// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
-// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-
-const CAD_HOST_PROTOCOL = 'cad.like.audio/host@1';
-
-const METRES_PER_UNIT = {
-  m: 1.0,
-  mm: 0.001,
-  cm: 0.01,
-  in: 0.0254,
-  ft: 0.3048
-};
-
-// Standard Wi-Fi Power to Distance Model (Log-Distance Path Loss)
-function signalPctToDbm(pct) {
-  const val = Number(pct);
-  if (isNaN(val)) return -75.0;
-  return Math.round(((val / 2.0) - 100.0) * 10) / 10;
-}
-
-function rssiToDistanceM(dbm, txRefDbm = -42.0, pathLossN = 2.8) {
-  try {
-    const exp = (txRefDbm - dbm) / (10.0 * pathLossN);
-    const dist = Math.pow(10.0, exp);
-    return Math.round(Math.max(1.5, Math.min(80.0, dist)) * 10) / 10;
-  } catch {
-    return 10.0;
-  }
-}
-
-function dbmToColor(dbm) {
-  if (dbm >= -55.0) return '#10b981'; // Emerald - Excellent
-  if (dbm >= -67.0) return '#06b6d4'; // Cyan - Good
-  if (dbm >= -75.0) return '#f59e0b'; // Amber - Fair
-  if (dbm >= -85.0) return '#ef4444'; // Coral Red - Poor
-  return '#7c3aed';                  // Deep Violet - Dead Zone / Shadow
-}
-
-// Bluetooth RSSI to Distance Model (Log-Distance Path Loss in indoor studio environment)
-function rssiToBtDistanceM(rssi, txRefDbm = -59.0, pathLossN = 2.2) {
-  const val = Number(rssi);
-  if (isNaN(val)) return 3.5;
-  try {
-    const exp = (txRefDbm - val) / (10.0 * pathLossN);
-    const dist = Math.pow(10.0, exp);
-    return Math.round(Math.max(0.8, Math.min(25.0, dist)) * 10) / 10;
-  } catch {
-    return 3.5;
-  }
-}
-
-// Layout positioning for Bluetooth devices in local CAD room coordinates
-function calculateBluetoothLayout(bluetoothDevices = []) {
-  return (bluetoothDevices || []).map((bt, idx) => {
-    let rssi = bt.rssi != null ? Number(bt.rssi) : null;
-    if (rssi === null || isNaN(rssi)) {
-      if (bt.connected) rssi = -55.0;
-      else if (bt.paired) rssi = -68.0;
-      else rssi = -76.0;
-    }
-    const distM = rssiToBtDistanceM(rssi);
-
-    let hash = 0;
-    const str = bt.address || bt.name || `bt-${idx}`;
-    for (let i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) & 0xffffffff;
-    const baseAngle = Math.abs(hash % 360);
-    const angleRad = (((baseAngle + (idx * 45.0)) % 360.0) * Math.PI) / 180.0;
-
-    const locX = Math.round(distM * Math.sin(angleRad) * 10) / 10;
-    const locY = Math.round(distM * Math.cos(angleRad) * 10) / 10;
-
-    let iconSymbol = '🦷';
-    const kind = (bt.icon || '').toLowerCase();
-    if (kind.includes('audio') || kind.includes('headset') || kind.includes('headphone') || kind.includes('card')) iconSymbol = '🎧';
-    else if (kind.includes('mouse') || kind.includes('input')) iconSymbol = '🖱️';
-    else if (kind.includes('phone')) iconSymbol = '📱';
-    else if (kind.includes('computer')) iconSymbol = '💻';
-
-    return {
-      name: bt.name || 'Bluetooth Device',
-      address: bt.address || '',
-      manufacturer: bt.manufacturer || 'Unknown',
-      icon: bt.icon || 'bluetooth',
-      iconSymbol,
-      paired: Boolean(bt.paired),
-      connected: Boolean(bt.connected),
-      adapter: bt.adapter || 'hci0',
-      rssi,
-      distM,
-      locX,
-      locY
-    };
-  });
-}
-
-// Coordinate projection from CAD/Local meters to WGS84 GeoJSON [lon, lat]
-// Heading is standard compass heading in degrees (clockwise from North, 0 = North, 90 = East)
-function projectLocalToGeo(localX, localY, anchorLat, anchorLon, headingDeg = 0.0) {
-  const rad = (headingDeg * Math.PI) / 180.0;
-  const cosH = Math.cos(rad);
-  const sinH = Math.sin(rad);
-
-  const rotX = localX * cosH + localY * sinH;
-  const rotY = -localX * sinH + localY * cosH;
-
-  const metersPerDegLat = 111320.0;
-  const metersPerDegLon = 111320.0 * Math.cos((anchorLat * Math.PI) / 180.0);
-
-  const lat = anchorLat + (rotY / metersPerDegLat);
-  const lon = anchorLon + (rotX / metersPerDegLon);
-
-  return [Math.round(lon * 1e7) / 1e7, Math.round(lat * 1e7) / 1e7];
-}
-
-// 2D Segment-to-segment intersection for RF ray-casting through CAD walls
-function rayIntersectsSegment(ax, ay, bx, by, cx, cy, dx, dy) {
-  const rx = bx - ax;
-  const ry = by - ay;
-  const sx = dx - cx;
-  const sy = dy - cy;
-  const denom = rx * sy - ry * sx;
-
-  if (Math.abs(denom) < 1e-9) return false;
-
-  const t = ((cx - ax) * sy - (cy - ay) * sx) / denom;
-  const u = ((cx - ax) * ry - (cy - ay) * rx) / denom;
-
-  return t >= 0.001 && t <= 0.999 && u >= 0.001 && u <= 0.999;
-}
-
-// Standard default CAD room geometry (Audio Lab + Interior partition)
-function getDefaultCadGeometry(roomW = 10.0, roomH = 8.0) {
-  return {
-    units: 'm',
-    walls: [
-      { edgeId: 1, a: [0.0, 0.0], b: [roomW, 0.0], layerId: 'Exterior-Wall', attenuation_db: 9.0 },
-      { edgeId: 2, a: [roomW, 0.0], b: [roomW, roomH], layerId: 'Exterior-Wall', attenuation_db: 9.0 },
-      { edgeId: 3, a: [roomW, roomH], b: [0.0, roomH], layerId: 'Exterior-Wall', attenuation_db: 9.0 },
-      { edgeId: 4, a: [0.0, roomH], b: [0.0, 0.0], layerId: 'Exterior-Wall', attenuation_db: 9.0 },
-      { edgeId: 5, a: [roomW * 0.5, 0.0], b: [roomW * 0.5, roomH * 0.65], layerId: 'Interior-Partition', attenuation_db: 4.5 }
-    ],
-    rooms: [
-      {
-        id: 1,
-        layerId: '0',
-        name: 'Audio Lab & Control Room',
-        points: [[0.0, 0.0], [roomW, 0.0], [roomW, roomH], [0.0, roomH]],
-        kind: 'loop'
-      }
-    ]
-  };
-}
-
-// Calculate RF signal matrix over room area taking into account CAD walls
-function calculateRfGrid(cadGeometry, networks, options = {}) {
-  const {
-    anchorLat = 43.6532,
-    anchorLon = -79.3832,
-    headingDeg = 0.0,
-    gridStepM = 0.6,
-    defaultWaf = 4.0
-  } = options;
-
-  const unitFactor = METRES_PER_UNIT[cadGeometry?.units || 'm'] || 1.0;
-
-  // Normalize CAD walls to meters
-  const wallsM = (cadGeometry?.walls || []).map(w => ({
-    edgeId: w.edgeId,
-    layerId: w.layerId || 'Wall',
-    attenuationDb: w.attenuation_db != null ? w.attenuation_db : defaultWaf,
-    a: [w.a[0] * unitFactor, w.a[1] * unitFactor],
-    b: [w.b[0] * unitFactor, w.b[1] * unitFactor]
-  }));
-
-  // Position APs in local coordinates (meters from observer)
-  const apList = (networks || []).map((ap, idx) => {
-    const sigPct = ap.signal_pct ?? 50;
-    const dbm = ap.signal_dbm != null ? ap.signal_dbm : signalPctToDbm(sigPct);
-    const distM = ap.estimated_distance_meters != null ? ap.estimated_distance_meters : rssiToDistanceM(dbm);
-
-    let chNum = parseInt(ap.channel, 10);
-    if (isNaN(chNum)) chNum = 1;
-
-    const baseAngle = (chNum * 30.0) % 360.0;
-    const stagger = ((idx % 3) - 1) * 14.0;
-    const angleRad = ((baseAngle + stagger) * Math.PI) / 180.0;
-
-    const locX = distM * Math.sin(angleRad);
-    const locY = distM * Math.cos(angleRad);
-
-    const tx1m = dbm + 10.0 * 2.8 * Math.log10(Math.max(1.0, distM));
-
-    return {
-      ssid: ap.ssid,
-      bssid: ap.bssid,
-      channel: ap.channel,
-      frequency: ap.frequency,
-      signalPct: sigPct,
-      signalDbm: dbm,
-      distM,
-      locX,
-      locY,
-      tx1m
-    };
-  });
-
-  // Determine bounding box from CAD rooms
-  let minX = 0;
-  let maxX = 10;
-  let minY = 0;
-  let maxY = 8;
-
-  const rooms = cadGeometry?.rooms || [];
-  if (rooms.length > 0 && rooms[0].points?.length > 0) {
-    const pts = rooms.flatMap(r => r.points || []);
-    minX = Math.min(...pts.map(p => p[0] * unitFactor)) - 2.0;
-    maxX = Math.max(...pts.map(p => p[0] * unitFactor)) + 2.0;
-    minY = Math.min(...pts.map(p => p[1] * unitFactor)) - 2.0;
-    maxY = Math.max(...pts.map(p => p[1] * unitFactor)) + 2.0;
-  }
-
-  const cells = [];
-  const headingRad = (headingDeg * Math.PI) / 180.0;
-  const cosH = Math.cos(-headingRad);
-  const sinH = Math.sin(-headingRad);
-
-  for (let gx = minX; gx < maxX; gx += gridStepM) {
-    for (let gy = minY; gy < maxY; gy += gridStepM) {
-      const cx = gx + gridStepM * 0.5;
-      const cy = gy + gridStepM * 0.5;
-
-      let bestPower = -120.0;
-      let bestAp = null;
-      let bestWallLoss = 0.0;
-
-      for (const ap of apList) {
-        // Rotate AP into CAD local orientation
-        let apX = ap.locX;
-        let apY = ap.locY;
-        if (headingDeg !== 0.0) {
-          apX = ap.locX * cosH - ap.locY * sinH;
-          apY = ap.locX * sinH + ap.locY * cosH;
-        }
-
-        const dx = cx - apX;
-        const dy = cy - apY;
-        const dist = Math.max(1.0, Math.sqrt(dx * dx + dy * dy));
-
-        let wallLoss = 0.0;
-        for (const wall of wallsM) {
-          if (rayIntersectsSegment(apX, apY, cx, cy, wall.a[0], wall.a[1], wall.b[0], wall.b[1])) {
-            wallLoss += wall.attenuationDb;
-          }
-        }
-
-        const pl = 10.0 * 2.8 * Math.log10(dist);
-        const pRx = ap.tx1m - pl - wallLoss;
-
-        if (pRx > bestPower) {
-          bestPower = pRx;
-          bestAp = ap.ssid;
-          bestWallLoss = wallLoss;
-        }
-      }
-
-      bestPower = Math.round(bestPower * 10) / 10;
-      const geoCenter = projectLocalToGeo(cx, cy, anchorLat, anchorLon, headingDeg);
-
-      cells.push({
-        localX: cx,
-        localY: cy,
-        geoLon: geoCenter[0],
-        geoLat: geoCenter[1],
-        widthM: gridStepM,
-        signalDbm: bestPower,
-        dominantAp: bestAp,
-        wallLossDb: Math.round(bestWallLoss * 10) / 10,
-        color: dbmToColor(bestPower)
-      });
-    }
-  }
-
-  return { cells, wallsM, apList, minX, maxX, minY, maxY };
-}
-
-// Generate complete GeoJSON FeatureCollection
-function buildGeoJson(cadGeometry, networks, options = {}) {
-  const {
-    anchorLat = 43.6532,
-    anchorLon = -79.3832,
-    headingDeg = 0.0,
-    gridStepM = 0.8,
-    defaultWaf = 4.0,
-    includeHeatmap = true
-  } = options;
-
-  const features = [];
-
-  // 1. Observer Station
-  features.append = (f) => features.push(f);
-  features.append({
-    type: 'Feature',
-    geometry: { type: 'Point', coordinates: [anchorLon, anchorLat] },
-    properties: {
-      name: 'Observer Station',
-      role: 'receiver',
-      'marker-color': '#d97757',
-      'marker-size': 'large',
-      'marker-symbol': 'star'
-    }
-  });
-
-  // 2. Wi-Fi Access Points
-  const rfData = calculateRfGrid(cadGeometry, networks, {
-    anchorLat,
-    anchorLon,
-    headingDeg,
-    gridStepM,
-    defaultWaf
-  });
-
-  rfData.apList.forEach(ap => {
-    const geo = projectLocalToGeo(ap.locX, ap.locY, anchorLat, anchorLon, 0.0);
-    features.append({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: geo },
-      properties: {
-        ssid: ap.ssid,
-        bssid: ap.bssid,
-        channel: ap.channel,
-        frequency: ap.frequency,
-        signal_pct: ap.signalPct,
-        signal_dbm: ap.signalDbm,
-        distance_meters: ap.distM,
-        'marker-color': dbmToColor(ap.signalDbm),
-        title: `${ap.ssid} (${ap.signalPct}% · ${ap.signalDbm} dBm)`
-      }
-    });
-  });
-
-  // 3. CAD Walls
-  rfData.wallsM.forEach(w => {
-    const aGeo = projectLocalToGeo(w.a[0], w.a[1], anchorLat, anchorLon, headingDeg);
-    const bGeo = projectLocalToGeo(w.b[0], w.b[1], anchorLat, anchorLon, headingDeg);
-    features.append({
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: [aGeo, bGeo] },
-      properties: {
-        name: `CAD Wall ${w.edgeId} (${w.layerId})`,
-        layer: w.layerId,
-        attenuation_db: w.attenuationDb,
-        stroke: w.layerId.includes('Interior') ? '#f87171' : '#e2e8f0',
-        'stroke-width': 2.5
-      }
-    });
-  });
-
-  // 4. CAD Rooms
-  const unitFactor = METRES_PER_UNIT[cadGeometry?.units || 'm'] || 1.0;
-  (cadGeometry?.rooms || []).forEach(room => {
-    const pts = (room.points || []).map(p =>
-      projectLocalToGeo(p[0] * unitFactor, p[1] * unitFactor, anchorLat, anchorLon, headingDeg)
-    );
-    if (pts.length > 0) {
-      if (pts[0][0] !== pts[pts.length - 1][0] || pts[0][1] !== pts[pts.length - 1][1]) {
-        pts.push(pts[0]);
-      }
-      features.append({
-        type: 'Feature',
-        geometry: { type: 'Polygon', coordinates: [pts] },
-        properties: {
-          name: room.name || `Room ${room.id}`,
-          layer: room.layerId,
-          stroke: '#38bdf8',
-          'stroke-width': 2.0,
-          fill: '#0284c7',
-          'fill-opacity': 0.1
-        }
-      });
-    }
-  });
-
-  // 5. Heatmap Cells
-  if (includeHeatmap && options.filterMode !== 'bluetooth') {
-    const step = gridStepM;
-    rfData.cells.forEach(cell => {
-      const gx = cell.localX - step * 0.5;
-      const gy = cell.localY - step * 0.5;
-      const c1 = projectLocalToGeo(gx, gy, anchorLat, anchorLon, headingDeg);
-      const c2 = projectLocalToGeo(gx + step, gy, anchorLat, anchorLon, headingDeg);
-      const c3 = projectLocalToGeo(gx + step, gy + step, anchorLat, anchorLon, headingDeg);
-      const c4 = projectLocalToGeo(gx + step, gy + step, anchorLat, anchorLon, headingDeg);
-
-      features.append({
-        type: 'Feature',
-        geometry: { type: 'Polygon', coordinates: [[c1, c2, c3, c4, c1]] },
-        properties: {
-          signal_dbm: cell.signalDbm,
-          dominant_ap: cell.dominantAp,
-          wall_loss_db: cell.wallLossDb,
-          fill: cell.color,
-          'fill-opacity': 0.45,
-          'stroke-width': 0
-        }
-      });
-    });
-  }
-
-  // 6. Bluetooth Devices
-  if (options.filterMode !== 'wifi') {
-    const btList = calculateBluetoothLayout(options.bluetoothDevices || []);
-    btList.forEach(bt => {
-      const geo = projectLocalToGeo(bt.locX, bt.locY, anchorLat, anchorLon, headingDeg);
-      features.append({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: geo },
-        properties: {
-          role: 'bluetooth_peer',
-          name: bt.name,
-          address: bt.address,
-          manufacturer: bt.manufacturer,
-          icon: bt.icon,
-          paired: bt.paired,
-          connected: bt.connected,
-          rssi: bt.rssi,
-          distance_meters: bt.distM,
-          'marker-color': bt.connected ? '#00e5ff' : '#2563eb',
-          'marker-symbol': 'bluetooth',
-          title: `${bt.name} (${bt.connected ? 'Connected' : bt.paired ? 'Paired' : 'Heard'} · ${bt.distM}m)`
-        }
-      });
-    });
-  }
-
-  return {
-    type: 'FeatureCollection',
-    name: 'APK.audio Wi-Fi & Bluetooth Heatmap & CAD Room Map',
-    features
-  };
-}
-
-// Mount the interactive Heatmap studio into a DOM container
-function mountCadHeatmapOverlay(containerEl, options = {}) {
-  let state = {
-    anchorLat: options.anchorLat ?? 43.6532,
-    anchorLon: options.anchorLon ?? -79.3832,
-    headingDeg: options.headingDeg ?? 15.0,
-    wafDb: options.wafDb ?? 4.0,
-    gridStepM: options.gridStepM ?? 0.6,
-    showHeatmap: true,
-    showRays: false,
-    selectedAp: null,
-    filterMode: options.filterMode || 'all', // 'all', 'wifi', 'bluetooth'
-    cadGeometry: options.cadGeometry || getDefaultCadGeometry(),
-    networks: options.networks || [],
-    bluetoothDevices: options.bluetoothDevices || []
-  };
-
-  containerEl.innerHTML = `
-    <div class="rf-heatmap-panel" style="display:flex; flex-direction:column; gap:12px; background:var(--surface,#1a1a24); border:1px solid var(--border,#333); border-radius:8px; padding:16px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span style="font-size:18px;">🛰️</span>
-          <strong style="color:var(--ink,#fff); font-size:15px;">CAD Room Placement & RF Signal Heatmap</strong>
-          <span id="rf-cad-status" style="font-size:11px; padding:2px 6px; border-radius:4px; background:#1e293b; color:#94a3b8;">Standalone CAD Room</span>
-        </div>
-        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <div style="display:flex; gap:4px; background:rgba(0,0,0,0.4); padding:2px 4px; border-radius:6px; border:1px solid #333;" id="rf-mode-toggle-group">
-            <button id="rf-btn-mode-all" style="padding:4px 8px; font-size:11px; font-weight:600; border-radius:4px; border:none; cursor:pointer; background:${state.filterMode === 'all' ? 'var(--orange, #ff9000)' : 'transparent'}; color:${state.filterMode === 'all' ? '#000' : '#aaa'};">🌐 All Wireless</button>
-            <button id="rf-btn-mode-wifi" style="padding:4px 8px; font-size:11px; font-weight:600; border-radius:4px; border:none; cursor:pointer; background:${state.filterMode === 'wifi' ? 'var(--orange, #ff9000)' : 'transparent'}; color:${state.filterMode === 'wifi' ? '#000' : '#aaa'};">📶 Wi-Fi Heatmap</button>
-            <button id="rf-btn-mode-bt" style="padding:4px 8px; font-size:11px; font-weight:600; border-radius:4px; border:none; cursor:pointer; background:${state.filterMode === 'bluetooth' ? 'var(--orange, #ff9000)' : 'transparent'}; color:${state.filterMode === 'bluetooth' ? '#000' : '#aaa'};">🦷 Bluetooth Map</button>
-          </div>
-          <button id="rf-btn-sync-cad" class="action-btn" style="padding:4px 10px; font-size:12px; background:var(--accent,#d97757); color:#fff; border:none; border-radius:4px; cursor:pointer;">🔗 Sync CAD.Like.audio</button>
-          <button id="rf-btn-export-geojson" class="action-btn" style="padding:4px 10px; font-size:12px; background:#0284c7; color:#fff; border:none; border-radius:4px; cursor:pointer;">⬇️ Export GeoJSON Map</button>
-        </div>
-      </div>
-
-      <!-- Controls row -->
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; font-size:12px; color:var(--ink-dim,#aaa);">
-        <label>Anchor Latitude:
-          <input type="number" step="0.0001" id="rf-in-lat" value="${state.anchorLat}" style="width:100%; background:#111; color:#eee; border:1px solid #444; border-radius:4px; padding:4px;" />
-        </label>
-        <label>Anchor Longitude:
-          <input type="number" step="0.0001" id="rf-in-lon" value="${state.anchorLon}" style="width:100%; background:#111; color:#eee; border:1px solid #444; border-radius:4px; padding:4px;" />
-        </label>
-        <label>Room Heading: <span id="rf-txt-heading">${state.headingDeg}°</span>
-          <input type="range" id="rf-range-heading" min="0" max="360" value="${state.headingDeg}" style="width:100%;" />
-        </label>
-        <label>Wall Attenuation: <span id="rf-txt-waf">${state.wafDb} dB</span>
-          <input type="range" id="rf-range-waf" min="1" max="15" step="0.5" value="${state.wafDb}" style="width:100%;" />
-        </label>
-        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-top:16px;">
-          <input type="checkbox" id="rf-chk-heatmap" ${state.showHeatmap ? 'checked' : ''} />
-          <span>Show RF Heatmap</span>
-        </label>
-      </div>
-
-      <!-- Canvas Viewport -->
-      <div style="position:relative; width:100%; height:460px; background:#0b0d13; border:1px solid #222; border-radius:6px; overflow:hidden;">
-        <canvas id="rf-canvas" width="800" height="460" style="width:100%; height:100%; display:block; cursor:crosshair;"></canvas>
-        <div id="rf-tooltip" style="display:none; position:absolute; pointer-events:none; background:rgba(15,23,42,0.95); border:1px solid #38bdf8; border-radius:6px; padding:8px 12px; font-size:11px; color:#fff; z-index:10; box-shadow:0 4px 12px rgba(0,0,0,0.5); max-width:280px;"></div>
-        <div style="position:absolute; bottom:8px; right:8px; display:flex; gap:12px; font-size:11px; color:#aaa; background:rgba(0,0,0,0.7); padding:4px 8px; border-radius:4px;">
-          <span>🟢 &gt;-55dBm (Strong)</span>
-          <span>🔵 -67dBm (Good)</span>
-          <span>🟡 -75dBm (Fair)</span>
-          <span>🔴 &lt;-75dBm (Shadow)</span>
-          <span style="color:#38bdf8;">🦷 Bluetooth</span>
-        </div>
-      </div>
-    </div>
-  `;
-
-  const canvas = containerEl.querySelector('#rf-canvas');
-  const tooltip = containerEl.querySelector('#rf-tooltip');
-  const ctx = canvas.getContext('2d');
-
-  let currentApList = [];
-  let currentBtList = [];
-
-  function updateModeButtons() {
-    const btnAll = containerEl.querySelector('#rf-btn-mode-all');
-    const btnWifi = containerEl.querySelector('#rf-btn-mode-wifi');
-    const btnBt = containerEl.querySelector('#rf-btn-mode-bt');
-    if (!btnAll || !btnWifi || !btnBt) return;
-
-    btnAll.style.background = state.filterMode === 'all' ? 'var(--orange, #ff9000)' : 'transparent';
-    btnAll.style.color = state.filterMode === 'all' ? '#000' : '#aaa';
-    btnWifi.style.background = state.filterMode === 'wifi' ? 'var(--orange, #ff9000)' : 'transparent';
-    btnWifi.style.color = state.filterMode === 'wifi' ? '#000' : '#aaa';
-    btnBt.style.background = state.filterMode === 'bluetooth' ? 'var(--orange, #ff9000)' : 'transparent';
-    btnBt.style.color = state.filterMode === 'bluetooth' ? '#000' : '#aaa';
-  }
-
-  function render() {
-    const width = canvas.width;
-    const height = canvas.height;
-    ctx.clearRect(0, 0, width, height);
-
-    const rfData = calculateRfGrid(state.cadGeometry, state.networks, {
-      anchorLat: state.anchorLat,
-      anchorLon: state.anchorLon,
-      headingDeg: state.headingDeg,
-      gridStepM: state.gridStepM,
-      defaultWaf: state.wafDb
-    });
-
-    currentApList = rfData.apList;
-    currentBtList = calculateBluetoothLayout(state.bluetoothDevices);
-
-    const scale = 14.0; // pixels per meter
-    const originX = width * 0.5;
-    const originY = height * 0.55;
-
-    // Draw range rings
-    [3.5, 8.0, 16.0, 24.0].forEach(r => {
-      ctx.beginPath();
-      ctx.arc(originX, originY, r * scale, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
-      ctx.font = '10px sans-serif';
-      ctx.fillText(`${r}m`, originX + r * scale + 2, originY - 2);
-    });
-
-    // Draw Heatmap grid cells (Wi-Fi)
-    if (state.showHeatmap && state.filterMode !== 'bluetooth') {
-      rfData.cells.forEach(cell => {
-        const sx = originX + cell.localX * scale - (cell.widthM * scale * 0.5);
-        const sy = originY - cell.localY * scale - (cell.widthM * scale * 0.5);
-
-        ctx.fillStyle = cell.color + '66'; // 40% alpha
-        ctx.fillRect(sx, sy, cell.widthM * scale, cell.widthM * scale);
-      });
-    }
-
-    // Draw CAD Room Polygon
-    const rad = (state.headingDeg * Math.PI) / 180.0;
-    const cosH = Math.cos(rad);
-    const sinH = Math.sin(rad);
-
-    const unitFactor = METRES_PER_UNIT[state.cadGeometry?.units || 'm'] || 1.0;
-    (state.cadGeometry?.rooms || []).forEach(room => {
-      ctx.beginPath();
-      (room.points || []).forEach((pt, i) => {
-        const mx = pt[0] * unitFactor;
-        const my = pt[1] * unitFactor;
-        const rx = mx * cosH - my * sinH;
-        const ry = mx * sinH + my * cosH;
-        const sx = originX + rx * scale;
-        const sy = originY - ry * scale;
-        if (i === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      });
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(2, 132, 199, 0.12)';
-      ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    });
-
-    // Draw CAD Walls
-    rfData.wallsM.forEach(w => {
-      const ax = w.a[0] * cosH - w.a[1] * sinH;
-      const ay = w.a[0] * sinH + w.a[1] * cosH;
-      const bx = w.b[0] * cosH - w.b[1] * sinH;
-      const by = w.b[0] * sinH + w.b[1] * cosH;
-
-      ctx.beginPath();
-      ctx.moveTo(originX + ax * scale, originY - ay * scale);
-      ctx.lineTo(originX + bx * scale, originY - by * scale);
-      ctx.strokeStyle = w.layerId.includes('Interior') ? '#f87171' : '#f1f5f9';
-      ctx.lineWidth = w.layerId.includes('Interior') ? 3 : 4;
-      ctx.stroke();
-    });
-
-    // Draw Observer Station at center
-    ctx.beginPath();
-    ctx.arc(originX, originY, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#d97757';
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.fillText('Station (Observer)', originX + 10, originY + 4);
-
-    // Draw Wi-Fi APs
-    if (state.filterMode !== 'bluetooth') {
-      rfData.apList.forEach(ap => {
-        const sx = originX + ap.locX * scale;
-        const sy = originY - ap.locY * scale;
-
-        ctx.beginPath();
-        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-        ctx.fillStyle = dbmToColor(ap.signalDbm);
-        ctx.fill();
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '10px monospace';
-        ctx.fillText(`📶 ${ap.ssid || 'AP'} (${ap.signalPct}%)`, sx + 8, sy + 3);
-      });
-    }
-
-    // Draw Bluetooth Devices
-    if (state.filterMode !== 'wifi') {
-      currentBtList.forEach(bt => {
-        const bx = originX + bt.locX * scale;
-        const by = originY - bt.locY * scale;
-
-        // Proximity line to station
-        ctx.beginPath();
-        ctx.moveTo(originX, originY);
-        ctx.lineTo(bx, by);
-        ctx.setLineDash(bt.connected ? [4, 4] : [2, 6]);
-        ctx.strokeStyle = bt.connected ? 'rgba(0, 229, 255, 0.5)' : 'rgba(100, 150, 255, 0.2)';
-        ctx.lineWidth = bt.connected ? 1.5 : 1;
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Bluetooth marker dot
-        ctx.beginPath();
-        ctx.arc(bx, by, bt.connected ? 7 : 5, 0, Math.PI * 2);
-        ctx.fillStyle = bt.connected ? '#0284c7' : '#1e3a8a';
-        ctx.fill();
-        ctx.strokeStyle = bt.connected ? '#00e5ff' : '#60a5fa';
-        ctx.lineWidth = bt.connected ? 2.5 : 1.5;
-        ctx.stroke();
-
-        // Label
-        ctx.fillStyle = bt.connected ? '#00e5ff' : '#93c5fd';
-        ctx.font = bt.connected ? 'bold 11px sans-serif' : '10px sans-serif';
-        const labelText = `${bt.iconSymbol} ${bt.name || bt.address}`;
-        ctx.fillText(labelText, bx + 9, by + 2);
-
-        // Distance & status subtitle
-        ctx.fillStyle = '#64748b';
-        ctx.font = '9px monospace';
-        ctx.fillText(`${bt.distM}m · ${bt.connected ? 'Connected' : bt.paired ? 'Paired' : 'Heard'}`, bx + 9, by + 12);
-      });
-    }
-  }
-
-  // Bind controls
-  const inLat = containerEl.querySelector('#rf-in-lat');
-  const inLon = containerEl.querySelector('#rf-in-lon');
-  const rangeHeading = containerEl.querySelector('#rf-range-heading');
-  const txtHeading = containerEl.querySelector('#rf-txt-heading');
-  const rangeWaf = containerEl.querySelector('#rf-range-waf');
-  const txtWaf = containerEl.querySelector('#rf-txt-waf');
-  const chkHeatmap = containerEl.querySelector('#rf-chk-heatmap');
-  const btnExport = containerEl.querySelector('#rf-btn-export-geojson');
-  const btnSyncCad = containerEl.querySelector('#rf-btn-sync-cad');
-  const cadStatus = containerEl.querySelector('#rf-cad-status');
-
-  const btnModeAll = containerEl.querySelector('#rf-btn-mode-all');
-  const btnModeWifi = containerEl.querySelector('#rf-btn-mode-wifi');
-  const btnModeBt = containerEl.querySelector('#rf-btn-mode-bt');
-
-  function setFilterMode(mode) {
-    state.filterMode = mode;
-    updateModeButtons();
-    render();
-  }
-
-  if (btnModeAll) btnModeAll.addEventListener('click', () => setFilterMode('all'));
-  if (btnModeWifi) btnModeWifi.addEventListener('click', () => setFilterMode('wifi'));
-  if (btnModeBt) btnModeBt.addEventListener('click', () => setFilterMode('bluetooth'));
-
-  inLat.addEventListener('change', () => { state.anchorLat = parseFloat(inLat.value) || 0; render(); });
-  inLon.addEventListener('change', () => { state.anchorLon = parseFloat(inLon.value) || 0; render(); });
-  rangeHeading.addEventListener('input', () => {
-    state.headingDeg = parseFloat(rangeHeading.value) || 0;
-    txtHeading.textContent = `${state.headingDeg}°`;
-    render();
-  });
-  rangeWaf.addEventListener('input', () => {
-    state.wafDb = parseFloat(rangeWaf.value) || 4.0;
-    txtWaf.textContent = `${state.wafDb} dB`;
-    render();
-  });
-  chkHeatmap.addEventListener('change', () => {
-    state.showHeatmap = chkHeatmap.checked;
-    render();
-  });
-
-  // Export GeoJSON download
-  btnExport.addEventListener('click', () => {
-    const geoJson = buildGeoJson(state.cadGeometry, state.networks, {
-      anchorLat: state.anchorLat,
-      anchorLon: state.anchorLon,
-      headingDeg: state.headingDeg,
-      defaultWaf: state.wafDb,
-      includeHeatmap: state.showHeatmap,
-      filterMode: state.filterMode,
-      bluetoothDevices: state.bluetoothDevices
-    });
-
-    const blob = new Blob([JSON.stringify(geoJson, null, 2)], { type: 'application/geo+json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `wireless_map_${state.filterMode}.geojson`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  });
-
-  // CAD Host Bridge integration
-  window.addEventListener('message', (e) => {
-    if (!e.data || e.data.protocol !== CAD_HOST_PROTOCOL) return;
-    if (e.data.type === 'ready' || e.data.type === 'geometry') {
-      cadStatus.textContent = '● CAD Connected';
-      cadStatus.style.background = '#065f46';
-      cadStatus.style.color = '#6ee7b7';
-      if (e.data.walls && e.data.rooms) {
-        state.cadGeometry = {
-          units: e.data.units || 'm',
-          walls: e.data.walls,
-          rooms: e.data.rooms
-        };
-        render();
-      }
-    }
-  });
-
-  btnSyncCad.addEventListener('click', () => {
-    cadStatus.textContent = 'Requesting CAD...';
-    window.postMessage({ protocol: CAD_HOST_PROTOCOL, type: 'hello' }, '*');
-  });
-
-  // Canvas Hover tooltip
-  canvas.addEventListener('mousemove', (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-
-    const scale = 14.0;
-    const originX = canvas.width * 0.5;
-    const originY = canvas.height * 0.55;
-
-    const localX = (mx - originX) / scale;
-    const localY = (originY - my) / scale;
-
-    // Check if hovering near Bluetooth device
-    let hoveredBt = null;
-    if (state.filterMode !== 'wifi') {
-      hoveredBt = currentBtList.find(bt => {
-        const dx = (originX + bt.locX * scale) - mx;
-        const dy = (originY - bt.locY * scale) - my;
-        return Math.sqrt(dx * dx + dy * dy) < 14;
-      });
-    }
-
-    // Check if hovering near Wi-Fi AP
-    let hoveredAp = null;
-    if (state.filterMode !== 'bluetooth' && !hoveredBt) {
-      hoveredAp = currentApList.find(ap => {
-        const dx = (originX + ap.locX * scale) - mx;
-        const dy = (originY - ap.locY * scale) - my;
-        return Math.sqrt(dx * dx + dy * dy) < 14;
-      });
-    }
-
-    tooltip.style.display = 'block';
-    tooltip.style.left = `${Math.min(canvas.width - 250, mx + 14)}px`;
-    tooltip.style.top = `${Math.min(canvas.height - 120, my + 14)}px`;
-
-    if (hoveredBt) {
-      tooltip.innerHTML = `
-        <div style="font-weight:bold; color:#00e5ff; font-size:12px; margin-bottom:4px;">${hoveredBt.iconSymbol} ${hoveredBt.name}</div>
-        <div><strong>Address:</strong> ${hoveredBt.address || 'Unknown'}</div>
-        <div><strong>Company:</strong> ${hoveredBt.manufacturer}</div>
-        <div><strong>Status:</strong> <span style="color:${hoveredBt.connected ? '#00e5ff' : '#94a3b8'};">${hoveredBt.connected ? 'Connected' : hoveredBt.paired ? 'Paired' : 'Heard'}</span></div>
-        <div><strong>Est. Distance:</strong> ${hoveredBt.distM}m (RSSI: ${hoveredBt.rssi} dBm)</div>
-      `;
-    } else if (hoveredAp) {
-      tooltip.innerHTML = `
-        <div style="font-weight:bold; color:#f59e0b; font-size:12px; margin-bottom:4px;">📶 ${hoveredAp.ssid || 'Wi-Fi AP'}</div>
-        <div><strong>BSSID:</strong> ${hoveredAp.bssid || 'Unknown'}</div>
-        <div><strong>Signal:</strong> ${hoveredAp.signalPct}% (${hoveredAp.signalDbm} dBm)</div>
-        <div><strong>Channel:</strong> ${hoveredAp.channel} (${hoveredAp.frequency})</div>
-        <div><strong>Est. Distance:</strong> ${hoveredAp.distM}m</div>
-      `;
-    } else {
-      const geo = projectLocalToGeo(localX, localY, state.anchorLat, state.anchorLon, state.headingDeg);
-      tooltip.innerHTML = `
-        <div><strong>Local:</strong> ${localX.toFixed(1)}m, ${localY.toFixed(1)}m</div>
-        <div><strong>Geo:</strong> [${geo[0].toFixed(6)}, ${geo[1].toFixed(6)}]</div>
-      `;
-    }
-  });
-
-  canvas.addEventListener('mouseleave', () => {
-    tooltip.style.display = 'none';
-  });
-
-  render();
-
-  return {
-    updateNetworks: (nets) => { state.networks = nets; render(); },
-    updateBluetooth: (bts) => { state.bluetoothDevices = bts; render(); },
-    setFilterMode,
-    updateCadGeometry: (geom) => { state.cadGeometry = geom; render(); },
-    render
-  };
-}
-
-if (typeof window !== 'undefined') {
-  window.CadWifiHeatmap = {
-    CAD_HOST_PROTOCOL,
-    METRES_PER_UNIT,
-    signalPctToDbm,
-    rssiToDistanceM,
-    rssiToBtDistanceM,
-    calculateBluetoothLayout,
-    dbmToColor,
-    projectLocalToGeo,
-    rayIntersectsSegment,
-    getDefaultCadGeometry,
-    calculateRfGrid,
-    buildGeoJson,
-    mountCadHeatmapOverlay
-  };
-  window.OS = window.OS || {};
-  window.OS.CadWifiHeatmap = window.CadWifiHeatmap;
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {
-    CAD_HOST_PROTOCOL,
-    METRES_PER_UNIT,
-    signalPctToDbm,
-    rssiToDistanceM,
-    rssiToBtDistanceM,
-    calculateBluetoothLayout,
-    dbmToColor,
-    projectLocalToGeo,
-    rayIntersectsSegment,
-    getDefaultCadGeometry,
-    calculateRfGrid,
-    buildGeoJson,
-    mountCadHeatmapOverlay
-  };
-}
-
 </script>
 </head>
 <body>
@@ -1875,7 +1000,7 @@ if (typeof module !== 'undefined' && module.exports) {
         <span id="refresh-icon">🔄</span> <span id="refresh-label">Auto-Refresh: ON (3s)</span>
       </button>
 
-      <a class="btn" href="api/status" target="_blank">
+      <a class="btn" id="btn-json-api" href="discovery-status.json" target="_blank">
         <span>{ }</span> JSON API
       </a>
     </div>
@@ -2021,8 +1146,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </div>
 
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-devices&quot;, &quot;bodyId&quot;: &quot;devices-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th style="width: 50px;">Status</th>
               <th>Device</th>
@@ -2032,8 +1156,7 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Services</th>
               <th>Last Seen</th>
             </tr>
-          </thead>
-          <tbody id="devices-table-body">
+          </template><template data-apk-part="body">
             <tr>
               <td colspan="7">
                 <div class="empty-state">
@@ -2042,19 +1165,17 @@ if (typeof module !== 'undefined' && module.exports) {
                 </div>
               </td>
             </tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for Discovered Devices -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Discovered Devices)</span>
           <span class="badge badge-dead" id="graveyard-count-devices">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-devices&quot;, &quot;bodyId&quot;: &quot;graveyard-body-devices&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2065,11 +1186,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-devices">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Discovered Devices -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Discovered Devices)</span>
+          <span class="badge badge-dead" id="graveyard-count-devices">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-devices&quot;, &quot;bodyId&quot;: &quot;graveyard-body-devices&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2085,8 +1228,7 @@ if (typeof module !== 'undefined' && module.exports) {
         <input type="text" id="ip-search" class="search-input" placeholder="Filter by address, device, MAC, vendor..." oninput="renderIps()">
       </div>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-ips" data-apk-opts="{&quot;id&quot;: &quot;disc-ips&quot;, &quot;bodyId&quot;: &quot;ips-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Status</th>
               <th>Address</th>
@@ -2097,22 +1239,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Heard On</th>
               <th>Last Seen</th>
             </tr>
-          </thead>
-          <tbody id="ips-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="8" class="empty-state">No addresses heard yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for IP Addresses -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (IP Addresses)</span>
           <span class="badge badge-dead" id="graveyard-count-ips">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ips" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ips&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ips&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2123,11 +1262,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-ips">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for IP Addresses -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (IP Addresses)</span>
+          <span class="badge badge-dead" id="graveyard-count-ips">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ips" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ips&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ips&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2143,8 +1304,7 @@ if (typeof module !== 'undefined' && module.exports) {
         <input type="text" id="mac-search" class="search-input" placeholder="Filter by MAC, device, address, vendor..." oninput="renderMacs()">
       </div>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-macs" data-apk-opts="{&quot;id&quot;: &quot;disc-macs&quot;, &quot;bodyId&quot;: &quot;macs-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Status</th>
               <th>MAC</th>
@@ -2154,22 +1314,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Services</th>
               <th>Last Seen</th>
             </tr>
-          </thead>
-          <tbody id="macs-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="7" class="empty-state">No MAC established yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for MAC Addresses -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (MAC Addresses)</span>
           <span class="badge badge-dead" id="graveyard-count-macs">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-macs" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-macs&quot;, &quot;bodyId&quot;: &quot;graveyard-body-macs&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2180,11 +1337,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-macs">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for MAC Addresses -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (MAC Addresses)</span>
+          <span class="badge badge-dead" id="graveyard-count-macs">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-macs" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-macs&quot;, &quot;bodyId&quot;: &quot;graveyard-body-macs&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2200,30 +1379,26 @@ if (typeof module !== 'undefined' && module.exports) {
         <input type="text" id="vendor-search" class="search-input" placeholder="Filter by vendor, device, address..." oninput="renderVendors()">
       </div>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-vendors" data-apk-opts="{&quot;id&quot;: &quot;disc-vendors&quot;, &quot;bodyId&quot;: &quot;vendors-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Vendor</th>
               <th>Devices</th>
               <th>Online</th>
               <th>Which</th>
             </tr>
-          </thead>
-          <tbody id="vendors-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="4" class="empty-state">No vendors known yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for Vendors -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Vendors)</span>
           <span class="badge badge-dead" id="graveyard-count-vendors">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-vendors" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-vendors&quot;, &quot;bodyId&quot;: &quot;graveyard-body-vendors&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2234,11 +1409,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-vendors">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Vendors -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Vendors)</span>
+          <span class="badge badge-dead" id="graveyard-count-vendors">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-vendors" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-vendors&quot;, &quot;bodyId&quot;: &quot;graveyard-body-vendors&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2254,8 +1451,7 @@ if (typeof module !== 'undefined' && module.exports) {
         its declared line settings and read here off the bus.
       </p>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-visa" data-apk-opts="{&quot;id&quot;: &quot;disc-visa&quot;, &quot;bodyId&quot;: &quot;visa-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Status</th>
               <th>Make &amp; Model</th>
@@ -2270,11 +1466,9 @@ if (typeof module !== 'undefined' && module.exports) {
               <th title="This instrument's specification, live status and a plain GUI to drive it — served by the OS API">Links</th>
               <th title="Ask this instrument *IDN? again, now">Refresh</th>
             </tr>
-          </thead>
-          <tbody id="visa-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="12" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     </div>
 
@@ -2368,44 +1562,37 @@ if (typeof module !== 'undefined' && module.exports) {
       <!-- Target mDNS Services Table -->
       <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Target mDNS / DNS-SD Service Types Actively Monitored</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-mdns-targets" data-apk-opts="{&quot;id&quot;: &quot;disc-mdns-targets&quot;, &quot;bodyId&quot;: &quot;mdns-targets-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Service Type</th>
               <th>Mapped Plugin</th>
               <th>Service Description</th>
               <th>Action on Detection</th>
             </tr>
-          </thead>
-          <tbody id="mdns-targets-body"></tbody>
-        </table>
+          </template><template data-apk-part="body"></template></div>
       </div>
 
       <!-- The fifth wire: what the engine reads back off the bus. -->
       <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Read Back Off the Bus (Dante Controller)</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-bus-targets" data-apk-opts="{&quot;id&quot;: &quot;disc-bus-targets&quot;, &quot;bodyId&quot;: &quot;bus-targets-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Topic</th>
               <th>Retained</th>
               <th>Published By</th>
               <th>What It Carries</th>
             </tr>
-          </thead>
-          <tbody id="bus-targets-body"></tbody>
-        </table>
+          </template><template data-apk-part="body"></template></div>
       </div>
     
       <!-- Graveyard for Discovered VISA -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Discovered VISA)</span>
           <span class="badge badge-dead" id="graveyard-count-visa">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-visa" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-visa&quot;, &quot;bodyId&quot;: &quot;graveyard-body-visa&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2416,11 +1603,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-visa">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Discovered VISA -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Discovered VISA)</span>
+          <span class="badge badge-dead" id="graveyard-count-visa">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-visa" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-visa&quot;, &quot;bodyId&quot;: &quot;graveyard-body-visa&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2428,8 +1637,7 @@ if (typeof module !== 'undefined' && module.exports) {
     <!-- Tab 3: Supervised Plugins -->
     <div id="tab-plugins" class="tab-content">
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-plugins&quot;, &quot;bodyId&quot;: &quot;plugins-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Service</th>
               <th>Container Name</th>
@@ -2440,20 +1648,17 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Deaths</th>
               <th>Action</th>
             </tr>
-          </thead>
-          <tbody id="plugins-table-body"></tbody>
-        </table>
+          </template><template data-apk-part="body"></template></div>
       </div>
     
       <!-- Graveyard for Supervised Plugins -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Supervised Plugins)</span>
           <span class="badge badge-dead" id="graveyard-count-plugins">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-plugins&quot;, &quot;bodyId&quot;: &quot;graveyard-body-plugins&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2464,11 +1669,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-plugins">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Supervised Plugins -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Supervised Plugins)</span>
+          <span class="badge badge-dead" id="graveyard-count-plugins">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-plugins&quot;, &quot;bodyId&quot;: &quot;graveyard-body-plugins&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2481,8 +1708,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">mDNS Discovered Services</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-mdns" data-apk-opts="{&quot;id&quot;: &quot;disc-mdns&quot;, &quot;bodyId&quot;: &quot;mdns-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Device / Service Name</th>
               <th>Service Type</th>
@@ -2491,23 +1717,20 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Last Seen</th>
               <th>Liveness</th>
             </tr>
-          </thead>
-          <tbody id="mdns-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="6" class="empty-state">No mDNS service announcements captured yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
 
     
       <!-- Graveyard for mDNS Services -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (mDNS Services)</span>
           <span class="badge badge-dead" id="graveyard-count-mdns">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-mdns" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-mdns&quot;, &quot;bodyId&quot;: &quot;graveyard-body-mdns&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2518,11 +1741,9 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-mdns">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2535,8 +1756,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--ok); margin: 0 0 12px 0;">PTP Clocks Detected (IEEE 1588)</h3>
           <div class="table-container">
-            <table>
-              <thead>
+            <div class="apk-table-host" data-apk-table-host="disc-ptp" data-apk-opts="{&quot;id&quot;: &quot;disc-ptp&quot;, &quot;bodyId&quot;: &quot;ptp-table-body&quot;}"><template data-apk-part="head">
                 <tr>
                   <th>Clock Identity</th>
                   <th>Role</th>
@@ -2547,11 +1767,9 @@ if (typeof module !== 'undefined' && module.exports) {
                   <th>Last Seen</th>
                   <th>Liveness</th>
                 </tr>
-              </thead>
-              <tbody id="ptp-table-body">
+              </template><template data-apk-part="body">
                 <tr><td colspan="8" class="empty-state">No PTP packets captured yet.</td></tr>
-              </tbody>
-            </table>
+              </template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 6px 0;">Clocks the Streams Name (from SDP — not heard here)</h3>
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
@@ -2559,8 +1777,7 @@ if (typeof module !== 'undefined' && module.exports) {
         <span id="ptp-diagnosis"></span>
       </p>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-ptp-sdp" data-apk-opts="{&quot;id&quot;: &quot;disc-ptp-sdp&quot;, &quot;bodyId&quot;: &quot;ptp-sdp-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Grandmaster</th>
               <th>Domain</th>
@@ -2569,22 +1786,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Heard Here?</th>
               <th>Last Described</th>
             </tr>
-          </thead>
-          <tbody id="ptp-sdp-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="6" class="empty-state">No stream has named a clock yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for PTP Clocks -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (PTP Clocks)</span>
           <span class="badge badge-dead" id="graveyard-count-ptp">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ptp" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ptp&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ptp&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2595,11 +1809,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-ptp">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for PTP Clocks -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (PTP Clocks)</span>
+          <span class="badge badge-dead" id="graveyard-count-ptp">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ptp" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ptp&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ptp&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2620,8 +1856,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--orange); margin: 0 0 12px 0;">SAP Sessions Detected (AES67 / Ravenna)</h3>
           <div class="table-container">
-            <table>
-              <thead>
+            <div class="apk-table-host" data-apk-table-host="disc-sap" data-apk-opts="{&quot;id&quot;: &quot;disc-sap&quot;, &quot;bodyId&quot;: &quot;sap-table-body&quot;}"><template data-apk-part="head">
                 <tr>
                   <th>Session Name</th>
                   <th>Source IP</th>
@@ -2629,11 +1864,9 @@ if (typeof module !== 'undefined' && module.exports) {
                   <th>Last Seen</th>
                   <th>Liveness</th>
                 </tr>
-              </thead>
-              <tbody id="sap-table-body">
+              </template><template data-apk-part="body">
                 <tr><td colspan="5" class="empty-state">No SAP multicast sessions captured yet.</td></tr>
-              </tbody>
-            </table>
+              </template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 6px 0;">Sessions Known From Their SDP (RTSP — not announced here)</h3>
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
@@ -2641,8 +1874,7 @@ if (typeof module !== 'undefined' && module.exports) {
         <span id="sap-diagnosis"></span>
       </p>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-sap-sdp" data-apk-opts="{&quot;id&quot;: &quot;disc-sap-sdp&quot;, &quot;bodyId&quot;: &quot;sap-sdp-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Session</th>
               <th>Device</th>
@@ -2652,22 +1884,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Via</th>
               <th>Status</th>
             </tr>
-          </thead>
-          <tbody id="sap-sdp-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="7" class="empty-state">No session description read yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for SAP Sessions -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (SAP Sessions)</span>
           <span class="badge badge-dead" id="graveyard-count-sap">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-sap" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-sap&quot;, &quot;bodyId&quot;: &quot;graveyard-body-sap&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2678,11 +1907,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-sap">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for SAP Sessions -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (SAP Sessions)</span>
+          <span class="badge badge-dead" id="graveyard-count-sap">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-sap" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-sap&quot;, &quot;bodyId&quot;: &quot;graveyard-body-sap&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2698,8 +1949,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">RAVENNA Streams</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-ravenna-streams" data-apk-opts="{&quot;id&quot;: &quot;disc-ravenna-streams&quot;, &quot;bodyId&quot;: &quot;ravenna-streams-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Device</th>
               <th>Stream</th>
@@ -2711,16 +1961,13 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Status</th>
               <th>Last Said</th>
             </tr>
-          </thead>
-          <tbody id="ravenna-streams-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="9" class="empty-state">Plugin-RAVENNA has not described any stream yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">RAVENNA Devices (presence)</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-ravenna-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-ravenna-devices&quot;, &quot;bodyId&quot;: &quot;ravenna-devices-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Device</th>
               <th>Status</th>
@@ -2728,22 +1975,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Last Offline</th>
               <th>Discovered</th>
             </tr>
-          </thead>
-          <tbody id="ravenna-devices-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="5" class="empty-state">No RAVENNA device has been seen.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for RAVENNA -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (RAVENNA)</span>
           <span class="badge badge-dead" id="graveyard-count-ravenna">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ravenna" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ravenna&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ravenna&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2754,11 +1998,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-ravenna">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for RAVENNA -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (RAVENNA)</span>
+          <span class="badge badge-dead" id="graveyard-count-ravenna">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ravenna" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ravenna&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ravenna&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2771,8 +2037,7 @@ if (typeof module !== 'undefined' && module.exports) {
         filled; the name is reverse DNS. A host silent for two sweeps drops off.
       </p>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-ping" data-apk-opts="{&quot;id&quot;: &quot;disc-ping&quot;, &quot;bodyId&quot;: &quot;ping-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Status</th>
               <th>Address</th>
@@ -2783,22 +2048,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>First Answered</th>
               <th>Last Heard</th>
             </tr>
-          </thead>
-          <tbody id="ping-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="8" class="empty-state">Nothing has answered a ping yet — is Plugin-PING running?</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for Ping -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Ping)</span>
           <span class="badge badge-dead" id="graveyard-count-ping">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ping" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ping&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ping&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2809,11 +2071,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-ping">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Ping -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Ping)</span>
+          <span class="badge badge-dead" id="graveyard-count-ping">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ping" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ping&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ping&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2828,8 +2112,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Serial Ports</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-serial-ports" data-apk-opts="{&quot;id&quot;: &quot;disc-serial-ports&quot;, &quot;bodyId&quot;: &quot;serial-ports-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Port</th>
               <th>Kind</th>
@@ -2841,17 +2124,14 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Stable Name (by-id)</th>
               <th>Plugged</th>
             </tr>
-          </thead>
-          <tbody id="serial-ports-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="9" class="empty-state">No serial ports on this machine.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">USB Devices <small id="serial-usb-hub-toggle-wrap" style="font-weight: normal; font-size: 12px; color: var(--ink-dim);">
         <label><input type="checkbox" id="serial-show-hubs" onchange="renderSerial(currentData && currentData.serial)"> show hubs &amp; root hubs</label></small></h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-serial-usb" data-apk-opts="{&quot;id&quot;: &quot;disc-serial-usb&quot;, &quot;bodyId&quot;: &quot;serial-usb-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Socket</th>
               <th>Device</th>
@@ -2863,22 +2143,19 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Serial Ports</th>
               <th>Plugged</th>
             </tr>
-          </thead>
-          <tbody id="serial-usb-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="9" class="empty-state">No USB devices read yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for Serial -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Serial)</span>
           <span class="badge badge-dead" id="graveyard-count-serial">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-serial" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-serial&quot;, &quot;bodyId&quot;: &quot;graveyard-body-serial&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2889,11 +2166,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-serial">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Serial -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Serial)</span>
+          <span class="badge badge-dead" id="graveyard-count-serial">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-serial" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-serial&quot;, &quot;bodyId&quot;: &quot;graveyard-body-serial&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2909,8 +2208,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">MIDI Ports</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-midi-ports" data-apk-opts="{&quot;id&quot;: &quot;disc-midi-ports&quot;, &quot;bodyId&quot;: &quot;midi-ports-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Port</th>
               <th>Direction</th>
@@ -2919,38 +2217,32 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Discovered</th>
               <th>Bus Index</th>
             </tr>
-          </thead>
-          <tbody id="midi-ports-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="6" class="empty-state">Plugin-MIDI has not described any port yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Departed Ports</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-midi-departed" data-apk-opts="{&quot;id&quot;: &quot;disc-midi-departed&quot;, &quot;bodyId&quot;: &quot;midi-departed-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Presence Topic</th>
               <th>Last Online</th>
               <th>Last Offline</th>
               <th>Discovered</th>
             </tr>
-          </thead>
-          <tbody id="midi-departed-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="4" class="empty-state">No MIDI port has left.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     
       <!-- Graveyard for MIDI -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (MIDI)</span>
           <span class="badge badge-dead" id="graveyard-count-midi">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-midi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-midi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-midi&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -2961,11 +2253,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-midi">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for MIDI -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (MIDI)</span>
+          <span class="badge badge-dead" id="graveyard-count-midi">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-midi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-midi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-midi&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -2978,35 +2292,25 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Interfaces</h3>
       <div class="table-container">
-        <table>
-          <thead id="nic-interfaces-head"></thead>
-          <tbody id="nic-interfaces-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-nic-interfaces" data-apk-opts="{&quot;id&quot;: &quot;disc-nic-interfaces&quot;, &quot;headId&quot;: &quot;nic-interfaces-head&quot;, &quot;bodyId&quot;: &quot;nic-interfaces-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Connected Neighbours</h3>
       <div class="table-container">
-        <table>
-          <thead id="nic-neighbors-head"></thead>
-          <tbody id="nic-neighbors-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-nic-neighbors" data-apk-opts="{&quot;id&quot;: &quot;disc-nic-neighbors&quot;, &quot;headId&quot;: &quot;nic-neighbors-head&quot;, &quot;bodyId&quot;: &quot;nic-neighbors-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Link Partners (LLDP / CDP)</h3>
       <div class="table-container">
-        <table>
-          <thead id="nic-partners-head"></thead>
-          <tbody id="nic-partners-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-nic-partners" data-apk-opts="{&quot;id&quot;: &quot;disc-nic-partners&quot;, &quot;headId&quot;: &quot;nic-partners-head&quot;, &quot;bodyId&quot;: &quot;nic-partners-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
     
       <!-- Graveyard for Network -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Network)</span>
           <span class="badge badge-dead" id="graveyard-count-nic">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-nic" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-nic&quot;, &quot;bodyId&quot;: &quot;graveyard-body-nic&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -3017,11 +2321,33 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-nic">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Network -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Network)</span>
+          <span class="badge badge-dead" id="graveyard-count-nic">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-nic" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-nic&quot;, &quot;bodyId&quot;: &quot;graveyard-body-nic&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -3034,37 +2360,30 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Radios</h3>
       <div class="table-container">
-        <table>
-          <thead id="wifi-radios-head"></thead>
-          <tbody id="wifi-radios-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-wifi-radios" data-apk-opts="{&quot;id&quot;: &quot;disc-wifi-radios&quot;, &quot;headId&quot;: &quot;wifi-radios-head&quot;, &quot;bodyId&quot;: &quot;wifi-radios-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Networks Heard</h3>
       <div class="table-container">
-        <table>
-          <thead id="wifi-networks-head"></thead>
-          <tbody id="wifi-networks-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-wifi-networks" data-apk-opts="{&quot;id&quot;: &quot;disc-wifi-networks&quot;, &quot;headId&quot;: &quot;wifi-networks-head&quot;, &quot;bodyId&quot;: &quot;wifi-networks-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
-    
+
       <!-- Shortcut to Dedicated Maps Tab -->
-      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+      <div style="margin-top: 20px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
         <div>
           <strong style="color: var(--accent); font-size: 13px;">🗺️ Wi-Fi &amp; Bluetooth Maps</strong>
           <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, RF power propagation heatmap, and device positioning are now in their own tab.</div>
         </div>
         <button class="btn btn-accent" onclick="switchTab('tab-maps', 'wifi')">Open Wi-Fi Map ➔</button>
       </div>
-
+    
       <!-- Graveyard for Wi-Fi -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Wi-Fi)</span>
           <span class="badge badge-dead" id="graveyard-count-wifi">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-wifi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-wifi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-wifi&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -3075,11 +2394,42 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-wifi">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Shortcut to Dedicated Maps Tab -->
+      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <strong style="color: var(--accent); font-size: 13px;">🗺️ Wi-Fi &amp; Bluetooth Maps</strong>
+          <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, RF power propagation heatmap, and device positioning are now in their own tab.</div>
+        </div>
+        <button class="btn btn-accent" onclick="switchTab('tab-maps', 'wifi')">Open Wi-Fi Map ➔</button>
+      </div>
+
+      <!-- Graveyard for Wi-Fi -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Wi-Fi)</span>
+          <span class="badge badge-dead" id="graveyard-count-wifi">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-wifi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-wifi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-wifi&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -3092,21 +2442,15 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Controllers</h3>
       <div class="table-container">
-        <table>
-          <thead id="bluetooth-controllers-head"></thead>
-          <tbody id="bluetooth-controllers-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-bluetooth-controllers" data-apk-opts="{&quot;id&quot;: &quot;disc-bluetooth-controllers&quot;, &quot;headId&quot;: &quot;bluetooth-controllers-head&quot;, &quot;bodyId&quot;: &quot;bluetooth-controllers-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
       <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Devices Heard</h3>
       <div class="table-container">
-        <table>
-          <thead id="bluetooth-peers-head"></thead>
-          <tbody id="bluetooth-peers-body"><tr><td class="empty-state">Nothing heard yet.</td></tr></tbody>
-        </table>
+        <div class="apk-table-host" data-apk-table-host="disc-bluetooth-peers" data-apk-opts="{&quot;id&quot;: &quot;disc-bluetooth-peers&quot;, &quot;headId&quot;: &quot;bluetooth-peers-head&quot;, &quot;bodyId&quot;: &quot;bluetooth-peers-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
       </div>
     
       <!-- Shortcut to Dedicated Maps Tab -->
-      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
         <div>
           <strong style="color: var(--accent); font-size: 13px;">🗺️ Bluetooth &amp; Wi-Fi Maps</strong>
           <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, Bluetooth device proximity, and physical room placement are available in the Maps tab.</div>
@@ -3116,13 +2460,12 @@ if (typeof module !== 'undefined' && module.exports) {
 
       <!-- Graveyard for Bluetooth -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Bluetooth)</span>
           <span class="badge badge-dead" id="graveyard-count-bluetooth">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-bluetooth" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-bluetooth&quot;, &quot;bodyId&quot;: &quot;graveyard-body-bluetooth&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -3133,11 +2476,9 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-bluetooth">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
         </div>
       </div>
     </div>
@@ -3160,13 +2501,12 @@ if (typeof module !== 'undefined' && module.exports) {
 
       <!-- Graveyard for Maps / Wireless -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Maps / Wireless RF)</span>
           <span class="badge badge-dead" id="graveyard-count-maps">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-maps" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-maps&quot;, &quot;bodyId&quot;: &quot;graveyard-body-maps&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -3177,11 +2517,83 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-maps">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Shortcut to Dedicated Maps Tab -->
+      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <strong style="color: var(--accent); font-size: 13px;">🗺️ Bluetooth &amp; Wi-Fi Maps</strong>
+          <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, Bluetooth device proximity, and physical room placement are available in the Maps tab.</div>
+        </div>
+        <button class="btn btn-accent" onclick="switchTab('tab-maps', 'bluetooth')">Open Bluetooth Map ➔</button>
+      </div>
+
+      <!-- Graveyard for Bluetooth -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Bluetooth)</span>
+          <span class="badge badge-dead" id="graveyard-count-bluetooth">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-bluetooth" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-bluetooth&quot;, &quot;bodyId&quot;: &quot;graveyard-body-bluetooth&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: maps (Wi-Fi & Bluetooth CAD Room Placement & RF Signal Maps) -->
+    <div id="tab-maps" class="tab-content">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+        <div>
+          <h2 style="margin: 0 0 6px 0; color: var(--accent); font-size: 18px; display: flex; align-items: center; gap: 8px;">
+            <span>🗺️ Wi-Fi &amp; Bluetooth CAD Placement &amp; RF Maps</span>
+          </h2>
+          <p style="color: var(--ink-dim); margin: 0; font-size: 13px;">
+            Physical space mapping of wireless devices across CAD room geometry. Wi-Fi RF power heatmap propagation and Bluetooth device proximity tracking.
+          </p>
+        </div>
+      </div>
+
+      <!-- Wi-Fi RF Power Heatmap & CAD Room Placement Studio -->
+      <div id="wifi-cad-heatmap-section"></div>
+
+      <!-- Graveyard for Maps / Wireless -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Maps / Wireless RF)</span>
+          <span class="badge badge-dead" id="graveyard-count-maps">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-maps" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-maps&quot;, &quot;bodyId&quot;: &quot;graveyard-body-maps&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
         </div>
       </div>
     </div>
@@ -3197,8 +2609,7 @@ if (typeof module !== 'undefined' && module.exports) {
       </p>
       <h3 style="color: var(--purple); margin: 0 0 12px 0;">Dante Devices</h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-dante" data-apk-opts="{&quot;id&quot;: &quot;disc-dante&quot;, &quot;bodyId&quot;: &quot;dante-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Device</th>
               <th>Make / Model</th>
@@ -3211,11 +2622,9 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Last Evidence</th>
               <th>Liveness</th>
             </tr>
-          </thead>
-          <tbody id="dante-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="10" class="empty-state">The Dante controller has not described any device yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
 
       <h3 style="color: var(--accent); margin: 24px 0 12px 0;">Flows <small id="dante-flows-summary" style="color: var(--ink-dim); font-weight: 400;"></small></h3>
@@ -3227,8 +2636,7 @@ if (typeof module !== 'undefined' && module.exports) {
         Also retained at <code>APK.audio/Discovery/dante/_flow/{device}/…</code>.
       </p>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-dante-flows" data-apk-opts="{&quot;id&quot;: &quot;disc-dante-flows&quot;, &quot;bodyId&quot;: &quot;dante-flows-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Device</th>
               <th>Dir</th>
@@ -3240,28 +2648,23 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Channels</th>
               <th>Origin</th>
             </tr>
-          </thead>
-          <tbody id="dante-flows-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="9" class="empty-state">No Dante flows reported or inferred.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
 
       <h3 style="color: var(--accent); margin: 24px 0 12px 0;">Routing Matrix <small id="dante-routing-source" style="color: var(--ink-dim); font-weight: 400;"></small></h3>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-dante-routing" data-apk-opts="{&quot;id&quot;: &quot;disc-dante-routing&quot;, &quot;bodyId&quot;: &quot;dante-routing-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>Receive Channel</th>
               <th></th>
               <th>Transmit Channel @ Device</th>
               <th>Status</th>
             </tr>
-          </thead>
-          <tbody id="dante-routing-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="4" class="empty-state">No Dante subscriptions reported.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
 
       <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Controller Events</h3>
@@ -3271,13 +2674,12 @@ if (typeof module !== 'undefined' && module.exports) {
     
       <!-- Graveyard for Dante -->
       <div class="tab-graveyard-section" style="margin-top: 24px;">
-        <h3 style="color: var(--bad, #ff5252); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
           <span>💀 Graveyard (Dante)</span>
           <span class="badge badge-dead" id="graveyard-count-dante">0</span>
         </h3>
         <div class="table-container">
-          <table>
-            <thead>
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-dante" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-dante&quot;, &quot;bodyId&quot;: &quot;graveyard-body-dante&quot;}"><template data-apk-part="head">
               <tr>
                 <th>What Died</th>
                 <th>Kind</th>
@@ -3288,11 +2690,9 @@ if (typeof module !== 'undefined' && module.exports) {
                 <th>Cause / Consequence</th>
                 <th>Resurrect</th>
               </tr>
-            </thead>
-            <tbody id="graveyard-body-dante">
+            </template><template data-apk-part="body">
               <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
-            </tbody>
-          </table>
+            </template></div>
         </div>
       </div>
     </div>
@@ -3318,8 +2718,7 @@ if (typeof module !== 'undefined' && module.exports) {
         <span class="resurrect-note" id="resurrect-all-note"></span>
       </div>
       <div class="table-container">
-        <table>
-          <thead>
+        <div class="apk-table-host" data-apk-table-host="disc-deaths" data-apk-opts="{&quot;id&quot;: &quot;disc-deaths&quot;, &quot;bodyId&quot;: &quot;deaths-table-body&quot;}"><template data-apk-part="head">
             <tr>
               <th>What Died</th>
               <th>Kind</th>
@@ -3330,11 +2729,9 @@ if (typeof module !== 'undefined' && module.exports) {
               <th>Cause / Consequence</th>
               <th>Resurrect</th>
             </tr>
-          </thead>
-          <tbody id="deaths-table-body">
+          </template><template data-apk-part="body">
             <tr><td colspan="8" class="empty-state">Nothing has died yet.</td></tr>
-          </tbody>
-        </table>
+          </template></div>
       </div>
     </div>
 
@@ -3439,6 +2836,10 @@ if (typeof module !== 'undefined' && module.exports) {
   <div id="device-card-backdrop" onclick="closeDevice()"></div>
   <aside id="device-card" aria-label="Device card" aria-hidden="true"></aside>
 
+  <!-- THE ONE TABLE (window.APKTable). Here, after the markup and ahead of the
+       page script: it stands every table host above in synchronously, so the
+       script below finds its tbody ids, and each table answers APKTable.get(id). -->
+  <script src="./vendor/apk-table/apk-table.js"></script>
   <script>
     let currentData = null;
     let autoRefresh = true;
@@ -3484,7 +2885,11 @@ if (typeof module !== 'undefined' && module.exports) {
       button.disabled = true;
       button.textContent = '⏳';
       try {
-        const response = await fetch('api/visa/refresh', {
+        if (isSnapshotMode) {
+          showToast('Live engine not connected (viewing published bench snapshot)');
+          return;
+        }
+        const response = await fetch(getApiEndpoint('visa/refresh'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id }),
@@ -3720,13 +3125,30 @@ if (typeof module !== 'undefined' && module.exports) {
       renderDevices();
     }
 
+    let liveApiBase = null;
+    let isSnapshotMode = false;
+
+    function getApiEndpoint(subpath) {
+      if (liveApiBase !== null) {
+        return liveApiBase ? `${liveApiBase}/api/${subpath}` : `api/${subpath}`;
+      }
+      return `/discovery/api/${subpath}`;
+    }
+
     function triggerSweep() {
       const btn = document.getElementById('btn-sweep');
       const label = document.getElementById('sweep-btn-label');
       label.textContent = 'Triggering Sweep...';
       btn.disabled = true;
 
-      fetch('api/scan', { method: 'POST' })
+      if (isSnapshotMode) {
+        showToast('Live engine not connected (viewing published bench snapshot)');
+        label.textContent = 'Sweep Network Now';
+        btn.disabled = false;
+        return;
+      }
+
+      fetch(getApiEndpoint('scan'), { method: 'POST' })
         .then(r => r.json())
         .then(data => {
           showToast('Active network sweep initiated!');
@@ -3738,7 +3160,7 @@ if (typeof module !== 'undefined' && module.exports) {
           }, 3000);
         })
         .catch(err => {
-          showToast('Failed to trigger sweep');
+          showToast('Failed to trigger sweep: ' + (err.message || err));
           btn.disabled = false;
           label.textContent = 'Sweep Network Now';
         });
@@ -3749,7 +3171,7 @@ if (typeof module !== 'undefined' && module.exports) {
       const label = document.getElementById('refresh-label');
       const btn = document.getElementById('btn-refresh-toggle');
       if (autoRefresh) {
-        label.textContent = 'Auto-Refresh: ON (3s)';
+        label.textContent = isSnapshotMode ? 'Auto-Refresh: ON (Snapshot)' : 'Auto-Refresh: ON (3s)';
         btn.classList.add('btn-accent');
         startRefreshLoop();
       } else {
@@ -3759,18 +3181,61 @@ if (typeof module !== 'undefined' && module.exports) {
       }
     }
 
-    function fetchStatus() {
-      fetch('api/status')
-        .then(r => r.json())
-        .then(data => {
-          currentData = data;
-          updateUI(data);
-        })
-        .catch(err => {
-          console.error('Fetch error:', err);
-          document.getElementById('engine-status-text').textContent = 'OFFLINE';
-          document.getElementById('engine-dot').className = 'pulse-dot offline';
-        });
+    async function fetchStatus() {
+      const candidates = [];
+      if (liveApiBase !== null) {
+        candidates.push(liveApiBase ? `${liveApiBase}/api/status` : 'api/status');
+      } else {
+        if (location.pathname.startsWith('/discovery')) {
+          candidates.push('api/status');
+        }
+        candidates.push('/discovery/api/status');
+        if (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.endsWith('.local')) {
+          candidates.push('http://127.0.0.1:8120/api/status');
+          candidates.push(`http://${location.hostname}:8120/api/status`);
+        }
+        candidates.push('./discovery-status.json');
+      }
+
+      let data = null;
+      let succeededUrl = null;
+
+      for (const url of candidates) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 2500);
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(timer);
+          if (res.ok) {
+            const parsed = await res.json();
+            if (parsed && (parsed.engine || parsed.roster || parsed.dante)) {
+              data = parsed;
+              succeededUrl = url;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (data) {
+        if (succeededUrl.endsWith('.json')) {
+          isSnapshotMode = true;
+          liveApiBase = null;
+        } else {
+          isSnapshotMode = false;
+          liveApiBase = succeededUrl.replace(/\/api\/status$/, '');
+        }
+        currentData = data;
+        updateUI(data);
+        const jsonBtn = document.getElementById('btn-json-api');
+        if (jsonBtn) {
+          jsonBtn.href = isSnapshotMode ? './discovery-status.json' : (liveApiBase ? `${liveApiBase}/api/status` : 'api/status');
+        }
+      } else {
+        console.error('All discovery status endpoints unreachable');
+        document.getElementById('engine-status-text').textContent = 'OFFLINE';
+        document.getElementById('engine-dot').className = 'pulse-dot offline';
+      }
     }
 
     function updateUI(data) {
@@ -3787,7 +3252,7 @@ if (typeof module !== 'undefined' && module.exports) {
         statusText.textContent = 'SWEEPING';
       } else {
         dot.className = 'pulse-dot';
-        statusText.textContent = 'ONLINE';
+        statusText.textContent = isSnapshotMode ? 'ONLINE (BENCH SNAPSHOT)' : 'ONLINE';
       }
 
       // KPIs
@@ -3968,9 +3433,20 @@ if (typeof module !== 'undefined' && module.exports) {
          `TCPIP0::gw::gpib7,4::INSTR`       GPIB, on a gateway's bus
        The last of those is the one this bench mostly has, and the one that was
        invisible until the scanner learned to walk a gateway's bus. */
-    /* SPEC · STATUS · GUI. The spec is the model's; status and GUI are THIS
+    /* SPEC · STATUS · GUI · TOUCH PANELS. The spec is the model's; status and GUI are THIS
        box, named by protocol + resource (WEB.OsApi instrument_page.py). A model
        that never answered *IDN? has no spec to link, so it gets no links. */
+    /* THE TOUCH PANEL for one box: `index.html` edits it, `run.html` runs it
+       (EDITORS.TouchPanelBuilder). Same box query as the GUI link, plus the
+       serial — the builder finds the box by serial, never by IP alone. */
+    function touchPanelUrl(id, res, page) {
+      const OSAPI = (currentData.os_url || '').replace('{host}', location.hostname);
+      if (!OSAPI || !id.model || id.model === 'Unknown' || !res) return '';
+      const q = new URLSearchParams({ protocol: 'visa', resource: res, model: id.model,
+                                      family: id.family || '', serial: id.serial || '' });
+      return `${OSAPI}/Softapps/EDITORS/EDITORS.TouchPanelBuilder/${page}?${q}`;
+    }
+
     function visaLinks(id, res) {
       /* The OS API's address comes from the engine (`os_url`, its stack's
          APK_OS_URL) — never a port written here. `{host}` in it is this
@@ -3982,7 +3458,13 @@ if (typeof module !== 'undefined' && module.exports) {
       const spec = new URLSearchParams({ model: id.model, family: id.family || '' });
       return `<span class="ext-links"><a href="${OSAPI}/api/instrument/api?${spec}" target="_blank" rel="noopener">Spec</a> · `
            + `<a href="${OSAPI}/api/instrument/status?${box}" target="_blank" rel="noopener">Status</a> · `
-           + `<a href="${OSAPI}/api/instrument/gui?${box}" target="_blank" rel="noopener">GUI</a></span>`;
+           + `<a href="${OSAPI}/api/instrument/gui?${box}" target="_blank" rel="noopener">GUI</a><br>`
+           /* The touch panels for this model: the WYSIWYG, only better — the
+              Touch Panel Builder (a softapp, so through the same :8080 portal),
+              told which box it is for (serial first, never the IP). It starts on
+              the panel the device presents on the Instruments tab. */
+           + `<a href="${touchPanelUrl(id, res, 'index.html')}" target="_blank" rel="noopener" `
+           + `title="Edit the touch panels for this ${escapeHtmlSafe(id.model)} — the WYSIWYG, only better">Touch panel interface library</a></span>`;
     }
 
     function renderVisa() {
@@ -4016,9 +3498,14 @@ if (typeof module !== 'undefined' && module.exports) {
           : `${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}`;
 
         const online = device.is_online;
-        const statusBadge = online
-          ? `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`
-          : `<span class="badge badge-offline">Offline</span>`;
+        /* ONLINE LAUNCHES THE TOUCH PAD: the box's touch panel, running —
+           every control drives this instrument through KOMAND (run.html). */
+        const pad = online ? touchPanelUrl(id, res, 'run.html') : '';
+        const statusBadge = !online
+          ? `<span class="badge badge-offline">Offline</span>`
+          : pad
+            ? `<a class="badge badge-ok run-pad" href="${pad}" target="_blank" rel="noopener" title="Launch the touch pad: this ${escapeHtmlSafe(id.model)}'s touch panel, live"><span class="pulse-dot"></span> Online ▸</a>`
+            : `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`;
 
         const unknown = id.make === 'Unknown' && !id.raw_idn;
         let familyClass = unknown ? 'badge-dying' : 'badge-accent';
@@ -4194,7 +3681,7 @@ if (typeof module !== 'undefined' && module.exports) {
       const section = (title, count, body) => `
         <div class="card-section"><h4>${title}${count != null ? ` · ${count}` : ''}</h4>${body}</div>`;
       const table = (heads, rows) => rows.length
-        ? `<table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+        ? `${APKTable.markup({ id: 'disc-card-' + d.key + '-' + heads.join('-'), head: `<tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr>`, body: `${rows.join('')}` })}`
         : '';
 
       const peers = (list) => list.filter(p => p.key !== d.key);
@@ -4458,11 +3945,15 @@ if (typeof module !== 'undefined' && module.exports) {
       if (!button) return;
       const note = document.getElementById('resurrect-all-note');
       const label = button.textContent;
+      if (isSnapshotMode) {
+        if (note) { note.textContent = 'Live engine not connected (snapshot mode)'; note.className = 'resurrect-note dead'; }
+        return;
+      }
       button.disabled = true;
       button.textContent = '🫀 probing every row…';
       if (note) { note.textContent = ''; note.className = 'resurrect-note'; }
       try {
-        const response = await fetch('api/resurrect-all', { method: 'POST' });
+        const response = await fetch(getApiEndpoint('resurrect-all'), { method: 'POST' });
         const result = await response.json();
         if (note) {
           note.textContent = result.note || '';
@@ -4506,10 +3997,14 @@ if (typeof module !== 'undefined' && module.exports) {
       const setNotes = (text, cls) => {
         notes.forEach(n => { n.textContent = text; n.className = 'resurrect-note ' + (cls || ''); });
       };
+      if (isSnapshotMode) {
+        setNotes('Live engine not connected (snapshot mode)', 'dead');
+        return;
+      }
       button.disabled = true;
       button.textContent = '🫀 probing…';
       try {
-        const response = await fetch('api/resurrect', {
+        const response = await fetch(getApiEndpoint('resurrect'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id }),
@@ -4536,10 +4031,14 @@ if (typeof module !== 'undefined' && module.exports) {
       if (!button) return;
       const service = button.dataset.service;
       const note = document.querySelector(`[data-kicknote-for="${CSS.escape(service)}"]`);
+      if (isSnapshotMode) {
+        if (note) { note.textContent = 'Live engine not connected (snapshot mode)'; note.className = 'kick-note dead'; }
+        return;
+      }
       button.disabled = true;
       button.textContent = '👢 kicking…';
       try {
-        const response = await fetch('api/kick', {
+        const response = await fetch(getApiEndpoint('kick'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ service }),
@@ -4820,17 +4319,14 @@ if (typeof module !== 'undefined' && module.exports) {
             ? `<small style="color:var(--ink-dim)">${f.origin === 'reported' && !isTx
                 ? 'The device does not list the channels in its receive flows — see the INFERRED rows for what it subscribes to.'
                 : 'No channels in this flow.'}</small>`
-            : `<table style="width:100%">
-                <thead><tr><th>Slot</th><th>Ch</th><th>Name</th><th>${isTx ? 'Received by' : 'Source'}</th></tr></thead>
-                <tbody>${chans.map(c => {
+            : `${APKTable.markup({ id: 'disc-dante-flow-' + f.key, style: 'width:100%', head: `<tr><th>Slot</th><th>Ch</th><th>Name</th><th>${isTx ? 'Received by' : 'Source'}</th></tr>`, body: `${chans.map(c => {
                   const ends = isTx
                     ? ((c.destinations || []).map(link).join('<br>') || '<small style="color:var(--ink-muted)">no subscribers</small>')
                     : (c.source ? link(c.source) : '<small style="color:var(--ink-muted)">no subscription</small>');
                   return `<tr><td>${c.slot}</td><td><code>${c.number}</code></td><td>${escapeHtmlSafe(c.name)}</td>` +
                     `<td>${isTx ? '→ ' : '← '}${ends}</td></tr>`;
-                }).join('')}</tbody>
-              </table>`;
-          rows.push(`<tr><td></td><td colspan="8" style="background:var(--panel-alt)">${inner}</td></tr>`);
+                }).join('')}` })}`;
+          rows.push(`<tr data-apk-detail><td></td><td colspan="8" style="background:var(--panel-alt)">${inner}</td></tr>`);
         }
       }
       fbody.innerHTML = rows.join('');
@@ -5121,6 +4617,10 @@ if (typeof module !== 'undefined' && module.exports) {
     const HARDWARE_PLUGIN = { nic: 'Plugin-NIC', wifi: 'Plugin-WIFI', bluetooth: 'Plugin-BLUETOOTH' };
 
     function renderHardware(hardware, plugins) {
+      if (wifiHeatmapInstance) {
+        if ((hardware.wifi || {}).networks) wifiHeatmapInstance.updateNetworks(hardware.wifi.networks);
+        if ((hardware.bluetooth || {}).peers) wifiHeatmapInstance.updateBluetooth(hardware.bluetooth.peers);
+      }
       hardware = hardware || {};
       for (const proto of Object.keys(HARDWARE_PLUGIN)) {
         const line = document.getElementById(`${proto}-plugin-line`);
@@ -5149,6 +4649,16 @@ if (typeof module !== 'undefined' && module.exports) {
             .map(k => `<dt>${escapeHtmlSafe(k)}</dt><dd><code>${escapeHtmlSafe(String(r[k]))}</code></dd>`).join('');
           return `<tr>${cells}<td>${r.age_secs || 0}s ago</td><td><details><summary>fields</summary><dl>${all}</dl></details></td></tr>`;
         }).join('');
+
+        if (proto === 'wifi' && family === 'networks' && rows.length && wifiHeatmapInstance) {
+          wifiHeatmapInstance.updateNetworks(rows.map(r => ({
+            ssid: r.ssid,
+            bssid: r.bssid,
+            channel: r.channel,
+            frequency: r.frequency || (r.band ? r.band + ' GHz' : '2.4 GHz'),
+            signal_pct: r.signal || 60
+          })));
+        }
       }
     }
 
