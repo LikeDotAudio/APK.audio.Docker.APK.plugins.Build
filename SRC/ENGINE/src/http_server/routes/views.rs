@@ -20,6 +20,11 @@ pub(in crate::http_server) fn status(_req: &Request, ctx: &Ctx) -> Response {
                 map.insert("os_url".to_string(), serde_json::Value::String(url.trim().trim_end_matches('/').to_string()));
             }
         }
+        // DECLARED: every declaration judged against the roster as the
+        // scanner sees it, then laid over the Unknown at its place.
+        let src = crate::declarations::source();
+        snapshot["declared"] = crate::declarations::view(&src, &snapshot["roster"]);
+        crate::declarations::overlay(&src, &mut snapshot["roster"]);
         snapshot.to_string()
     };
     Response::ok_json(json_data)

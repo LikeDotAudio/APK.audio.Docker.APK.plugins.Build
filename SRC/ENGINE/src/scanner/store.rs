@@ -125,7 +125,9 @@ impl Scanner {
     pub fn live_devices_at(&self, now: u64) -> HashMap<String, DiscoveredDevice> {
         self.known_devices
             .iter()
-            .filter(|(_, d)| d.verified_now(now))
+            // A LISTED Unknown is not answering, and it is still on the bus
+            // NOW: carried (offline, status `listed`) so the page can say so.
+            .filter(|(_, d)| d.verified_now(now) || d.listed_now(now))
             .map(|(k, d)| (k.clone(), d.clone()))
             .collect()
     }

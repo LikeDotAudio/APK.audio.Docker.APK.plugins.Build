@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::context::Ctx;
 use super::request::Request;
 use super::response::Response;
-use super::routes::{assets, capture, graveyard, kick, page, sweep, views, visa};
+use super::routes::{assets, capture, declarations, graveyard, kick, page, sweep, views, visa};
 
 pub(super) fn handle(mut stream: TcpStream, ctx: Ctx) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -40,6 +40,11 @@ fn route(req: &Request, ctx: &Ctx) -> Response {
         ("POST", "/api/resurrect-all") => graveyard::resurrect_all,
         ("POST", "/api/kick") => kick::kick,
         ("POST", "/api/visa/refresh") => visa::refresh,
+        // THE ROSETTA STONE OVERRIDE: declared.json, read and written.
+        ("GET", "/api/declarations") => declarations::view,
+        ("POST", "/api/declarations") => declarations::declare,
+        ("POST", "/api/declarations/confirm") => declarations::confirm,
+        ("POST", "/api/declarations/withdraw") => declarations::withdraw,
         ("GET", "/api/capture-points") => capture::view,
         ("POST", "/api/capture-points/verify") => capture::verify,
         ("GET", "/api/discovery/sweep") => sweep::status,

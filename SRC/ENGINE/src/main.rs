@@ -8,6 +8,7 @@ mod bus_reader;
 mod bus_topics;
 mod coordinator;
 mod dante;
+mod declarations;
 mod http_server;
 pub mod killer;
 mod launcher;

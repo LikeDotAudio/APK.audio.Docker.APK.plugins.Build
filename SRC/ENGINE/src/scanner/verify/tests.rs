@@ -11,8 +11,10 @@ use crate::scanner::test_support::{agilent_33210a, idn_of, no_listers, scanner_a
 
 // ── IT SHOULD NOT TRUST ANYTHING ─────────────────────────────────────────
 
-/// Listed on the bus, silent to `*IDN?`: a device named Unknown, alive
-/// while the gateway lists it, replaced by what it says when it answers.
+/// Listed on the bus, silent to `*IDN?`: a device named Unknown, LISTED
+/// (kinda — never online) while the gateway lists it, replaced by what it
+/// says when it answers, gone when the listing goes. Owner, 2026-11-05: a
+/// pulled 66000A module read Online on the gateway's word alone.
 #[test]
 fn test_a_listed_address_that_will_not_identify_is_an_unknown_device() {
     let mut sc = scanner_at("/tmp/apk-test-unidentified.json");
@@ -27,13 +29,16 @@ fn test_a_listed_address_that_will_not_identify_is_an_unknown_device() {
     sc.check_known_devices_with(t0, &HashMap::new(), &listed, &silent);
     let unknown: Vec<_> = sc.known_devices.values().filter(|d| d.resource == r).cloned().collect();
     assert_eq!(unknown.len(), 1, "the silent listener is on the list");
-    assert!(unknown[0].is_unidentified() && unknown[0].is_online);
-    assert_eq!(unknown[0].status, "unidentified");
+    assert!(unknown[0].is_unidentified() && !unknown[0].is_online, "listed is not online");
+    assert_eq!(unknown[0].status, "listed");
+    assert!(unknown[0].listed_now(t0));
+    assert!(sc.live_devices_at(t0).values().any(|d| d.resource == r),
+            "carried to the page while listed, so it can say so");
 
-    // Still listed, still silent, well past the TTL: still present.
+    // Still listed, still silent, well past the TTL: still listed, never online.
     let later = t0 + VERIFIED_TTL_SECS * 3;
     sc.check_known_devices_with(later, &HashMap::new(), &listed, &silent);
-    assert!(sc.known_devices.values().any(|d| d.resource == r && d.is_online));
+    assert!(sc.known_devices.values().any(|d| d.resource == r && !d.is_online && d.listed_now(later)));
 
     // A busy known instrument does not grow an Unknown twin.
     let twin = sc.reconcile_or_insert_device(ScpiInfo::unidentified(), gw, 1024, "TCPIP0::44.44.44.222::gpib7,4::INSTR", "", later);
@@ -51,6 +56,28 @@ fn test_a_listed_address_that_will_not_identify_is_an_unknown_device() {
     let empty = |_: &str| Some(Vec::new());
     sc.check_known_devices_with(later + GPIB_BUS_RESCAN_SECS + 1, &HashMap::new(), &empty, &silent);
     assert!(!sc.known_devices.values().any(|d| d.resource == r && d.is_online));
+}
+
+/// The pulled module: listed and silent, then the listing goes — it is
+/// offline at once, not on the gateway's old word.
+#[test]
+fn test_a_listed_unknown_goes_when_its_listing_goes() {
+    let mut sc = scanner_at("/tmp/apk-test-listed-goes.json");
+    let r = "TCPIP0::44.44.44.222::gpib7,30,3::INSTR";
+    let t0 = 2_000_000;
+    let listed = |_: &str| Some(vec!["gpib7,30,3".to_string()]);
+    let silent = |_: &str, _: u16, _: &str| None;
+    sc.reconcile_or_insert_device(ScpiInfo::unidentified(), "44.44.44.222", 1024, r, "", t0);
+    sc.check_known_devices_with(t0 + 1, &HashMap::new(), &listed, &silent);
+    let dev = sc.known_devices.values().find(|d| d.resource == r).unwrap().clone();
+    assert!(!dev.is_online && dev.listed_now(t0 + 1));
+    let pulled = |_: &str| Some(vec!["gpib7,30,0".to_string()]);
+    let events = sc.check_known_devices_with(t0 + 2, &HashMap::new(), &pulled, &silent);
+    let dev = sc.known_devices.values().find(|d| d.resource == r).unwrap();
+    assert_eq!(dev.status, "offline");
+    assert!(!dev.listed_now(t0 + 2) && !sc.live_devices_at(t0 + 2).values().any(|d| d.resource == r));
+    assert!(events.iter().any(|e| matches!(e, ScannerEvent::DeviceOffline(d) if d.resource == r)),
+            "its leaving is told, so the page stops showing it listed");
 }
 
 /// DHCP moved the 33210A .155 → .152 and a Google Cast group took .155.

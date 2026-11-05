@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::net_utils::read_arp_macs;
 use crate::state::now_secs;
 
-use super::device::{identity_matches, DiscoveredDevice, ScannerEvent, REIDENTIFY_SECS};
+use super::device::{identity_matches, DiscoveredDevice, ScannerEvent, LISTED, REIDENTIFY_SECS};
 use super::gpib::gateway::gateway_listeners;
 use super::gpib::names::gateway_device_name;
 use super::gpib::walk::unidentified_retry_due;
@@ -29,10 +29,14 @@ enum Verdict {
     /// Listed on its gateway's bus but `*IDN?` got no answer this pass: not
     /// refreshed and not condemned — it decays on VERIFIED_TTL_SECS.
     Unconfirmed,
+    /// Listed on its gateway's bus and never identified: KINDA — seen, not
+    /// online (see `DiscoveredDevice::listed_now`).
+    Listed,
 }
 
 fn mark_offline(dev: &mut DiscoveredDevice, events: &mut Vec<ScannerEvent>, why: &str) {
-    let was_online = dev.is_online;
+    // A listed Unknown leaving the listing is a change worth telling, too.
+    let was_online = dev.is_online || dev.status == LISTED;
     dev.is_online = false;
     dev.status = "offline".to_string();
     if was_online {
@@ -132,14 +136,15 @@ impl Scanner {
                             {
                                 Verdict::Itself(None)
                             }
-                            // Listed and never identified: being listed IS its
-                            // presence. `*IDN?` is retried on the slow clock —
-                            // each miss holds the one bus for seconds.
+                            // Listed and never identified: being listed is NOT
+                            // presence, only "something is there" — kinda.
+                            // `*IDN?` is retried on the slow clock — each miss
+                            // holds the one bus for seconds.
                             Some(true) if dev.is_unidentified() => {
                                 if unidentified_retry_due(&dev.ip, name, now) {
-                                    ask().unwrap_or(Verdict::Itself(None))
+                                    ask().unwrap_or(Verdict::Listed)
                                 } else {
-                                    Verdict::Itself(None)
+                                    Verdict::Listed
                                 }
                             }
                             // Listed, but who it is must be asked again.
@@ -184,6 +189,14 @@ impl Scanner {
                 }
                 Verdict::Absent => mark_offline(dev, &mut events, "not answering as itself"),
                 Verdict::Unconfirmed => {}
+                Verdict::Listed => {
+                    dev.is_online = false;
+                    dev.status = LISTED.to_string();
+                    dev.last_seen = now;
+                    if let Some(mac) = mac_now {
+                        dev.mac = mac.to_string();
+                    }
+                }
             }
         }
 

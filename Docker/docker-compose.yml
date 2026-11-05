@@ -122,8 +122,20 @@ services:
       # read-only and beside the container's own, is only for the stable
       # /dev/serial/by-id names. No port is ever opened.
       - /dev:/host-dev:ro
+      # THE ROSETTA STONE OVERRIDE (owner, 2026-11-05): the checkout's
+      # INSTRUMENTS/_komand, READ-WRITE, and the engine writes ONE file in it —
+      # declared.json, through POST /api/declarations{,/confirm,/withdraw}
+      # (ENGINE/src/declarations/). A person declaring what a silent instrument
+      # is, or saying "OK, got it", edits the tree; the change is a working-tree
+      # edit and the page says it must be committed. Nothing else is written.
+      - type: bind
+        source: "${APKAUDIO_REPO:-${PWD}}/PODS/POD.THICK/INSTRUMENTS/_komand"
+        target: /opt/apk/komand
+        bind:
+          propagation: rprivate
     environment:
       APK_DEV_ROOT: /host-dev
+      APK_DECLARATIONS: /opt/apk/komand/declared.json
       APK_DISCOVERY_HTTP_PORT: ${APK_DISCOVERY_HTTP_PORT:-8120}
       # Where the OS API answers, for the VISA tab's Spec · Status · GUI links.
       # `{host}` is the browser's own host; the port is the portal's, the same

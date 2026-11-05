@@ -5,6 +5,7 @@
 
 pub(super) mod assets;
 pub(super) mod capture;
+pub(super) mod declarations;
 pub(super) mod graveyard;
 pub(super) mod kick;
 pub(super) mod page;

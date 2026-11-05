@@ -53,10 +53,22 @@ pub const VERIFIED_TTL_SECS: u64 = 300;
 /// while costing the bus one exchange per instrument every couple of minutes.
 pub const REIDENTIFY_SECS: u64 = VERIFIED_TTL_SECS / 2;
 
+/// The status of a device its gateway lists that has not answered `*IDN?`.
+pub const LISTED: &str = "listed";
+
 impl DiscoveredDevice {
     /// Listed on its gateway's bus but has never answered `*IDN?`.
     pub fn is_unidentified(&self) -> bool {
         self.raw_idn.trim().is_empty() && self.make == UNIDENTIFIED
+    }
+
+    /// LISTED, NOT ANSWERING — KINDA, never online: its gateway's bus find
+    /// lists the address inside VERIFIED_TTL_SECS and it has never said who it
+    /// is. Owner, 2026-11-05: a pulled 66000A module read Online on the
+    /// gateway's word alone. Being listed says SOMETHING holds the address,
+    /// so it is shown (status `listed`), and it goes when the listing goes.
+    pub fn listed_now(&self, now: u64) -> bool {
+        !self.is_online && self.status == LISTED && now.saturating_sub(self.last_seen) <= VERIFIED_TTL_SECS
     }
 
     /// Online AND verified as itself inside VERIFIED_TTL_SECS.

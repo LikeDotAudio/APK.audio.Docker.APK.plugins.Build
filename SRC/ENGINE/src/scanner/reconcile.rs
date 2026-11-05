@@ -78,8 +78,9 @@ impl Scanner {
             dev.ip = ip.to_string();
             dev.port = port;
             dev.resource = resource.to_string();
-            dev.status = if unidentified { "unidentified" } else { "identified" }.to_string();
-            dev.is_online = true;
+            // An Unknown is LISTED (kinda), never online — see `listed_now`.
+            dev.status = if unidentified { super::device::LISTED } else { "identified" }.to_string();
+            dev.is_online = !unidentified;
             dev.last_seen = now;
             if !unidentified {
                 dev.identified_at = now;
@@ -129,8 +130,8 @@ impl Scanner {
                 firmware: scpi.firmware,
                 raw_idn: scpi.raw_idn,
                 resource: resource.to_string(),
-                status: if unidentified { "unidentified" } else { "identified" }.to_string(),
-                is_online: true,
+                status: if unidentified { super::device::LISTED } else { "identified" }.to_string(),
+                is_online: !unidentified,
                 first_seen: now,
                 last_seen: now,
                 mac: mac_now.unwrap_or_default(),
