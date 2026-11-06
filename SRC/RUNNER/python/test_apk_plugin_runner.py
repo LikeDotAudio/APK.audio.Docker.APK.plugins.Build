@@ -297,6 +297,29 @@ class TheHealthCheck(unittest.TestCase):
             self.assertEqual(health.verdict(path, 60, 1000), (1, "not built: x"))
 
 
+
+class APanelChangeIsNeverLost(unittest.TestCase):
+    """ROAD-3566, the Python twin: a refused panel publish waits and is retried, newest first."""
+    def test_refused_waits_a_newer_one_supersedes_and_the_retry_sends_it(self):
+        class Refusing:
+            def __init__(self):
+                self.ok, self.sent = False, []
+
+            def publish(self, topic, payload, qos=0, retain=False):
+                self.sent.append((topic, payload))
+                return type("Info", (), {"rc": 0 if self.ok else 4})()
+        s = runner.Session.__new__(runner.Session)
+        s.client, s.token = Refusing(), "t"
+        s.publish_panels([("Panels/a", "old"), ("Panels/b", "")])
+        self.assertEqual(s.pending_panels, [("Panels/a", "old"), ("Panels/b", "")])
+        s.client.ok = True
+        s.publish_panels([("Panels/a", "newer")])
+        self.assertEqual(s.pending_panels, [("Panels/b", "")], "a newer panel that went out drops the old one")
+        s.client.sent.clear()
+        s.retry_panels()
+        self.assertEqual(s.client.sent, [("Panels/b", "")], "the clear goes out on the retry")
+        self.assertEqual(s.pending_panels, [])
+
 if __name__ == "__main__":
     unittest.main()
 

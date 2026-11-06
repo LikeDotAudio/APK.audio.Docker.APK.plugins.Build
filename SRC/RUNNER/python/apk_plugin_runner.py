@@ -857,10 +857,11 @@ class Session:
         # `publish_failures` in the loopback telemetry and the tick.
         try:
             info = self.client.publish(topic, payload, qos=qos, retain=retain)
-            published(getattr(info, "rc", 0) == 0)
+            return published(getattr(info, "rc", 0) == 0)
         except Exception as error:                      # noqa: BLE001
             published(False)
             print("⚠️  [%s] publish %s failed: %s" % (self.token, topic, error), file=sys.stderr)
+            return False
 
     def publish_config(self) -> None:
         payload = {"value": self.config, "path": "%s/config.ini" % self.token, "source": "plugin"}
@@ -975,9 +976,26 @@ class Session:
         self.publish_report(report)
 
     def publish_panels(self, out) -> None:
-        """Device panels, retained; an empty payload clears one."""
+        """Device panels, retained; an empty payload clears one.
+
+        A panel change is said ONCE (a repaint, a clear), so one the client refuses (no
+        session, a full queue) waits in `pending_panels`, newest per topic, and is retried
+        on the next tick; one that goes out drops anything older still waiting for its
+        topic, so a retry never puts an older panel over a newer one. The Rust runner's
+        rule, the same (ROAD-3566)."""
+        pending = getattr(self, "pending_panels", None)
+        if pending is None:
+            pending = self.pending_panels = []
         for topic, payload in out:
-            self.publish(topic, payload, True)
+            pending[:] = [(t, p) for t, p in pending if t != topic]
+            if not self.publish(topic, payload, True):
+                pending.append((topic, payload))
+
+    def retry_panels(self) -> None:
+        """What a refused publish left waiting goes out first, on the tick."""
+        waiting, self.pending_panels = list(getattr(self, "pending_panels", None) or []), []
+        if waiting:
+            self.publish_panels(waiting)
 
     def publish_report(self, report: Report) -> None:
         for topic, payload, retain in report.publications():
@@ -989,6 +1007,7 @@ class Session:
         while True:
             # A silent device's panel leaves on the tick (`panels_expire_after_s`).
             if self.book.is_active():
+                self.retry_panels()
                 with self.book_lock:
                     expired = self.book.expire(time.monotonic())
                 self.publish_panels(expired)
