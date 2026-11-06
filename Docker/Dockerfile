@@ -53,6 +53,11 @@ COPY ["contracts/rust",   "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/rust"]
 COPY ["contracts/tokens", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/tokens"]
 # problems.rs include_str!s ../../problems/problems.json — the errors-and-fixes catalogue.
 COPY ["contracts/problems", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/problems"]
+# contracts 2.2.0+ (capture_rule, unit gate) include_str!s these too: the topic grammar the
+# Python package ships, the rig schema and the vectors (ROAD-3565 found them missing here).
+COPY ["contracts/python/apkaudio_contracts/topic_grammar.json", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/python/apkaudio_contracts/topic_grammar.json"]
+COPY ["contracts/proto", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/proto"]
+COPY ["contracts/vectors", "./PODS/POD.THICK/NODE.BareMetal/SRC/contracts/vectors"]
 # EVERY WORKSPACE MEMBER, AT ITS CHECKOUT PATH. The members live in their own
 # stack repos at the pod root, and cargo refuses a workspace with a member
 # missing, so each lands where the manifest's relative path says. A directory
