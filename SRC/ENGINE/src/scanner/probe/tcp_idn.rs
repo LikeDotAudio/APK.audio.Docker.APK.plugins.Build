@@ -22,7 +22,7 @@ pub fn probe_scpi(ip: &str, port: u16) -> Option<ScpiInfo> {
         return None;
     }
     let raw = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-    if raw.is_empty() {
+    if raw.is_empty() || ScpiInfo::is_not_an_identity(&raw) {
         return None;
     }
 

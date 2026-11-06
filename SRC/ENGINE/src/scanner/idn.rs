@@ -40,6 +40,13 @@ impl ScpiInfo {
     /// `make,model,serial,firmware`, or — a reply with no comma — the whole
     /// string as the model of an Unknown make. The one parse both the raw
     /// socket and the VXI-11 link use.
+    /// Is this reply an answer to some other question — an error-queue entry
+    /// (`+0,"No error"`, `-113,"Undefined header"`) or a bare number left over from
+    /// another exchange? Such a reply is never an identity (ROAD-3539).
+    pub(in crate::scanner) fn is_not_an_identity(raw: &str) -> bool {
+        raw.trim().split(',').next().map(|f| f.trim().parse::<i64>().is_ok()).unwrap_or(false)
+    }
+
     pub(in crate::scanner) fn from_idn(raw: String) -> ScpiInfo {
         let parts: Vec<&str> = raw.split(',').map(|s| s.trim()).collect();
         if parts.len() >= 2 {
@@ -162,7 +169,16 @@ pub(in crate::scanner) fn infer_family(model: &str, _make: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn an_error_queue_reply_is_not_an_identity() {
+        assert!(ScpiInfo::is_not_an_identity("+0,\"No error\""));
+        assert!(ScpiInfo::is_not_an_identity("-113,\"Undefined header\""));
+        assert!(ScpiInfo::is_not_an_identity("+16"));
+        assert!(!ScpiInfo::is_not_an_identity("HEWLETT-PACKARD,34401A,0,11-5-3"));
+    }
 
     /// The engine's family is the knowledge base's, as the hunter's is.
     #[test]
