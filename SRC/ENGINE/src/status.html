@@ -1022,6 +1022,10 @@
         <span id="refresh-icon">🔄</span> <span id="refresh-label">Auto-Refresh: ON (3s)</span>
       </button>
 
+      <button class="btn" id="btn-export-ifc" onclick="exportSiteIfc()" title="Download the site model as IFC4X3 (GET /api/bim/site.ifc, built by DATABASE.server.BIM): every identified device as an occurrence typed by its part, identity by serial / MAC / NMOS id (never an IP), its DATA ports and cables, the planned VLANs, subnets and streams">
+        <span>⬇</span> Export .ifc
+      </button>
+
       <a class="btn" id="btn-json-api" href="discovery-status.json" target="_blank">
         <span>{ }</span> JSON API
       </a>
@@ -3211,6 +3215,34 @@
         return liveApiBase ? `${liveApiBase}/api/${subpath}` : `api/${subpath}`;
       }
       return `/discovery/api/${subpath}`;
+    }
+
+    /* ⬇ Export .ifc (IFC-CORE-DELTAS network-discovery-1/7): the site model, as a download. The BIM
+       server builds it (GET /api/bim/site.ifc: the bench plus every identified registry device this
+       engine discovered); the page parses no IFC. Same origin through the gateway (/discovery/, the OS
+       window); ?bim=<api> names another BIM API, as the editors take it. */
+    function bimApiBase() {
+      try {
+        const fromUrl = new URLSearchParams(location.search).get('bim');
+        if (fromUrl) return fromUrl.replace(/\/$/, '');
+      } catch (_) { /* no query */ }
+      return '/api/bim';
+    }
+
+    async function exportSiteIfc() {
+      const url = `${bimApiBase()}/site.ifc`;
+      try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+        const text = await res.text();
+        const href = URL.createObjectURL(new Blob([text], { type: 'model/step' }));
+        const a = Object.assign(document.createElement('a'), { href, download: 'site.ifc' });
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
+        showToast(`site.ifc exported (${Math.round(text.length / 1024)} KB)`);
+      } catch (err) {
+        showToast(`site.ifc not exported: ${err.message || err}. The BIM server (DATABASE.server.BIM) answers /api/bim through the gateway; on :8120 alone pass ?bim=<its /api/bim>.`);
+      }
     }
 
     function triggerSweep() {
