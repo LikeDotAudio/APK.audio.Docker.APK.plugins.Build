@@ -664,6 +664,7 @@ fn spawn_session(
         let started = Instant::now();
         std::thread::spawn(move || loop {
             // A silent device's panel leaves on the tick (`panels_expire_after_s`).
+            retry_panels(&client);   // what a full queue refused last time goes first
             let expired = book.lock().unwrap_or_else(|e| e.into_inner()).expire(Instant::now());
             publish_panels(&client, expired);
             let sample = tick_sample(started.elapsed().as_secs());
@@ -791,9 +792,63 @@ fn publish_config(client: &Client, topic: &str, token: &str, config: &Value, bro
 
 /// Device panels, retained; an empty payload clears one. `try_publish`, for the
 /// reason the telemetry tick gives.
+/// Panel publications the client's queue refused, newest per topic, retried on the next tick.
+///
+/// ROAD-3566: a panel change is said ONCE — a repaint, a clear when a device goes or an
+/// earlier process's panel is not claimed — and `try_publish` drops it when the request
+/// queue is full. At start the runner restates and reads back thousands of retained panels,
+/// the queue fills, and the NMOS runner counted 6,785 publish_failures: an orphan panel's
+/// clear and a node's repaint were simply lost, so a dead node's panel stayed retained with
+/// whatever identity it last had. A refused publication now waits here instead.
+static PENDING_PANELS: Mutex<Vec<panels::Publication>> = Mutex::new(Vec::new());
+
 fn publish_panels(client: &Client, out: Vec<panels::Publication>) {
+    let mut pending = PENDING_PANELS.lock().unwrap_or_else(|e| e.into_inner());
+    send_panels(&mut pending, out, |topic, payload| client.try_publish(topic, QoS::AtLeastOnce, true, payload).is_ok());
+}
+
+/// Send each publication. A refused one waits in `pending` (newest per topic); one that
+/// went out supersedes anything for its topic still waiting, so a retry never overwrites
+/// a newer panel with an older one.
+fn send_panels(pending: &mut Vec<panels::Publication>, out: Vec<panels::Publication>, send: impl FnMut(String, String) -> bool) {
+    let mut sent = Vec::new();
+    let refused = try_panels(out.clone(), send);
+    for (topic, _) in &out {
+        if !refused.iter().any(|(t, _)| t == topic) {
+            sent.push(topic.clone());
+        }
+    }
+    pending.retain(|(t, _)| !sent.contains(t));
+    hold_back(pending, refused);
+}
+
+/// Retry what was refused, oldest change first; what is refused again waits again.
+fn retry_panels(client: &Client) {
+    let waiting = std::mem::take(&mut *PENDING_PANELS.lock().unwrap_or_else(|e| e.into_inner()));
+    if !waiting.is_empty() {
+        publish_panels(client, waiting);
+    }
+}
+
+/// Send each publication; return the ones `send` refused (counted, as before).
+fn try_panels(out: Vec<panels::Publication>, mut send: impl FnMut(String, String) -> bool) -> Vec<panels::Publication> {
+    let mut refused = Vec::new();
     for (topic, payload) in out {
-        loopback::published(client.try_publish(topic, QoS::AtLeastOnce, true, payload).is_ok());
+        let ok = send(topic.clone(), payload.clone());
+        loopback::published(ok);
+        if !ok {
+            refused.push((topic, payload));
+        }
+    }
+    refused
+}
+
+/// Queue refused publications, keeping only the newest for a topic: a later repaint or
+/// clear of the same panel supersedes the one that waited.
+fn hold_back(pending: &mut Vec<panels::Publication>, refused: Vec<panels::Publication>) {
+    for (topic, payload) in refused {
+        pending.retain(|(t, _)| *t != topic);
+        pending.push((topic, payload));
     }
 }
 
@@ -1205,6 +1260,22 @@ macro_rules! stamp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_panel_publication_waits_and_never_overwrites_a_newer_one() {
+        // ROAD-3566: try_publish refuses when the queue is full; the change must not be lost.
+        let mut pending = Vec::new();
+        let p = |t: &str, v: &str| (t.to_string(), v.to_string());
+        super::send_panels(&mut pending, vec![p("Panels/a", "old"), p("Panels/b", "")], |_, _| false);
+        assert_eq!(pending, vec![p("Panels/a", "old"), p("Panels/b", "")], "both wait");
+        super::send_panels(&mut pending, vec![p("Panels/a", "newer")], |_, _| true);
+        assert_eq!(pending, vec![p("Panels/b", "")], "a newer panel that went out drops the old one waiting");
+        let mut out = Vec::new();
+        let waiting = std::mem::take(&mut pending);
+        super::send_panels(&mut pending, waiting, |t, v| { out.push((t, v)); true });
+        assert_eq!(out, vec![p("Panels/b", "")], "the clear goes out on the retry");
+        assert!(pending.is_empty());
+    }
+
     use super::*;
 
     /// `enabled` switches a plugin off only on an explicit no; absent or
