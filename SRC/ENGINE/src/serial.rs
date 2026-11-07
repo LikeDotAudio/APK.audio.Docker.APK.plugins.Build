@@ -37,6 +37,10 @@ pub struct UsbInterface {
     pub id: String,
     pub number: u8,
     pub class_code: String,
+    /// `bInterfaceSubClass` — what tells MIDI streaming (01.03) from the rest
+    /// of Audio, or USBTMC (fe.03) from the rest of Application-Specific.
+    #[serde(default)]
+    pub subclass_code: String,
     pub class_name: String,
     /// The kernel driver bound to it, if any (`ftdi_sio`, `cdc_acm`, `usbhid`…).
     pub driver: Option<String>,
@@ -201,6 +205,7 @@ fn read_usb_device(dir: &Path) -> Option<UsbDevice> {
                     .and_then(|s| u8::from_str_radix(&s, 16).ok())
                     .unwrap_or(0),
                 class_name: usb_class_name(&code).to_string(),
+                subclass_code: read_trim(&p.join("bInterfaceSubClass")).unwrap_or_default(),
                 class_code: code,
                 driver: link_name(&p.join("driver")),
                 id: name,

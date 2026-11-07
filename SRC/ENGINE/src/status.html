@@ -999,6 +999,38 @@
       color: var(--ink); border: 1px solid var(--edge-bright); border-radius: 4px; padding: 6px 8px; font: inherit; font-size: 13px; }
     dialog.declare-dialog .row-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
     dialog.declare-dialog .model-hint { font-size: 11px; color: var(--ink-dim); min-height: 14px; margin-top: 3px; }
+
+    /* ── 🔲 ICONS / ⚙ CONFIG. Icons is the default: each tab is a wall of big
+       tiles, one per discovered thing, and a tile with an interface opens it.
+       Config is the tables. Right-click any tile (or any text) to give it an
+       emoji and a note (apk-decorate). */
+    .view-switch { display: inline-flex; gap: 0; }
+    .view-switch .btn { border-radius: 0; }
+    .view-switch .btn:first-child { border-radius: 6px 0 0 6px; }
+    .view-switch .btn:last-child { border-radius: 0 6px 6px 0; }
+    .view-switch .btn.active { background: var(--accent); color: #111; }
+    .icon-grid { display: none; }
+    body.view-icons .tab-content.has-icons > :not(.icon-grid) { display: none !important; }
+    body.view-icons .tab-content.has-icons > .icon-grid { display: grid; }
+    /* Twice the size where the window allows it, never smaller than before:
+       every dimension is a clamp between the old size and double it. */
+    .icon-grid { grid-template-columns: repeat(auto-fill, minmax(clamp(150px, 15vw, 300px), 1fr)); gap: clamp(14px, 1.4vw, 24px); padding: 6px 0 18px; }
+    .icon-grid .icon-empty { grid-column: 1 / -1; color: var(--ink-dim); padding: 30px 0; text-align: center; }
+    .icon-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px;
+      padding: clamp(16px, 1.6vw, 28px) clamp(10px, 1vw, 18px) clamp(12px, 1.2vw, 20px); min-height: clamp(150px, 15vw, 300px); border: 1px solid var(--border, #333); border-radius: 12px;
+      background: var(--panel, rgba(255,255,255,.03)); color: inherit; text-decoration: none; text-align: center;
+      cursor: pointer; transition: transform .08s, border-color .08s; }
+    .icon-tile:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .icon-tile .icon-glyph { font-size: clamp(52px, 5.4vw, 104px); line-height: 1; }
+    .icon-tile .icon-name { font-weight: 600; font-size: clamp(13px, 1vw, 18px); overflow-wrap: anywhere; }
+    .icon-tile[data-apk-deco]::before { content: none; } /* the glyph already wears it */
+    .icon-tile[data-apk-deco-note] { text-decoration: none; }
+    .icon-tile .icon-sub { font-size: clamp(11px, .8vw, 14px); color: var(--ink-dim); overflow-wrap: anywhere; }
+    .icon-tile .icon-ui { font-size: clamp(11px, .8vw, 14px); color: var(--accent); }
+    .icon-tile.no-ui { opacity: .62; }
+    .icon-tile.no-ui .icon-ui { color: var(--ink-dim); }
+    .icon-tile.offline { filter: grayscale(.8); }
+    .ui-link { white-space: nowrap; }
   </style>
 <script>
 </script>
@@ -1015,6 +1047,10 @@
     </div>
 
     <div class="header-actions">
+      <div class="view-switch" role="group" aria-label="View">
+        <button class="btn" id="btn-view-icons" onclick="setView('icons')" title="ICONS — one big tile per discovered thing; a tile opens the interface it has">🔲 Icons</button>
+        <button class="btn" id="btn-view-config" onclick="setView('config')" title="CONFIG — the tables: every field the engine read">⚙ Config</button>
+      </div>
       <div class="badge badge-ok" id="engine-status-badge">
         <span class="pulse-dot" id="engine-dot"></span>
         <span id="engine-status-text">ONLINE</span>
@@ -2935,6 +2971,7 @@
        page script: it stands every table host above in synchronously, so the
        script below finds its tbody ids, and each table answers APKTable.get(id). -->
   <script src="./vendor/apk-table/apk-table.js"></script>
+  <script src="./vendor/apk-decorate/apk-decorate.js"></script>
   <script>
     let currentData = null;
     let autoRefresh = true;
@@ -3055,6 +3092,7 @@
       if (btn) btn.classList.add('active');
       const target = document.getElementById(tabId);
       if (target) target.classList.add('active');
+      renderIcons();
 
       if (tabId === 'tab-maps' || tabId === 'tab-wifi') {
         initWifiHeatmap();
@@ -3473,6 +3511,7 @@
       renderDeaths(data.deaths);
       // The rows were just replaced, so the chosen sort has to be put back.
       applyAllSorts();
+      renderIcons();
       renderEvents(data.events);
       // An open card follows the poll like every table does.
       if (cardKey()) showCard(cardKey());
@@ -5423,9 +5462,11 @@
                node, and filed the answer under this same vendor:product:serial
                key — so the row says "Spectrum · N9340B", with its links. */
             const inst = usbInstrument(d);
-            const what = inst
+            const ui = usbClaim(d);
+            const what = (inst
               ? `<span class="badge badge-accent">${esc(inst.identity.family || 'Instrument')}</span> <small>${esc(inst.identity.model || '')}</small> ${visaLinks(inst.identity, inst.identity.resource || '')}`
-              : `<small>${esc(d.class_name)}</small>`;
+              : `<small>${esc(d.class_name)}</small>`)
+              + (ui ? ` <a class="ui-link" href="${esc(windowUrl(ui.display, { usb: d.key }))}" target="_blank" rel="noopener" title="${esc(ui.display.name)} is the interface for this ${esc(title)} (its display.json claims ${esc(ui.claim)})">${esc(ui.display.icon)} ${esc(ui.display.name)} ↗</a>` : '');
             return `
             <tr>
               <td><code>${socket}</code></td>
@@ -5450,6 +5491,217 @@
         && /^USB/i.test(r.identity.resource || '')
         && String(r.address || '').toLowerCase() === key) || null;
     }
+
+    /* ── WHO IS THE INTERFACE. Each OS window says, in its own display.json
+       `usb`, which USB things it is the interface for: a vendor ("054c"), a
+       product ("046d:c626"), a product prefix ("046d:c62*"), or an interface
+       class.subclass any device may carry ("if:01.03" — MIDI streaming). The
+       registry is the OS API's /api/os/displays; this page lists no device. */
+    let osDisplays = [];
+    let osDisplaysAt = 0;
+    function osRoot() {
+      const inOs = /\/APK(:|%3A)OS\//i.test(location.pathname);
+      if (inOs) return location.origin;
+      return (currentData && currentData.os_url) ? currentData.os_url.replace('{host}', location.hostname) : '';
+    }
+    async function loadOsDisplays() {
+      const root = osRoot();
+      if (!root || Date.now() - osDisplaysAt < 60000) return;
+      osDisplaysAt = Date.now();
+      if (window.APKDecorate) APKDecorate.setUrl(`${root}/api/os/decorations`);
+      try {
+        const r = await fetch(`${root}/api/os/displays`, { cache: 'no-store' });
+        const doc = await r.json();
+        osDisplays = (Array.isArray(doc) ? doc : (doc.displays || [])).filter(x => Array.isArray(x.usb) && x.usb.length);
+        if (currentData) { renderSerial(currentData.serial); renderIcons(); }
+      } catch (_) { osDisplaysAt = Date.now() - 45000; /* try again in 15 s */ }
+    }
+    function claimMatches(claim, d) {
+      const c = String(claim).toLowerCase();
+      if (c.startsWith('if:')) {
+        const [cls, sub] = c.slice(3).split('.');
+        return (d.interfaces || []).some(i => String(i.class_code).toLowerCase() === cls
+          && (sub === undefined || String(i.subclass_code || '').toLowerCase() === sub));
+      }
+      const [v, p] = c.split(':');
+      if (String(d.vendor_id).toLowerCase() !== v) return false;
+      if (p === undefined) return true;
+      const pid = String(d.product_id).toLowerCase();
+      return p.endsWith('*') ? pid.startsWith(p.slice(0, -1)) : pid === p;
+    }
+    function usbClaim(d) {
+      for (const display of osDisplays) {
+        const claim = display.usb.find(c => claimMatches(c, d));
+        if (claim) return { display, claim };
+      }
+      return null;
+    }
+    /* The window, solo, on the OS: the same `?solo=` door consoleUrl uses. */
+    function windowUrl(display, extra) {
+      const inOs = /\/APK(:|%3A)OS\//i.test(location.pathname);
+      const base = inOs ? new URL('../index.html', location.href).href
+        : (osRoot() ? `${osRoot()}/APK%3AOS/index.html` : '');
+      if (!base) return '';
+      const q = new URLSearchParams({ solo: display.id, ...(extra || {}) });
+      return `${base}?${q}`;
+    }
+
+    /* ── 🔲 THE ICON VIEW. Default. Every tab that lists things draws them
+       as tiles too; the tables are the CONFIG view. A tile with an interface
+       opens it; one without says so and opens its row in Config. The glyph is
+       the operator's decoration first (right-click → emoji), then the window
+       that claims it, then what the wire says it is. */
+    const NO_ICON_TABS = new Set(['tab-looking-for', 'tab-maps', 'tab-events', 'tab-graveyard']);
+    const USB_CLASS_GLYPH = { '01': '🔊', '02': '📟', '03': '⌨️', '06': '📷', '07': '🖨️', '08': '💾', '09': '🔀',
+                              '0a': '📟', '0b': '💳', '0e': '📹', '0f': '❤️', '10': '📺', 'dc': '🧪', 'e0': '📶',
+                              'ef': '🧩', 'fe': '🔬', 'ff': '🔌' };
+    const TAB_GLYPH = { 'tab-devices': '🖧', 'tab-ips': '🌐', 'tab-macs': '🔖', 'tab-vendors': '🏭', 'tab-visa': '🔬',
+                        'tab-plugins': '🧩', 'tab-mdns': '📻', 'tab-ptp': '⏱️', 'tab-sap': '📡', 'tab-ravenna': '📻',
+                        'tab-ping': '🏓', 'tab-serial': '🔌', 'tab-midi': '🎹', 'tab-nic': '🖧', 'tab-wifi': '📶',
+                        'tab-bluetooth': '🦷', 'tab-dante': '🎚️' };
+    let currentView = 'icons';
+    try { currentView = localStorage.getItem('apk-discovery-view') || 'icons'; } catch (_) { /* private window */ }
+    function setView(v) {
+      currentView = v === 'config' ? 'config' : 'icons';
+      try { localStorage.setItem('apk-discovery-view', currentView); } catch (_) { /* fine */ }
+      document.body.classList.toggle('view-icons', currentView === 'icons');
+      document.getElementById('btn-view-icons')?.classList.toggle('active', currentView === 'icons');
+      document.getElementById('btn-view-config')?.classList.toggle('active', currentView === 'config');
+      renderIcons();
+    }
+    function iconTile(t) {
+      const esc = escapeHtmlSafe;
+      const deco = window.APKDecorate ? APKDecorate.get(t.text) : null;
+      const glyph = (deco && deco.emoji) || t.glyph || '❔';
+      const attrs = `data-apk-deco-text="${esc(t.text)}" title="${esc((deco && deco.note) || t.tip || '')}"`;
+      const body = `<div class="icon-glyph">${esc(glyph)}</div>
+          <div class="icon-name">${esc(t.label || t.text)}</div>
+          ${t.sub ? `<div class="icon-sub">${t.sub}</div>` : ''}
+          <div class="icon-ui">${t.href ? `${esc(t.uiName || 'Open')} ↗` : t.card ? 'Open its card' : 'no interface · Config'}</div>`;
+      const cls = `icon-tile${t.href || t.card ? '' : ' no-ui'}${t.offline ? ' offline' : ''}`;
+      if (t.href) return `<a class="${cls}" ${attrs} href="${esc(t.href)}" target="_blank" rel="noopener">${body}</a>`;
+      if (t.card) return `<a class="${cls}" ${attrs} href="#device=${encodeURIComponent(t.card)}">${body}</a>`;
+      return `<div class="${cls}" ${attrs} role="button" tabindex="0" data-config-row="${esc(t.row || '')}">${body}</div>`;
+    }
+    /* A TILE IS NAMED BY WHAT THE THING IS — maker and model — never by a
+       MAC or an address: those are serial-number-like, the small print under
+       it. An mDNS name's trailing hash ("Chromecast-Audio-5587bf…") is dropped
+       for the same reason. */
+    const ADDRESS_LIKE = /^(([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|\d{1,3}(\.\d{1,3}){3}(:\d+)?|res:.*|mac:.*)$/i;
+    function deviceTitle(d) {
+      const id = d.identity || {};
+      if (id.make || id.model) return [id.make, id.model].filter(Boolean).join(' ');
+      const name = String(d.name || '').replace(/[-_ ]?[0-9a-f]{12,}(-\d+)?$/i, '').trim();
+      if (name && !ADDRESS_LIKE.test(name)) return name;
+      return d.vendor || d.hostname || d.name || d.address || d.key;
+    }
+    function deviceTile(d, glyph, small) {
+      const title = deviceTitle(d);
+      const fine = [...(small || []), d.address, d.mac && String(d.mac).toUpperCase(), d.identity && d.identity.serial && `S/N ${d.identity.serial}`]
+        .filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== title);
+      return {
+        text: title,
+        sub: escapeHtmlSafe([d.vendor && !title.startsWith(String(d.vendor).split(/[ ,]/)[0]) ? d.vendor : '', ...fine].filter(Boolean).join(' · ')),
+        glyph: d.identity ? '🔬' : glyph,
+        card: d.key,
+        offline: d.is_online === false,
+      };
+    }
+    function rosterTiles(list, glyph) {
+      return list.map(d => deviceTile(d, glyph));
+    }
+    /* The device a table row is about, by the links the row already carries. */
+    function rowDevice(r) {
+      const dev = r.querySelector('[data-dev]');
+      if (dev && IDX.byKey.get(dev.dataset.dev)) return IDX.byKey.get(dev.dataset.dev);
+      const mac = r.querySelector('[data-mac]');
+      if (mac && IDX.byMac.get(mac.dataset.mac)) return IDX.byMac.get(mac.dataset.mac);
+      const ip = r.querySelector('[data-ip]');
+      return ip ? deviceForIp(ip.dataset.ip) : null;
+    }
+    function usbTiles() {
+      const serial = (currentData && currentData.serial) || {};
+      return (serial.usb || []).filter(d => !d.is_hub).map(d => {
+        const name = [d.manufacturer, d.product].filter(Boolean);
+        const title = name.length ? (name[1] && name[0] && name[1].startsWith(name[0]) ? name[1] : name.join(' ')) : d.class_name;
+        const ui = usbClaim(d);
+        const inst = usbInstrument(d);
+        const ttys = (d.tty_ports || []).join(', ');
+        const glyph = ui ? ui.display.icon
+          : inst ? '🔬'
+          : USB_CLASS_GLYPH[String(d.class_code).toLowerCase()]
+            || USB_CLASS_GLYPH[String(((d.interfaces || [])[0] || {}).class_code || '').toLowerCase()] || '🔌';
+        return {
+          text: title,
+          sub: escapeHtmlSafe([d.class_name, ttys, `${d.vendor_id}:${d.product_id}`].filter(Boolean).join(' · ')),
+          glyph,
+          href: ui ? windowUrl(ui.display, { usb: d.key }) : (inst ? consoleUrl(inst.identity && inst.identity.serial) : ''),
+          uiName: ui ? ui.display.name : 'Console',
+          card: !ui && inst ? inst.key : '',
+          row: d.sysfs_id,
+        };
+      });
+    }
+    function midiTiles() {
+      const ports = (currentData && currentData.midi && currentData.midi.ports) || [];
+      const midi = osDisplays.find(x => x.usb.some(c => String(c).toLowerCase() === 'if:01.03'));
+      return ports.map(p => ({
+        text: p.name,
+        sub: escapeHtmlSafe(p.direction || ''),
+        glyph: '🎹',
+        href: midi ? windowUrl(midi, { port: p.key }) : '',
+        uiName: midi ? midi.name : '',
+        row: p.key,
+      }));
+    }
+    /* Any other tab: its first table's rows, the first cell that says
+       something as the name. No interface — the tile opens the row. */
+    function genericTiles(tab) {
+      const body = tab.querySelector('tbody[id]:not([id^="graveyard-body"])');
+      if (!body) return [];
+      return [...body.rows].filter(r => !r.querySelector('.empty-state')).map((r, i) => {
+        const cells = [...r.cells].map(c => c.textContent.trim().replace(/\s+/g, ' ')).filter(Boolean);
+        const named = [...r.cells].find(c => c.textContent.trim() && !(c.children.length === 1 && c.firstElementChild.classList.contains('badge')));
+        const text = named ? named.textContent.trim().replace(/\s+/g, ' ') : (cells[0] || '');
+        const d = rowDevice(r);
+        if (d) return deviceTile(d, TAB_GLYPH[tab.id], ADDRESS_LIKE.test(text) ? [text] : []);
+        return { text, sub: escapeHtmlSafe(cells.filter(c => c !== text).slice(0, 2).join(' · ')), glyph: TAB_GLYPH[tab.id], row: `${body.id}:${i}` };
+      }).filter(t => t.text);
+    }
+    function renderIcons() {
+      if (!document.body) return;
+      document.body.classList.toggle('view-icons', currentView === 'icons');
+      document.getElementById('btn-view-icons')?.classList.toggle('active', currentView === 'icons');
+      document.getElementById('btn-view-config')?.classList.toggle('active', currentView === 'config');
+      if (currentView !== 'icons' || !currentData) return;
+      loadOsDisplays();
+      const tab = document.querySelector('.tab-content.active');
+      if (!tab || NO_ICON_TABS.has(tab.id)) return;
+      tab.classList.add('has-icons');
+      let grid = tab.querySelector(':scope > .icon-grid');
+      if (!grid) { grid = document.createElement('div'); grid.className = 'icon-grid'; tab.prepend(grid); }
+      const roster = currentData.roster || [];
+      const tiles = tab.id === 'tab-serial' ? usbTiles()
+        : tab.id === 'tab-midi' ? midiTiles()
+        : tab.id === 'tab-devices' ? rosterTiles(roster.filter(d => !d.identity), '🖧')
+        : tab.id === 'tab-visa' ? rosterTiles(roster.filter(d => d.identity), '🔬')
+        : genericTiles(tab);
+      grid.innerHTML = tiles.length ? tiles.map(iconTile).join('')
+        : `<div class="icon-empty">Nothing discovered here yet. <a href="#" onclick="setView('config');return false">⚙ Config</a> shows the tables.</div>`;
+    }
+    /* A tile with no interface opens its row in Config. */
+    document.addEventListener('click', (ev) => {
+      const tile = ev.target.closest('.icon-tile.no-ui');
+      if (!tile) return;
+      setView('config');
+      const ref = tile.dataset.configRow || '';
+      const [bodyId, idx] = ref.split(':');
+      const row = idx !== undefined ? document.getElementById(bodyId)?.rows[+idx]
+        : [...document.querySelectorAll('.tab-content.active tr')].find(r => r.textContent.includes(ref));
+      if (row) { row.scrollIntoView({ block: 'center' }); row.style.outline = '2px solid var(--accent)'; setTimeout(() => { row.style.outline = ''; }, 2500); }
+    });
+    if (window.APKDecorate) APKDecorate.onChange(() => { if (currentView === 'icons') renderIcons(); });
+    document.addEventListener('DOMContentLoaded', () => setView(currentView));
 
     function renderEvents(events) {
       const container = document.getElementById('events-log-container');
