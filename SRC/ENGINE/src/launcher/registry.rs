@@ -35,6 +35,11 @@ pub struct Launcher {
     pub(super) docker: Arc<dyn Docker>,
     /// Every labelled plugin service, by compose service name (declared.rs).
     pub(super) declared: BTreeMap<String, Declaration>,
+    /// Docker's word on each `compose`-raised plugin, by service: not
+    /// supervised (the engine never raises or retires them), only watched, so
+    /// the Plugins tab lists every plugin and not just the ones it starts.
+    /// Refreshed on the watchdog pass, never per status request.
+    pub(super) observed: BTreeMap<String, ContainerFacts>,
 }
 
 impl Launcher {
@@ -55,6 +60,7 @@ impl Launcher {
             grave_period: Duration::from_secs(grave_secs),
             docker,
             declared: BTreeMap::new(),
+            observed: BTreeMap::new(),
         };
 
         // THE LAUNCH TABLE IS DECLARED, NOT LISTED HERE (ROAD-3437 step 3A):

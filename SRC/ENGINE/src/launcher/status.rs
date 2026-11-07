@@ -27,6 +27,9 @@ pub struct PluginStatusSnapshot {
     pub last_death_reason: Option<String>,
     /// Seconds left before a killed plugin may be launched again.
     pub grave_secs_remaining: Option<u64>,
+    /// Who raises it: `engine` (on-sighting / always-on, supervised here) or
+    /// `compose` (started with the stack; the engine only reports it).
+    pub raised_by: String,
 }
 
 impl Launcher {
@@ -62,6 +65,29 @@ impl Launcher {
                 deaths: target.deaths,
                 last_death_reason: target.last_death_reason.clone(),
                 grave_secs_remaining,
+                raised_by: "engine".to_string(),
+            });
+        }
+        // The compose-raised plugins (VISA, PING, NETGEAR, …): a row each, so
+        // a running plugin is never missing from the list just because the
+        // engine is not the one that starts it (owner, 2026-11-07).
+        for decl in self.declared.values().filter(|d| !d.raise.supervised()) {
+            let facts = self.observed.get(&decl.service).cloned().unwrap_or_default();
+            list.push(PluginStatusSnapshot {
+                service_name: decl.service.clone(),
+                container_name: decl.container_name.clone(),
+                is_active: facts.running,
+                always_on: false,
+                last_seen_secs_ago: None,
+                uptime_secs: None,
+                docker_status: if facts.exists { facts.status.clone() } else { "absent".to_string() },
+                health: facts.health.clone(),
+                restart_count: facts.restart_count,
+                exit_code: facts.exit_code,
+                deaths: 0,
+                last_death_reason: None,
+                grave_secs_remaining: None,
+                raised_by: "compose".to_string(),
             });
         }
         list.sort_by(|a, b| a.service_name.cmp(&b.service_name));
@@ -106,7 +132,22 @@ mod tests {
         assert!(ptp.grave_secs_remaining.unwrap() <= 30);
     }
 
-    /// The row says which plugins the tick keeps raised, so a reader (smoke.py)
+    /// A plugin compose starts is still a plugin: it gets a row, marked as
+    /// compose's, with Docker's word on it from the watchdog pass.
+    #[test]
+    fn compose_raised_plugins_are_listed_too() {
+        let (mut launcher, docker) = fake_launcher(300, 60);
+        docker.set("Plugin-DNSSD", ContainerFacts { exists: true, running: true, status: "running".to_string(), ..Default::default() });
+        launcher.watchdog();
+        let snap = launcher.status_snapshot();
+        let dnssd = snap.iter().find(|p| p.service_name == "dnssd").expect("dnssd listed");
+        assert_eq!((dnssd.raised_by.as_str(), dnssd.is_active, dnssd.docker_status.as_str()), ("compose", true, "running"));
+        let nmos_control = snap.iter().find(|p| p.service_name == "nmos-control").expect("nmos-control listed");
+        assert_eq!(nmos_control.docker_status, "absent");
+        assert!(snap.iter().filter(|p| p.raised_by == "engine").all(|p| p.service_name != "dnssd"));
+    }
+
+        /// The row says which plugins the tick keeps raised, so a reader (smoke.py)
     /// can tell a parked on-demand plugin from a wrongly reaped always-on one.
     #[test]
     fn the_row_says_whether_the_plugin_is_always_on() {
@@ -117,6 +158,7 @@ mod tests {
             assert_eq!(row.always_on, always.contains(&row.service_name), "{}", row.service_name);
         }
         let json = serde_json::to_value(launcher.status_snapshot()).unwrap();
+        assert!(json.as_array().unwrap().iter().all(|r| r.get("raised_by").is_some()));
         assert!(json.as_array().unwrap().iter().all(|r| r.get("always_on").is_some()));
     }
 }

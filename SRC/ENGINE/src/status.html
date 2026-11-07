@@ -1127,7 +1127,7 @@
         <span>🔍 What It Is Looking For</span>
       </button>
       <button class="tab-btn" onclick="switchTab('tab-plugins')">
-        <span>🧩 Supervised Plugins</span>
+        <span>🧩 Plugins</span>
         <span class="tab-count" id="count-badge-plugins">0/13</span>
       </button>
       <!-- THREE LISTENERS, THREE TABS. They were one tab called "Wire
@@ -1749,7 +1749,7 @@
       </div>
     </div>
 
-    <!-- Tab 3: Supervised Plugins -->
+    <!-- Tab 3: Plugins — every one; the engine supervises some, compose starts the rest -->
     <div id="tab-plugins" class="tab-content">
       <div class="table-container">
         <div class="apk-table-host" data-apk-table-host="disc-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-plugins&quot;, &quot;bodyId&quot;: &quot;plugins-table-body&quot;}"><template data-apk-part="head">
@@ -2894,14 +2894,14 @@
 
       <div class="kpi-card orange">
         <div class="kpi-title">
-          <span>Supervised Plugins</span>
+          <span>Plugins</span>
           <span>🧩</span>
         </div>
         <div class="kpi-value">
           <span id="kpi-active-plugins">0</span>
-          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">/ 13 total</span>
+          <span style="font-size: 13px; font-weight: normal; color: var(--ink-dim);">/ <span id="kpi-total-plugins">—</span> running</span>
         </div>
-        <div class="kpi-sub">Auto-starts on wire traffic · Reaps idle</div>
+        <div class="kpi-sub" id="kpi-plugins-sub">Auto-starts on wire traffic · Reaps idle</div>
       </div>
 
       <div class="kpi-card bad">
@@ -3446,6 +3446,13 @@
       document.getElementById('kpi-devices-sub').textContent =
         `${instruments} identified via SCPI / LXI / VISA · the rest heard on mDNS, PTP or SAP`;
       document.getElementById('kpi-active-plugins').textContent = stats.active_plugins || 0;
+      document.getElementById('kpi-total-plugins').textContent = stats.total_plugins || 0;
+      {
+        const all = data.plugins || [];
+        const byEngine = all.filter(p => p.raised_by !== 'compose').length;
+        document.getElementById('kpi-plugins-sub').textContent =
+          `${byEngine} by the engine (start on wire traffic, reaped idle) · ${all.length - byEngine} with the stack`;
+      }
       document.getElementById('kpi-arp-hosts').textContent = engine.arp_entries_count || 0;
       document.getElementById('kpi-deaths').textContent = stats.deaths_total || 0;
       const dying = stats.dying_entries || 0;
@@ -3467,7 +3474,7 @@
       document.getElementById('count-badge-devices').textContent = (data.roster || []).filter(d => !d.identity).length;
       document.getElementById('count-badge-visa').textContent =
         (data.roster || []).filter(d => d.identity).length;
-      document.getElementById('count-badge-plugins').textContent = `${stats.active_plugins || 0}/${stats.total_plugins || 13}`;
+      document.getElementById('count-badge-plugins').textContent = `${stats.active_plugins || 0}/${stats.total_plugins || 0}`;
       // ONE BADGE PER WIRE. It was their sum on a single tab, which is the one
       // number none of the three questions has an answer for.
       document.getElementById('count-badge-mdns').textContent = stats.mdns_services || 0;
@@ -4283,14 +4290,19 @@
         // when the wire asks for it, so a person who WANTS it up needs a button.
         // Shown whenever it is not already running — including while buried,
         // because a kick lifts the grave. A running plugin needs no kick.
+        /* A plugin compose starts (VISA, PING, NETGEAR, …) is listed so the
+           tab shows every plugin, but the engine neither raises nor retires
+           it — so it gets no kick, and says who starts it instead. */
+        const byCompose = p.raised_by === 'compose';
         const action = p.is_active
           ? `<small style="color: var(--ink-dim);">—</small>`
+          : byCompose ? `<small style="color: var(--ink-dim);" title="Started with the stack (audio.apk.raise: compose), not by this engine">up-stack starts it</small>`
           : `<button class="kick-btn" data-service="${escapeAttr(p.service_name)}">👢 Kick Alive</button>`;
         const kickNote = `<div class="kick-note" data-kicknote-for="${escapeAttr(p.service_name)}"></div>`;
 
         return `
           <tr>
-            <td><strong>${p.service_name.toUpperCase()}</strong></td>
+            <td><strong>${p.service_name.toUpperCase()}</strong>${byCompose ? ' <span class="badge badge-muted" title="Raised by compose with the stack; the engine only reports it">compose</span>' : ''}</td>
             <td><code>${p.container_name}</code></td>
             <td>${statusBadge}</td>
             <td>${dockerBadge}</td>
@@ -5611,19 +5623,45 @@
       if (name && !ADDRESS_LIKE.test(name)) return name;
       return d.vendor || d.hostname || d.name || d.address || d.key;
     }
+    /* NOT IN THE LIBRARY YET: GROUPED BY WHAT IT ANSWERS ON. A thing with no
+       BIM part still said what it speaks — the service kinds on its roster
+       row are wire constants (mDNS service types, Dante's _netaudio-*, SAP,
+       PTP), not a list of known devices — so it goes under the protocol it
+       answered first, and only a thing that said nothing but ping falls back
+       to its MAC's maker. Owner, 2026-11-07: "look for groupings … look for
+       other data". First match wins, so the richer protocol leads. */
+    const WIRE_GROUPS = [
+      [/^_netaudio-/, 'Audio over IP', 'Dante', '🎚️'],
+      [/^_ravenna|^SAP session$|^_nmos-node/, 'Audio over IP', 'AES67 · RAVENNA', '📻'],
+      [/^_googlecast\./, 'Cast', 'Google Cast', '📺'],
+      [/^_airplay\.|^_raop\./, 'Cast', 'AirPlay', '🍏'],
+      [/^_ipp\.|^_ipps\.|^_printer\.|^_pdl-datastream\./, 'Printers', 'IPP', '🖨️'],
+      [/^_hap\.|^_matter/, 'Home', 'HomeKit · Matter', '🏠'],
+      [/^_ssh\.|^_sftp-ssh\.|^_workstation\./, 'Computers', 'SSH', '💻'],
+      [/^_http\.|^_https\./, 'Web', 'HTTP', '🌐'],
+      [/^PTP domain/, 'Clocks', 'PTP', '⏱️'],
+    ];
+    function wireGroup(d) {
+      const kinds = (d.services || []).filter(x => !x.stale).map(x => String(x.kind || ''));
+      for (const [re, cat, kind, glyph] of WIRE_GROUPS) {
+        if (kinds.some(k => re.test(k))) return { group: [cat, kind], glyph };
+      }
+      return { group: [kinds.some(k => k === 'ping') ? 'Answers ping only' : 'Heard only', d.vendor || 'Maker unknown'], glyph: '' };
+    }
     function deviceTile(d, glyph, small) {
       const title = deviceTitle(d);
       const fine = [...(small || []), d.address, d.mac && String(d.mac).toUpperCase(), d.identity && d.identity.serial && `S/N ${d.identity.serial}`]
         .filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== title);
       const part = bimPartFor(d);
       const wires = [...new Set([d.identity && 'visa', ...(d.services || []).map(s => s.kind)].filter(Boolean))];
+      const wired = wireGroup(d);
       return {
         text: title,
         sub: escapeHtmlSafe([d.vendor && !title.startsWith(String(d.vendor).split(/[ ,]/)[0]) ? d.vendor : '', ...fine].filter(Boolean).join(' · ')),
         part,
-        group: ['Not in the library yet', d.vendor || 'Maker unknown'],
+        group: wired.group,
         found: wires.join(' · '),
-        glyph: (part && part.symbol) || (d.identity ? '🔬' : glyph),
+        glyph: (part && part.symbol) || (d.identity ? '🔬' : (wired.glyph || glyph)),
         card: d.key,
         offline: d.is_online === false,
       };
@@ -5679,20 +5717,40 @@
         row: p.key,
       }));
     }
+    /* Plugins: every one, by who starts it — the engine (on sighting /
+       always on) or compose with the stack (VISA, PING, NETGEAR, …). */
+    function pluginTiles() {
+      return ((currentData && currentData.plugins) || []).map(p => ({
+        text: String(p.service_name || '').toUpperCase(),
+        sub: escapeHtmlSafe([p.container_name, p.is_active ? 'RUNNING' : (p.docker_status === 'absent' ? 'NOT CREATED' : 'STOPPED / IDLE')].join(' · ')),
+        glyph: '🧩',
+        group: ['Plugins', p.raised_by === 'compose' ? 'Started with the stack (compose)' : 'Started by the engine'],
+        offline: !p.is_active,
+        row: p.service_name,
+      }));
+    }
     /* Any other tab: its first table's rows, the first cell that says
        something as the name. No interface — the tile opens the row. */
     function genericTiles(tab) {
       const body = tab.querySelector('tbody[id]:not([id^="graveyard-body"])');
       if (!body) return [];
+      /* ONE TILE PER DEVICE. A tab whose rows are records (mDNS lists a
+         device once per service it advertises) drew the same Chromecast four
+         times; a row that resolves to a device already drawn adds nothing. */
+      const drawn = new Set();
       return [...body.rows].filter(r => !r.querySelector('.empty-state')).map((r, i) => {
         const cells = [...r.cells].map(c => c.textContent.trim().replace(/\s+/g, ' ')).filter(Boolean);
         const named = [...r.cells].find(c => c.textContent.trim() && !(c.children.length === 1 && c.firstElementChild.classList.contains('badge')));
         const text = named ? named.textContent.trim().replace(/\s+/g, ' ') : (cells[0] || '');
         const d = rowDevice(r);
-        if (d) return deviceTile(d, TAB_GLYPH[tab.id], ADDRESS_LIKE.test(text) ? [text] : []);
+        if (d) {
+          if (drawn.has(d.key)) return null;
+          drawn.add(d.key);
+          return deviceTile(d, TAB_GLYPH[tab.id], ADDRESS_LIKE.test(text) ? [text] : []);
+        }
         const label = (document.querySelector(`.tab-btn[onclick*="'${tab.id}'"]`)?.textContent || tab.id).replace(/\d+(\/\d+)?\s*$/, '').replace(/[▲▼]/g, '').trim();
         return { text, sub: escapeHtmlSafe(cells.filter(c => c !== text).slice(0, 2).join(' · ')), glyph: TAB_GLYPH[tab.id], row: `${body.id}:${i}`, group: ['Heard', label] };
-      }).filter(t => t.text);
+      }).filter(t => t && t.text);
     }
     /* ── THESE ARE THEIR BIMs. The BIM library already ties every discovered
        instance to its part (GET /api/bim/instances: each instance with its
@@ -5756,8 +5814,10 @@
       for (const t of tiles) {
         const [cat, kind] = t.part ? [t.part.category || 'Other', t.part.class || ''] : (t.group || ['Not in the library yet', '']);
         const inLib = Boolean(t.part);
-        if (!cats.has(cat)) cats.set(cat, { cat, inLib, kinds: new Map(), n: 0 });
+        if (!cats.has(cat)) cats.set(cat, { cat, inLib, kinds: new Map(), n: 0, devices: false });
         const c = cats.get(cat);
+        // Only a device can be missing from the library; a plugin never is.
+        if (t.card) c.devices = true;
         c.n++;
         if (!c.kinds.has(kind)) c.kinds.set(kind, []);
         c.kinds.get(kind).push(t);
@@ -5769,7 +5829,7 @@
         `<a href="#" data-jump="${slug(c.cat)}">${c.inLib ? catGlyph(c.cat) + ' ' : ''}${esc(c.cat)}<b>${c.n}</b></a>`).join('')}</nav>` : '';
       return jump + order.map(c => {
         const kinds = [...c.kinds.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-        return `<section class="icon-cat" id="${slug(c.cat)}"><h3>${c.inLib ? catGlyph(c.cat) + ' ' : ''}${esc(c.cat)}<small>${c.n} · ${kinds.length} kind${kinds.length === 1 ? '' : 's'}${c.inLib || /library/.test(c.cat) ? '' : ' · not in the library yet'}</small></h3>
+        return `<section class="icon-cat" id="${slug(c.cat)}"><h3>${c.inLib ? catGlyph(c.cat) + ' ' : ''}${esc(c.cat)}<small>${c.n} · ${kinds.length} kind${kinds.length === 1 ? '' : 's'}${c.inLib || !c.devices || /library/.test(c.cat) ? '' : ' · not in the library yet'}</small></h3>
           <div class="icon-kinds">${kinds.map(([kind, list]) => {
             const code = c.inLib ? mnemonicOf(c.cat, kind) : '';
             return `<div class="icon-kind">${kind ? `<h4>${code ? `<span class="mnemonic" title="The catalog's mnemonic for this kind">${esc(code)}</span>` : ''}${esc(kind)}<small>${list.length}</small></h4>` : ''}
@@ -5802,6 +5862,7 @@
         : tab.id === 'tab-midi' ? midiTiles()
         : tab.id === 'tab-devices' ? rosterTiles(roster.filter(d => !d.identity), '🖧')
         : tab.id === 'tab-visa' ? rosterTiles(roster.filter(d => d.identity), '🔬')
+        : tab.id === 'tab-plugins' ? pluginTiles()
         : genericTiles(tab);
       grid.innerHTML = tiles.length ? groupedTiles(tiles)
         : `<div class="icon-empty">Nothing discovered here yet. <a href="#" onclick="setView('config');return false">⚙ Config</a> shows the tables.</div>`;

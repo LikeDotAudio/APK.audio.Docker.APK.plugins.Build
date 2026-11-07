@@ -25,6 +25,17 @@ impl Launcher {
         let compose_path = self.compose_path.clone();
         let docker = Arc::clone(&self.docker);
 
+        // The plugins compose raises: looked at, never touched (status.rs).
+        let watched: Vec<(String, String)> = self
+            .declared
+            .values()
+            .filter(|d| !d.raise.supervised())
+            .map(|d| (d.service.clone(), d.container_name.clone()))
+            .collect();
+        for (service, container) in watched {
+            self.observed.insert(service, docker.inspect(&container));
+        }
+
         for target in self.plugins.values_mut() {
             let facts = docker.inspect(&target.container_name);
             let was_active = target.is_active;
