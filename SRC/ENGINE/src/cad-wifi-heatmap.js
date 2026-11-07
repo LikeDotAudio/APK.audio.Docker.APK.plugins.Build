@@ -531,9 +531,24 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
     btnBt.style.color = state.filterMode === 'bluetooth' ? '#000' : '#aaa';
   }
 
+  /* SHARP AT ANY SIZE (owner, 2026-11-07: "why so low res?"). The canvas was
+     a fixed 800×460 bitmap stretched by CSS to the full width of the page —
+     two to three times over on a wide or HiDPI screen, so every ring, label
+     and dot came out blurred. Its bitmap now matches the size it is drawn at,
+     times the device pixel ratio, and everything below draws in CSS pixels. */
+  function fitCanvas() {
+    const cssW = canvas.clientWidth || 800;
+    const cssH = canvas.clientHeight || 460;
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const w = Math.round(cssW * dpr);
+    const h = Math.round(cssH * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { width: cssW, height: cssH };
+  }
+
   function render() {
-    const width = canvas.width;
-    const height = canvas.height;
+    const { width, height } = fitCanvas();
     ctx.clearRect(0, 0, width, height);
 
     const rfData = calculateRfGrid(state.cadGeometry, state.networks, {
@@ -565,14 +580,31 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
     });
 
     // Draw Heatmap grid cells (Wi-Fi)
-    if (state.showHeatmap && state.filterMode !== 'bluetooth') {
+    /* One pixel per grid cell on a small canvas, then drawn up to size with
+       smoothing on: the field shades between cells instead of standing as a
+       wall of 8-pixel squares. The numbers are the same cells as before. */
+    if (state.showHeatmap && state.filterMode !== 'bluetooth' && rfData.cells.length) {
+      const step = state.gridStepM;
+      const nx = Math.max(1, Math.round((rfData.maxX - rfData.minX) / step + 0.5));
+      const ny = Math.max(1, Math.round((rfData.maxY - rfData.minY) / step + 0.5));
+      const field = document.createElement('canvas');
+      field.width = nx;
+      field.height = ny;
+      const fx = field.getContext('2d');
       rfData.cells.forEach(cell => {
-        const sx = originX + cell.localX * scale - (cell.widthM * scale * 0.5);
-        const sy = originY - cell.localY * scale - (cell.widthM * scale * 0.5);
-
-        ctx.fillStyle = cell.color + '66'; // 40% alpha
-        ctx.fillRect(sx, sy, cell.widthM * scale, cell.widthM * scale);
+        const ix = Math.round((cell.localX - step * 0.5 - rfData.minX) / step);
+        const iy = ny - 1 - Math.round((cell.localY - step * 0.5 - rfData.minY) / step);
+        fx.fillStyle = cell.color;
+        fx.fillRect(ix, iy, 1, 1);
       });
+      ctx.save();
+      ctx.globalAlpha = 0.4;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(field,
+        originX + rfData.minX * scale, originY - (rfData.minY + ny * step) * scale,
+        nx * step * scale, ny * step * scale);
+      ctx.restore();
     }
 
     // Draw CAD Room Polygon
@@ -784,8 +816,8 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
     const my = e.clientY - rect.top;
 
     const scale = 14.0;
-    const originX = canvas.width * 0.5;
-    const originY = canvas.height * 0.55;
+    const originX = canvas.clientWidth * 0.5;
+    const originY = canvas.clientHeight * 0.55;
 
     const localX = (mx - originX) / scale;
     const localY = (originY - my) / scale;
@@ -811,8 +843,8 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
     }
 
     tooltip.style.display = 'block';
-    tooltip.style.left = `${Math.min(canvas.width - 250, mx + 14)}px`;
-    tooltip.style.top = `${Math.min(canvas.height - 120, my + 14)}px`;
+    tooltip.style.left = `${Math.min(canvas.clientWidth - 250, mx + 14)}px`;
+    tooltip.style.top = `${Math.min(canvas.clientHeight - 120, my + 14)}px`;
 
     if (hoveredBt) {
       tooltip.innerHTML = `
@@ -842,6 +874,9 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
   canvas.addEventListener('mouseleave', () => {
     tooltip.style.display = 'none';
   });
+
+  // A wider window, a sash or a zoom changes the size it is drawn at.
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => render()).observe(canvas);
 
   render();
 
