@@ -1519,12 +1519,13 @@
               <th>Firmware</th>
               <th>Raw *IDN?</th>
               <th>Also Heard On</th>
+              <th title="Of the queries the Nabber asked THIS unit alone (CAPTURE.Recorder nab_known, read through the OS API): how many it answered — qualified — against how many it refused or never got through">Qualified</th>
               <th>Last Seen</th>
               <th title="This instrument's specification, live status and a plain GUI to drive it — served by the OS API">Links</th>
               <th title="Ask this instrument *IDN? again, now">Refresh</th>
             </tr>
           </template><template data-apk-part="body">
-            <tr><td colspan="12" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
+            <tr><td colspan="13" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
           </template></div>
       </div>
     </div>
@@ -3729,8 +3730,57 @@
       if (res.ok) setTimeout(fetchStatus, 200);
     });
 
+    /* ── QUALIFIED VS NOT, per unit. The Nabber (CAPTURE.Recorder) asks every
+       library query ALONE, once per unit, and keeps the outcome in nab_known;
+       the OS API reads it back per unit (/api/os/captures/qualified →
+       per_unit). Qualified = answered alone; not = refused (the instrument
+       said no) or unknown (never got through). A unit's key is
+       `visa/<Family>/<Model>/Dev<tail>` — the tail is its serial, its tty, or
+       its GPIB board+address(-secondary); the row is matched on whichever of
+       those it has, never on IP. Read at most every 30 s. */
+    let QUALIFIED = null, QUALIFIED_AT = 0, QUALIFIED_BUSY = false;
+    function refreshQualified() {
+      const OSAPI = (currentData && currentData.os_url || '').replace('{host}', location.hostname);
+      if (!OSAPI || QUALIFIED_BUSY || Date.now() - QUALIFIED_AT < 30000) return;
+      QUALIFIED_BUSY = true;
+      fetch(`${OSAPI}/api/os/captures/qualified`, { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null)
+        .then(j => { if (j && j.models) { QUALIFIED = j.models; renderVisa(); } })
+        .catch(() => {})
+        .finally(() => { QUALIFIED_AT = Date.now(); QUALIFIED_BUSY = false; });
+    }
+    function unitTails(id, res) {
+      const tails = new Set();
+      if (id.serial && id.serial !== '0') tails.add(String(id.serial));
+      const tty = /^ASRL(.*?)::INSTR$/i.exec(res || '');
+      if (tty) tails.add(tty[1].split('/').pop());
+      const g = /::(?:g|h)pib(\d*),(\d+)(?:,(\d+))?::INSTR/i.exec(res || '');
+      if (g) tails.add(`${g[1]}${g[2]}${g[3] !== undefined ? '-' + g[3] : ''}`);
+      return tails;
+    }
+    function qualifiedCell(id, res) {
+      if (!QUALIFIED) return '<small>—</small>';
+      const m = QUALIFIED[id.model];
+      const tails = unitTails(id, res);
+      const key = m && Object.keys(m.per_unit || {}).find(k => {
+        const last = k.split('/').pop();
+        return tails.has(last.startsWith('Dev') ? last.slice(3) : last);
+      });
+      if (!key) return '<small title="The Nabber has not asked this unit anything alone yet">not nabbed</small>';
+      const u = m.per_unit[key];
+      const not = (u.refused || 0) + (u.unknown || 0);
+      const asked = (u.qualified || 0) + not;
+      const pct = asked ? Math.round(100 * u.qualified / asked) : 0;
+      const cls = pct >= 80 ? 'badge-ok' : pct >= 50 ? 'badge-orange' : 'badge-dying';
+      const tip = `${key}: ${u.qualified} of ${asked} queries answered alone (qualified); `
+                + `${u.refused} refused by the instrument, ${u.unknown} never got through`;
+      return `<span class="badge ${cls}" title="${escapeAttr(tip)}">${pct}%</span>`
+           + `<div class="device-sub" title="${escapeAttr(tip)}">${u.qualified} ✔ · ${not} ✘</div>`;
+    }
+
     function renderVisa() {
       if (!currentData) return;
+      refreshQualified();
       const tbody = document.getElementById('visa-table-body');
       if (!tbody) return;
       const instruments = (currentData.roster || [])
@@ -3739,7 +3789,7 @@
 
       const unreached = visaUnreached(instruments);
       if (instruments.length === 0 && unreached.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="12" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="13" class="empty-state">No instrument has answered *IDN? yet.</td></tr>`;
         return;
       }
 
@@ -3815,6 +3865,7 @@
             <td>${escapeHtmlSafe(id.firmware || '—')}</td>
             <td title="${escapeHtmlSafe(raw)}"><small>${escapeHtmlSafe(rawShort || '—')}</small></td>
             <td>${heard || '<small>—</small>'}</td>
+            <td>${qualifiedCell(id, res)}</td>
             <td><small>${formatRelativeTime(device.last_seen)}</small></td>
             <td>${visaLinks(id, res)}</td>
             <td><button class="btn visa-refresh-btn" data-id="${escapeAttr(id.id)}"
@@ -3827,7 +3878,7 @@
             <td>${linkDevice(device, device.vendor || device.name || device.address)}<div class="device-sub">${linkIp(device.address)}${device.mac ? ' · ' + linkMac(device.mac) : ''}</div></td>
             <td><small>—</small></td>
             <td><span class="badge badge-dying">LAN · no VISA</span></td>
-            <td colspan="5"><small title="Its MAC prefix is one an instrument or gateway answering VISA on this bench already carries, so it is very likely test gear — but nothing on it answered the VISA sweep. Check its LAN/IO settings or power-cycle it.">Same maker as the VISA gear here (MAC ${escapeHtmlSafe(ouiOf(device.mac))}), but it answers no VISA port — only seen by ${escapeHtmlSafe((device.services || []).map(s => s.wire).join(', ') || 'the network')}.</small></td>
+            <td colspan="6"><small title="Its MAC prefix is one an instrument or gateway answering VISA on this bench already carries, so it is very likely test gear — but nothing on it answered the VISA sweep. Check its LAN/IO settings or power-cycle it.">Same maker as the VISA gear here (MAC ${escapeHtmlSafe(ouiOf(device.mac))}), but it answers no VISA port — only seen by ${escapeHtmlSafe((device.services || []).map(s => s.wire).join(', ') || 'the network')}.</small></td>
             <td><small>${formatRelativeTime(device.last_seen)}</small></td>
             <td><small>—</small></td>
             <td></td>
