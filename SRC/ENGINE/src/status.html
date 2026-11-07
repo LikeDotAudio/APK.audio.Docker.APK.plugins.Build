@@ -623,6 +623,12 @@
     .card-section td, .card-section th { padding: 4px 6px; text-align: left; vertical-align: top; }
     .card-section th { cursor: default; color: var(--ink-dim); font-size: 10px; text-transform: uppercase; }
     .card-empty { color: var(--ink-muted); font-size: 12px; }
+    .console-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--ink-dim); }
+    .console-bar button, .console-bar a {
+      background: var(--panel-alt); color: var(--ink); border: 1px solid var(--edge-bright);
+      border-radius: 4px; padding: 4px 10px; cursor: pointer; font-family: inherit; font-size: 12px; text-decoration: none;
+    }
+    #device-console iframe { width: 100%; height: 70vh; border: 1px solid var(--edge); border-radius: 6px; background: var(--panel-alt); }
     .card-peers { display: flex; flex-wrap: wrap; gap: 6px; }
 
     /* ── 📊 THE COUNTER DOCK — FIXED, AND IT NEVER MOVES.
@@ -2917,7 +2923,13 @@
   <!-- 🪪 THE DEVICE CARD. Filled by renderDeviceCard() from the roster row and
        every raw observation that names its MAC or one of its addresses. -->
   <div id="device-card-backdrop" onclick="closeDevice()"></div>
-  <aside id="device-card" aria-label="Device card" aria-hidden="true"></aside>
+  <aside id="device-card" aria-label="Device card" aria-hidden="true">
+    <div id="device-card-body"></div>
+    <!-- 🎛 THE DEVICE'S CONSOLE, inside its card (owner, 2026-11-07: Device Consoles
+         absorbed into the discovered). Kept OUT of the body the poll rebuilds, so the
+         console is not reloaded every few seconds — it changes only with the device. -->
+    <div id="device-console" class="card-section" hidden></div>
+  </aside>
 
   <!-- THE ONE TABLE (window.APKTable). Here, after the markup and ahead of the
        page script: it stands every table host above in synchronously, so the
@@ -3197,6 +3209,7 @@
       back.classList.toggle('open', open);
       card.setAttribute('aria-hidden', open ? 'false' : 'true');
       if (open) renderDeviceCard();
+      else renderDeviceConsole(null);
     }
     window.addEventListener('hashchange', () => showCard(cardKey()));
     document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && cardKey()) closeDevice(); });
@@ -3981,11 +3994,13 @@
        trip, the graveyard — for this one device. */
     function renderDeviceCard() {
       const card = document.getElementById('device-card');
+      const body = document.getElementById('device-card-body');
       const key = cardKey();
-      if (!card || !key || !currentData) return;
+      if (!card || !body || !key || !currentData) return;
       const d = IDX.byKey.get(key);
+      renderDeviceConsole(d);
       if (!d) {
-        card.innerHTML = `
+        body.innerHTML = `
           <div class="card-head"><h3 class="card-title">Device not on the roster</h3>
             <button class="card-close" onclick="closeDevice()">✕ Close</button></div>
           <p class="card-empty">Nothing live answers to <code>${escapeHtmlSafe(key)}</code> now. It may have died — see the
@@ -4100,8 +4115,43 @@
 
       // Keep the reader's place: the card is rebuilt on every poll.
       const scroll = card.scrollTop;
-      card.innerHTML = parts.join('');
+      body.innerHTML = parts.join('');
       card.scrollTop = scroll;
+    }
+
+    /* ── 🎛 THE CONSOLE. The box's own GUI — the panel it presents on the bus,
+       drawn by the OS shell — framed inside its card: `?solo=Device_Consoles&
+       device=<serial or MAC>` on the OS (this page's own `../index.html` when the
+       OS serves it, else the engine's `os_url`). Identity is the serial or MAC,
+       never the address. Loaded when asked (a whole shell boots in it) and kept
+       across polls; another device, or closing the card, drops it. */
+    function consoleUrl(who) {
+      if (!who) return '';
+      const inOs = /\/APK(:|%3A)OS\//i.test(location.pathname);
+      const base = inOs ? new URL('../index.html', location.href).href
+        : ((currentData && currentData.os_url) ? currentData.os_url.replace('{host}', location.hostname) + '/APK%3AOS/index.html' : '');
+      return base ? `${base}?solo=Device_Consoles&device=${encodeURIComponent(who)}` : '';
+    }
+    function renderDeviceConsole(d) {
+      const pane = document.getElementById('device-console');
+      if (!pane) return;
+      const who = d ? ((d.identity && d.identity.serial) || d.mac || '') : '';
+      const url = consoleUrl(who);
+      if (!url) { pane.hidden = true; pane.innerHTML = ''; pane.dataset.who = ''; return; }
+      if (pane.dataset.who === who) return;           // same box: leave the console alone
+      pane.dataset.who = who;
+      pane.hidden = false;
+      pane.innerHTML = `<h4>🎛 Console</h4>
+        <div class="console-bar"><span>Its own GUI, as it presents it on the bus — by ${d.identity && d.identity.serial ? 'serial' : 'MAC'} <code>${escapeHtmlSafe(who)}</code>.</span>
+          <button type="button" class="console-open">▶ Open the console here</button>
+          <a href="${escapeAttr(url)}" target="_blank" rel="noopener">Its own window ↗</a></div>`;
+      pane.querySelector('.console-open').onclick = (ev) => {
+        const frame = document.createElement('iframe');
+        frame.title = 'Device console';
+        frame.src = url;
+        ev.currentTarget.replaceWith(Object.assign(document.createElement('span'), { textContent: 'a box with no panel on the bus says so below' }));
+        pane.appendChild(frame);
+      };
     }
 
     /* A Dante device name (as the routing matrix spells it) → its roster row. */
