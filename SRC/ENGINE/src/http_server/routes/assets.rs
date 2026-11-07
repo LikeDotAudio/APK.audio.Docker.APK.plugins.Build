@@ -20,6 +20,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("/cad-wifi-heatmap.js", JS, include_str!("../../cad-wifi-heatmap.js")),
     ("/vendor/apk-table/apk-table.js", JS, include_str!("../../vendor/apk-table/apk-table.js")),
     ("/vendor/apk-decorate/apk-decorate.js", JS, include_str!("../../vendor/apk-decorate/apk-decorate.js")),
+    ("/vendor/apk-icon-size/apk-icon-size.js", JS, include_str!("../../vendor/apk-icon-size/apk-icon-size.js")),
     ("/vendor/apk-table/apk-table.css", CSS, include_str!("../../vendor/apk-table/apk-table.css")),
     ("/vendor/apk-contracts/apk-tokens.css", CSS, include_str!("../../vendor/apk-contracts/apk-tokens.css")),
 ];

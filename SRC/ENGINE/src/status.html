@@ -1009,15 +1009,19 @@
     .view-switch .btn:first-child { border-radius: 6px 0 0 6px; }
     .view-switch .btn:last-child { border-radius: 0 6px 6px 0; }
     .view-switch .btn.active { background: var(--accent); color: #111; }
-    .icon-grid { display: none; }
+    .icon-grid { display: none; container-type: inline-size; }
     body.view-icons .tab-content.has-icons > :not(.icon-grid) { display: none !important; }
     body.view-icons .tab-content.has-icons > .icon-grid { display: block; }
-    /* Twice the size where the window allows it, never smaller than before:
-       every dimension is a clamp between the old size and double it. */
+    /* 🔍 THE ICON-SIZE FADER (apk-icon-size): --apk-icon-frac is the share of
+       the row one tile takes — 1 = one tile across, ½ = the screen split in
+       two. Every tile dimension is that share of the grid's width (cqw), so
+       the kinds, flowing side by side, wrap as the tiles grow past them. */
+    .icon-grid { --icon-gap: 16px; --icon-w: calc(var(--apk-icon-frac, .15) * (100cqw + var(--icon-gap)) - var(--icon-gap)); }
     /* Kinds flow side by side inside a category, so a kind of one is not a row of one. */
-    .icon-kinds { display: flex; flex-wrap: wrap; gap: 0 clamp(14px, 1.4vw, 24px); }
-    .icon-tiles { display: flex; flex-wrap: wrap; gap: clamp(14px, 1.4vw, 24px); padding: 6px 0 12px; }
-    .icon-tiles > .icon-tile { width: clamp(150px, 15vw, 300px); box-sizing: border-box; }
+    .icon-kinds { display: flex; flex-wrap: wrap; gap: 0 var(--icon-gap); }
+    .icon-kind { min-width: 0; max-width: 100%; }
+    .icon-tiles { display: flex; flex-wrap: wrap; gap: var(--icon-gap); padding: 6px 0 12px; }
+    .icon-tiles > .icon-tile { width: var(--icon-w); box-sizing: border-box; }
     /* GROUPED LIKE THE CATALOG: a section per category (its glyph), a run of
        tiles per kind under its mnemonic — the BIM part each instance is. */
     .icon-jump { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
@@ -1029,23 +1033,32 @@
     .icon-cat > h3 small, .icon-kind > h4 small { color: var(--ink-dim); font-weight: normal; font-size: 12px; margin-left: 6px; }
     .icon-kind > h4 { margin: 10px 0 8px; font-size: clamp(13px, .95vw, 17px); display: flex; align-items: center; gap: 8px; }
     .icon-kind > h4 .mnemonic { font-family: var(--mono, monospace); font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--accent); color: #111; }
-    .icon-tile .icon-found { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-dim); }
+    .icon-tile .icon-found { font-size: clamp(7px, calc(var(--icon-w) * .042), 32px); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-dim); }
     .icon-grid .icon-empty { grid-column: 1 / -1; color: var(--ink-dim); padding: 30px 0; text-align: center; }
     .icon-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px;
-      padding: clamp(16px, 1.6vw, 28px) clamp(10px, 1vw, 18px) clamp(12px, 1.2vw, 20px); min-height: clamp(150px, 15vw, 300px); border: 1px solid var(--border, #333); border-radius: 12px;
+      padding: calc(var(--icon-w) * .08) calc(var(--icon-w) * .05) calc(var(--icon-w) * .06); min-height: var(--icon-w); overflow: hidden; border: 1px solid var(--border, #333); border-radius: 12px;
       background: var(--panel, rgba(255,255,255,.03)); color: inherit; text-decoration: none; text-align: center;
       cursor: pointer; transition: transform .08s, border-color .08s; }
     .icon-tile:hover { transform: translateY(-2px); border-color: var(--accent); }
-    .icon-tile .icon-glyph { font-size: clamp(52px, 5.4vw, 104px); line-height: 1; }
-    .icon-tile .icon-name { font-weight: 600; font-size: clamp(13px, 1vw, 18px); overflow-wrap: anywhere; }
+    .icon-tile .icon-glyph { font-size: calc(var(--icon-w) * .38); line-height: 1; }
+    .icon-tile .icon-name { font-weight: 600; font-size: clamp(9px, calc(var(--icon-w) * .07), 64px); overflow-wrap: anywhere; }
     .icon-tile[data-apk-deco]::before { content: none; } /* the glyph already wears it */
     .icon-tile[data-apk-deco-note] { text-decoration: none; }
-    .icon-tile .icon-sub { font-size: clamp(11px, .8vw, 14px); color: var(--ink-dim); overflow-wrap: anywhere; }
-    .icon-tile .icon-ui { font-size: clamp(11px, .8vw, 14px); color: var(--accent); }
+    .icon-tile .icon-sub { font-size: clamp(8px, calc(var(--icon-w) * .052), 44px); color: var(--ink-dim); overflow-wrap: anywhere; }
+    .icon-tile .icon-ui { font-size: clamp(8px, calc(var(--icon-w) * .052), 44px); color: var(--accent); }
     .icon-tile.no-ui { opacity: .62; }
     .icon-tile.no-ui .icon-ui { color: var(--ink-dim); }
     .icon-tile.offline { filter: grayscale(.8); }
     .ui-link { white-space: nowrap; }
+    .icon-size-host { display: none; }
+    .tile-menu { position: fixed; z-index: 10000; min-width: 190px; padding: 4px; border-radius: 8px;
+      background: var(--panel-solid, #1b1b1b); border: 1px solid var(--border, #333); box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+    .tile-menu button { display: flex; gap: 10px; align-items: center; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px;
+      background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+    .tile-menu button span { width: 1.3em; text-align: center; }
+    .tile-menu button:hover, .tile-menu button:focus { background: var(--accent); color: #111; outline: none; }
+    .tile-menu button.first { font-weight: 700; letter-spacing: .04em; }
+    body.view-icons .icon-size-host { display: inline-flex; }
   </style>
 <script>
 </script>
@@ -1066,6 +1079,7 @@
         <button class="btn" id="btn-view-icons" onclick="setView('icons')" title="ICONS — one big tile per discovered thing; a tile opens the interface it has">🔲 Icons</button>
         <button class="btn" id="btn-view-config" onclick="setView('config')" title="CONFIG — the tables: every field the engine read">⚙ Config</button>
       </div>
+      <span id="icon-size-host" class="icon-size-host"></span>
       <div class="badge badge-ok" id="engine-status-badge">
         <span class="pulse-dot" id="engine-dot"></span>
         <span id="engine-status-text">ONLINE</span>
@@ -2987,6 +3001,7 @@
        script below finds its tbody ids, and each table answers APKTable.get(id). -->
   <script src="./vendor/apk-table/apk-table.js"></script>
   <script src="./vendor/apk-decorate/apk-decorate.js"></script>
+  <script src="./vendor/apk-icon-size/apk-icon-size.js"></script>
   <script>
     let currentData = null;
     let autoRefresh = true;
@@ -5600,16 +5615,22 @@
       const esc = escapeHtmlSafe;
       const deco = window.APKDecorate ? APKDecorate.get(t.text) : null;
       const glyph = (deco && deco.emoji) || t.glyph || '❔';
-      const attrs = `data-apk-deco-text="${esc(t.text)}" title="${esc((deco && deco.note) || t.tip || '')}"`;
+      const open = t.open || t.href || '';
+      const attrs = `data-apk-deco-text="${esc(t.text)}" title="${esc((deco && deco.note) || t.tip || '')}"`
+        + (open ? ` data-open="${esc(open)}"` : '') + (t.card ? ` data-card="${esc(t.card)}"` : '')
+        + (t.row ? ` data-config-row="${esc(t.row)}"` : '');
       const body = `<div class="icon-glyph">${esc(glyph)}</div>
           <div class="icon-name">${esc(t.label || t.text)}</div>
           ${t.sub ? `<div class="icon-sub">${t.sub}</div>` : ''}
           ${t.found ? `<div class="icon-found" title="How it was found">found by ${esc(t.found)}</div>` : ''}
-          <div class="icon-ui">${t.href ? `${esc(t.uiName || 'Open')} ↗` : t.card ? 'Open its card' : 'no interface · Config'}</div>`;
+          <div class="icon-ui">${t.card ? 'Open its card' : t.href ? `${esc(t.uiName || 'Open')} ↗` : 'no interface · Config'}</div>`;
       const cls = `icon-tile${t.href || t.card ? '' : ' no-ui'}${t.offline ? ' offline' : ''}`;
-      if (t.href) return `<a class="${cls}" ${attrs} href="${esc(t.href)}" target="_blank" rel="noopener">${body}</a>`;
+      /* LEFT CLICK ALWAYS OPENS THE CARD (owner, 2026-11-07); right click is
+         the menu — OPEN (the touch panel) first, then Properties, Decorate,
+         Config. A tile with no card falls back to its interface. */
       if (t.card) return `<a class="${cls}" ${attrs} href="#device=${encodeURIComponent(t.card)}">${body}</a>`;
-      return `<div class="${cls}" ${attrs} role="button" tabindex="0" data-config-row="${esc(t.row || '')}">${body}</div>`;
+      if (t.href) return `<a class="${cls}" ${attrs} href="${esc(t.href)}" target="_blank" rel="noopener">${body}</a>`;
+      return `<div class="${cls}" ${attrs} role="button" tabindex="0">${body}</div>`;
     }
     /* A TILE IS NAMED BY WHAT THE THING IS — maker and model — never by a
        MAC or an address: those are serial-number-like, the small print under
@@ -5663,9 +5684,76 @@
         found: wires.join(' · '),
         glyph: (part && part.symbol) || (d.identity ? '🔬' : (wired.glyph || glyph)),
         card: d.key,
+        open: deviceOpenUrl(d),
         offline: d.is_online === false,
       };
     }
+    /* OPEN = THE DEVICE'S TOUCH PANEL. An instrument that answered *IDN? runs
+       its touch panel live (Touch Panel Builder run.html, found by serial);
+       anything else opens its console — the panel it presents on the bus,
+       drawn by the OS (Device Consoles), named by serial or MAC. */
+    function deviceOpenUrl(d) {
+      const id = d.identity;
+      if (id && id.resource) { const u = touchPanelUrl(id, id.resource, 'run.html'); if (u) return u; }
+      return consoleUrl((id && id.serial) || d.mac || '');
+    }
+    /* RIGHT-CLICK A TILE → its menu, OPEN first (owner, 2026-11-07). The
+       decorator is still there, one line down; Shift+right-click is the
+       browser's own menu. Capture phase, so it runs before apk-decorate. */
+    let tileMenu = null;
+    function closeTileMenu() { if (tileMenu) { tileMenu.remove(); tileMenu = null; } }
+    document.addEventListener('contextmenu', (ev) => {
+      if (ev.shiftKey) return;
+      const tile = ev.target instanceof Element && ev.target.closest('.icon-tile');
+      if (!tile) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeTileMenu();
+      const words = tile.dataset.apkDecoText || '';
+      const items = [];
+      const go = (u) => () => window.open(u, '_blank', 'noopener');
+      /* THE ORDER IS THE OWNER'S (2026-11-07): open, edit, parameters, the two
+         APIs, then the card. Each line only when this device has it. */
+      const d = tile.dataset.card && IDX.byKey && IDX.byKey.get(tile.dataset.card);
+      const id = d && d.identity;
+      const res = id && id.resource;
+      const OSAPI = ((currentData && currentData.os_url) || '').replace('{host}', location.hostname);
+      const known = !!(OSAPI && id && id.model && id.model !== 'Unknown' && res);
+      const box = known ? new URLSearchParams({ protocol: 'visa', resource: res, model: id.model, family: id.family || '' }) : null;
+      const spec = known ? new URLSearchParams({ model: id.model, family: id.family || '' }) : null;
+      if (tile.dataset.open) items.push(['▶', 'OPEN TOUCH PANEL', 'Run its touch panel, live', go(tile.dataset.open)]);
+      if (known) {
+        const edit = touchPanelUrl(id, res, 'index.html');
+        if (edit) items.push(['✏️', 'EDIT TOUCH PANEL', 'The Touch Panel Builder, on this box', go(edit)]);
+        items.push(['🎛', 'EDIT PARAMETER GUI', 'The GUI this box presents', go(`${OSAPI}/api/instrument/gui?${box}`)]);
+        items.push(['📘', 'API SPECIFICATIONS', `The ${id.model} spec`, go(`${OSAPI}/api/instrument/api?${spec}`)]);
+        items.push(['📡', 'API STATUS', 'This box, now', go(`${OSAPI}/api/instrument/status?${box}`)]);
+      }
+      if (tile.dataset.card) items.push(['🗂', 'PROPERTIES', 'Its card: everything the engine knows and its configuration', () => { location.hash = 'device=' + encodeURIComponent(tile.dataset.card); }]);
+      if (window.APKDecorate && words) items.push(['😀', 'Decorate…', 'Emoji + note', () => APKDecorate.edit(words, ev.clientX, ev.clientY)]);
+      if (tile.dataset.configRow || tile.dataset.card) items.push(['⚙', 'Show in Config', '', () => setView('config')]);
+      if (!items.length) return;
+      tileMenu = document.createElement('div');
+      tileMenu.className = 'tile-menu';
+      tileMenu.setAttribute('role', 'menu');
+      tileMenu.innerHTML = items.map(([g, name, tip], i) =>
+        `<button type="button" role="menuitem" data-i="${i}" class="${i === 0 ? 'first' : ''}" title="${escapeHtmlSafe(tip)}"><span>${g}</span>${escapeHtmlSafe(name)}</button>`).join('');
+      document.body.appendChild(tileMenu);
+      const r = tileMenu.getBoundingClientRect();
+      tileMenu.style.left = Math.min(ev.clientX, innerWidth - r.width - 4) + 'px';
+      tileMenu.style.top = Math.min(ev.clientY, innerHeight - r.height - 4) + 'px';
+      tileMenu.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-i]');
+        if (!b) return;
+        const run = items[+b.dataset.i][3];
+        closeTileMenu();
+        run();
+      });
+      tileMenu.querySelector('button')?.focus();
+    }, true);
+    document.addEventListener('mousedown', (e) => { if (tileMenu && !tileMenu.contains(e.target)) closeTileMenu(); }, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTileMenu(); });
+    window.addEventListener('scroll', closeTileMenu, true);
     function rosterTiles(list, glyph) {
       return list.map(d => deviceTile(d, glyph));
     }
@@ -5866,6 +5954,7 @@
         : genericTiles(tab);
       grid.innerHTML = tiles.length ? groupedTiles(tiles)
         : `<div class="icon-empty">Nothing discovered here yet. <a href="#" onclick="setView('config');return false">⚙ Config</a> shows the tables.</div>`;
+      if (window.APKIconSize) APKIconSize.refit();
     }
     /* A tile with no interface opens its row in Config. */
     document.addEventListener('click', (ev) => {
@@ -5877,6 +5966,10 @@
       const row = idx !== undefined ? document.getElementById(bodyId)?.rows[+idx]
         : [...document.querySelectorAll('.tab-content.active tr')].find(r => r.textContent.includes(ref));
       if (row) { row.scrollIntoView({ block: 'center' }); row.style.outline = '2px solid var(--accent)'; setTimeout(() => { row.style.outline = ''; }, 2500); }
+    });
+    if (window.APKIconSize) APKIconSize.mount(document.getElementById('icon-size-host'), {
+      key: 'apk-discovery-icon-size', value: .15,
+      fit: () => document.querySelector('.tab-content.active > .icon-grid'),
     });
     if (window.APKDecorate) APKDecorate.onChange(() => { if (currentView === 'icons') renderIcons(); });
     document.addEventListener('DOMContentLoaded', () => setView(currentView));
