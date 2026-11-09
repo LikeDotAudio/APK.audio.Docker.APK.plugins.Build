@@ -156,6 +156,7 @@ FROM debian:bookworm-slim AS plugins
 # one shared layer — cheaper than a second runtime image for one binary.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libasound2 libopus0 ca-certificates libcap2-bin snmp espeak-ng \
+        pulseaudio-utils x11-xserver-utils \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/ /usr/local/bin/
