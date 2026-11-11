@@ -1093,6 +1093,10 @@
         <span id="refresh-icon">🔄</span> <span id="refresh-label">Auto-Refresh: ON (3s)</span>
       </button>
 
+      <button class="btn" id="btn-all-devices" onclick="openAllDevices()" title="📋 ALL DEVICES — Device Consoles' list of every discovered, declared and BIM device and every panel on the bus; click a row to open its panel. This page lists, Device Consoles drives.">
+        <span>📋</span> All devices
+      </button>
+
       <button class="btn" id="btn-export-ifc" onclick="exportSiteIfc()" title="Download the site model as IFC4X3 (GET /api/bim/site.ifc, built by DATABASE.server.BIM): every identified device as an occurrence typed by its part, identity by serial / MAC / NMOS id (never an IP), its DATA ports and cables, the planned VLANs, subnets and streams">
         <span>⬇</span> Export .ifc
       </button>
@@ -2566,7 +2570,7 @@
     <!-- Tab: bluetooth (each thing's Discovery/…/record, discovery_bus.rs) -->
     <div id="tab-bluetooth" class="tab-content">
       <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
-        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) reports them from the kernel and BlueZ, each as its record at <code>APK.audio/Discovery/bluetooth/…/record</code> (RSSI and the raw manufacturer data are on the plugin's own panel; Company is the Bluetooth SIG company id). A peer is shown only while it is actually heard.
+        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) reports them from the kernel and BlueZ, each as its record at <code>APK.audio/Discovery/bluetooth/…/record</code> (RSSI and the raw manufacturer data are on the plugin's own panel; Company is the Bluetooth SIG registry's name, with its company id; Services are the 16-bit UUIDs it advertises, named from the SIG's lists). A peer is shown only while it is actually heard.
         <span id="bluetooth-plugin-line"></span>
       </p>
       <h3 style="color: var(--accent); margin: 0 0 12px 0;">Controllers</h3>
@@ -3309,6 +3313,20 @@
         if (fromUrl) return fromUrl.replace(/\/$/, '');
       } catch (_) { /* no query */ }
       return '/api/bim';
+    }
+
+    /* ── 📋 ALL DEVICES. Device Consoles opened bare opens on its list
+       (OS/Apps/Frames/device-window). Framed by the OS (same origin), the
+       shell launches it as a window; standalone, the solo door in a new tab. */
+    function openAllDevices() {
+      try {
+        const shell = window.parent !== window && window.parent.OS;
+        const app = shell && (shell.appDatabase || []).find(a => a.id === 'Device_Consoles');
+        if (app && typeof shell.launchApp === 'function') { shell.launchApp(app); return; }
+      } catch (_) { /* another origin: fall through to the solo door */ }
+      const url = windowUrl({ id: 'Device_Consoles' });
+      if (url) window.open(url, '_blank', 'noopener');
+      else alert('No OS to open Device Consoles on: the engine has no os_url.');
     }
 
     async function exportSiteIfc() {
@@ -5074,7 +5092,7 @@
       ['wifi', 'radios', 'wifi-radios', [['name','Radio'],['interface','Interface'],['mac','MAC'],['status','Status'],['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['driver','Driver'],['networks_heard','Heard']]],
       ['wifi', 'networks', 'wifi-networks', [['ssid','SSID'],['bssid','BSSID'],['channel','Channel'],['band','Band'],['security','Security'],['standards','Standards'],['oui','OUI'],['heard_by','Heard By']]],
       ['bluetooth', 'controllers', 'bluetooth-controllers', [['adapter','Adapter'],['name','Name'],['address','Address'],['status','Status'],['powered','Powered'],['discovering','Discovering'],['bus','Bus'],['bluez','BlueZ'],['peers','Peers'],['errors','Errors']]],
-      ['bluetooth', 'peers', 'bluetooth-peers', [['name','Name'],['address','Address'],['address_type','Type'],['icon','Kind'],['manufacturer','Company'],['paired','Paired'],['connected','Connected'],['source','Heard Via'],['adapter','Adapter']]],
+      ['bluetooth', 'peers', 'bluetooth-peers', [['name','Name'],['address','Address'],['address_type','Type'],['icon','Kind'],['manufacturer','Company'],['services','Services'],['paired','Paired'],['connected','Connected'],['source','Heard Via'],['adapter','Adapter']]],
     ];
     const HARDWARE_PLUGIN = { nic: 'Plugin-NIC', wifi: 'Plugin-WIFI', bluetooth: 'Plugin-BLUETOOTH' };
 
@@ -5873,7 +5891,7 @@
        name, then a MAC or address only one instance holds. */
     function bimPartFor(d) {
       const items = bim.items;
-      if (!items.length) return null;
+      if (!items.length) return bimPartByName(d) || null;
       const id = d.identity || {};
       const low = (x) => String(x || '').toLowerCase();
       const hit = (f) => items.find(f);
@@ -5886,7 +5904,95 @@
       const only = (f) => { const all = items.filter(f); return all.length === 1 ? all[0] : null; };
       if (!i && d.mac) i = only(x => low(x.mac) === low(d.mac));
       if (!i && d.address) i = only(x => x.address === d.address);
-      return i && i.part ? i.part : null;
+      return i && i.part ? i.part : (bimPartByName(d) || null);
+    }
+    /* NO INSTANCE, BUT A PART (ROAD-3664). A row no instance claims can
+       still name its type: an mDNS / IPP name that IS the model
+       ("Metro16-DANTE2AVB", "Brother HL-L2405W"), its identity's model, or a
+       maker whose library holds one part only (Raspberry Pi Foundation). The
+       library's search (/api/bim/search) answers each candidate once; a hit
+       counts only when it is the ONE part found and the candidate really
+       names it (its model inside the name, or its maker equal to the
+       vendor) — never a guess from a friendly name like "Living Room". */
+    bim.byName = new Map();
+    function bimPartByName(d) {
+      const id = d.identity || {};
+      const name = String(d.name || '').replace(/^[0-9a-f]{12}@/i, '').trim();
+      const tries = [[id.model, 'model'], [!ADDRESS_LIKE.test(name) && name, 'model'], [d.vendor, 'maker']]
+        .filter(([q]) => q && String(q).length > 2);
+      for (const [q, how] of tries) {
+        const key = `${how}\u0000${q}`;
+        if (!bim.byName.has(key)) { bim.byName.set(key, undefined); searchPart(key, q, how); continue; }
+        const part = bim.byName.get(key);
+        if (part) return part;
+      }
+      return null;
+    }
+    function searchPart(key, q, how) {
+      const root = osRoot();
+      if (!root) return;
+      const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      fetch(`${root}/api/bim/search?q=${encodeURIComponent(q)}&per=2`, { cache: 'no-store' }).then(r => r.json()).then(doc => {
+        const parts = (doc && doc.parts) || [];
+        const p = doc && doc.total === 1 ? parts[0] : null;
+        const named = p && (how === 'model' ? norm(p.model).length > 2 && norm(q).includes(norm(p.model))
+          : norm(q).startsWith(norm(p.manufacturer)));
+        bim.byName.set(key, named ? p : null);
+        if (named) renderIcons();
+      }).catch(() => bim.byName.set(key, null));
+    }
+    /* 🦷 BLUETOOTH, GROUPED BY WHAT IT OFFERS (ROAD-3663). A peer's own name
+       says nothing reliable ("Charge 6" is a Fitbit band, not a speaker). Its
+       record carries `services`: the 16-bit UUIDs it advertises, named by
+       Plugin-BLUETOOTH from the SIG's lists ("0x180d Heart Rate · 0xfd62
+       Google LLC"). The numbers below are Bluetooth SIG assigned numbers —
+       wire constants, not a list of devices. First match wins; a member UUID
+       (0xfc00–0xfeff, assigned to a company) groups it under that company,
+       then the ManufacturerData company, then "Heard". */
+    const BLE_GROUPS = [
+      [[0x180d, 0x1814, 0x1816, 0x1818, 0x1826, 0x183e], 'Wearables', '⌚'],
+      [[0x1809, 0x1810, 0x1808, 0x181f, 0x1822], 'Health', '🩺'],
+      [[0x110a, 0x110b, 0x110d, 0x111e, 0x1108, 0x1112, 0x1131, 0x184e, 0x184f, 0x1850, 0x1844, 0x1853, 0x1855, 0x1856], 'Audio', '🎧'],
+      [[0x1812, 0x1124], 'Input', '⌨️'],
+    ];
+    function bleServices(r) {
+      return String(r.services || '').split(' · ').map(s => s.match(/^0x([0-9a-f]{4})\s*(.*)$/i)).filter(Boolean)
+        .map(m => ({ id: parseInt(m[1], 16), name: m[2] || `0x${m[1]}` }));
+    }
+    function bleGroup(r) {
+      const svc = bleServices(r);
+      for (const [ids, cat, glyph] of BLE_GROUPS) {
+        const hit = svc.find(s => ids.includes(s.id));
+        if (hit) return { group: [cat, hit.name], glyph };
+      }
+      const member = svc.find(s => s.id >= 0xfc00 && s.id <= 0xfeff && !/^0x/.test(s.name));
+      const company = String(r.manufacturer || '').replace(/\s*\(0x[0-9a-f]{4}\)$/i, '') || r.oui_vendor;
+      if (member || company) return { group: ['Bluetooth · by maker', member ? member.name : company], glyph: '🦷' };
+      return { group: ['Heard', 'Bluetooth'], glyph: '🦷' };
+    }
+    function bluetoothTiles() {
+      const bt = ((currentData && currentData.hardware) || {}).bluetooth || {};
+      const rowOf = (bodyId, text) => {
+        const body = document.getElementById(bodyId);
+        const i = body ? [...body.rows].findIndex(tr => tr.textContent.includes(text)) : -1;
+        return i >= 0 ? `${bodyId}:${i}` : '';
+      };
+      const controllers = (bt.controllers || []).map(c => ({
+        text: c.name || c.adapter || c.key, glyph: '📡', group: ['This machine', 'Bluetooth controllers'],
+        sub: escapeHtmlSafe([c.adapter, c.address, c.status].filter(Boolean).join(' · ')),
+        row: rowOf('bluetooth-controllers-body', c.address || c.adapter || ''),
+      }));
+      const peers = (bt.peers || []).map(r => {
+        const g = bleGroup(r);
+        const company = String(r.manufacturer || '').replace(/\s*\(0x[0-9a-f]{4}\)$/i, '');
+        return {
+          text: r.name || r.address || r.key, glyph: g.glyph, group: g.group,
+          sub: escapeHtmlSafe([company, ...bleServices(r).map(s => s.name).filter(n => n !== company), r.address]
+            .filter((x, i, a) => x && a.indexOf(x) === i).join(' · ')),
+          row: rowOf('bluetooth-peers-body', r.address || r.key || ''),
+        };
+      });
+      return [...controllers, ...peers].filter(t => t.text);
     }
     function catGlyph(category) {
       return window.APKBimCatalog ? APKBimCatalog.symbol({ category }) : '';
@@ -5951,6 +6057,7 @@
         : tab.id === 'tab-devices' ? rosterTiles(roster.filter(d => !d.identity), '🖧')
         : tab.id === 'tab-visa' ? rosterTiles(roster.filter(d => d.identity), '🔬')
         : tab.id === 'tab-plugins' ? pluginTiles()
+        : tab.id === 'tab-bluetooth' ? bluetoothTiles()
         : genericTiles(tab);
       grid.innerHTML = tiles.length ? groupedTiles(tiles)
         : `<div class="icon-empty">Nothing discovered here yet. <a href="#" onclick="setView('config');return false">⚙ Config</a> shows the tables.</div>`;

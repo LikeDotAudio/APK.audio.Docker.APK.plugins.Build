@@ -15,7 +15,8 @@
 
    AUTO (the default) shows every icon at once: the largest share at which
    the whole grid fits between its top and the bottom of the window, found by
-   halving. Moving the fader leaves Auto; the ⤢ button returns to it. An icon
+   halving, then the largest whole-column split above that which also fits
+   (the wrap makes "fits" non-monotonic). Moving the fader leaves Auto; the ⤢ button returns to it. An icon
    and a card are the same thing — one tile — so there is one size.
 
        APKIconSize.mount(host, {key, target, min, value, fit}) -> the <label>
@@ -101,6 +102,13 @@
                 const mid = (lo + hi) / 2;
                 target.style.setProperty('--apk-icon-frac', String(mid));
                 if (fits(el)) lo = mid; else hi = mid;
+            }
+            /* The groups wrap, so "fits" is not monotonic in the share: halving
+               can settle below a bigger size that fits. Every whole-column split
+               larger than where it settled is tried, biggest first (ROAD-3622). */
+            for (let n = 2; 1 / n > lo; n++) {
+                target.style.setProperty('--apk-icon-frac', String(1 / n));
+                if (fits(el)) { lo = 1 / n; break; }
             }
             target.style.setProperty('--apk-icon-frac', String(lo));
             input.value = String(lo);
