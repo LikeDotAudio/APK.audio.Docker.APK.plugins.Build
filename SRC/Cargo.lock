@@ -226,9 +226,11 @@ version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
+ "apkaudio-maclookup",
  "libc",
  "rumqttc",
  "serde_json",
+ "ureq",
  "zbus",
 ]
 

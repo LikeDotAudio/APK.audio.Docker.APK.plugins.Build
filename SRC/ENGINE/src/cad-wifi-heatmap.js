@@ -95,6 +95,55 @@ function calculateBluetoothLayout(bluetoothDevices = []) {
 
 // Coordinate projection from CAD/Local meters to WGS84 GeoJSON [lon, lat]
 // Heading is standard compass heading in degrees (clockwise from North, 0 = North, 90 = East)
+/**
+ * LABELS AFTER THE DOTS (ROAD-3661). Names drawn where their dots are
+ * overprint each other: APs with near-equal signal sit on almost the same ring
+ * angle, and Bluetooth peers at one estimated distance stack into a smear.
+ * Each label is laid out in turn, in the order given: it starts at its
+ * preferred spot and is nudged to the nearest free slot — down one step, up
+ * one step, down two, … — never past the canvas's top or bottom edge, until
+ * its box clears every box already placed. When its whole column is taken (a
+ * crowded bench: sixty labels on one ring), the same search runs one label
+ * width to the right, then to the left, and so on, inside the canvas. A
+ * label that moved is marked so the caller draws a leader line to its dot.
+ *
+ * labels: [{ x, y, w, h }] — preferred top-left and size (CSS px).
+ * opts: { width, height, step }. Returns [{ x, y, w, h, moved }] in order.
+ * Pure: no canvas.
+ */
+function layoutLabels(labels, opts = {}) {
+  const step = opts.step || 4;
+  const width = opts.width || Infinity;
+  const height = opts.height || Infinity;
+  const placed = [];
+  const hits = (b) => placed.some(p => b.x < p.x + p.w && p.x < b.x + b.w && b.y < p.y + p.h && p.y < b.y + b.h);
+  const fits = (v, size, max) => v >= 0 && v + size <= max;
+  const free = (x, y0, l) => {
+    for (let i = 0; ; i++) {
+      const down = y0 + i * step, up = y0 - i * step;
+      if (!fits(down, l.h, height) && !fits(up, l.h, height)) return null;
+      for (const y of i ? [down, up] : [down]) {
+        const b = { x, y, w: l.w, h: l.h };
+        if (fits(y, l.h, height) && !hits(b)) return b;
+      }
+    }
+  };
+  return labels.map(l => {
+    const y0 = Math.max(0, Math.min(l.y, height - l.h));
+    const x0 = Math.max(0, Math.min(l.x, width - l.w));
+    let box = null;
+    for (let k = 0; !box && k < 40; k++) {
+      const xs = k ? [x0 + k * (l.w + 6), x0 - k * (l.w + 6)] : [x0];
+      if (k && xs.every(x => !fits(x, l.w, width))) break;
+      for (const x of xs) if (!box && fits(x, l.w, width)) box = free(x, y0, l);
+    }
+    box = box || { x: x0, y: y0, w: l.w, h: l.h };
+    box.moved = box.x !== l.x || box.y !== l.y;
+    placed.push(box);
+    return box;
+  });
+}
+
 function projectLocalToGeo(localX, localY, anchorLat, anchorLon, headingDeg = 0.0) {
   const rad = (headingDeg * Math.PI) / 180.0;
   const cosH = Math.cos(rad);
@@ -516,6 +565,8 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
 
   let currentApList = [];
   let currentBtList = [];
+  // The label boxes the last render laid out (labelBoxes(), for checks).
+  let lastLabelBoxes = [];
 
   function updateModeButtons() {
     const btnAll = containerEl.querySelector('#rf-btn-mode-all');
@@ -657,9 +708,10 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.fillText('Station (Observer)', originX + 10, originY + 4);
+    // Labels are drawn after every dot, laid out so none overprints (ROAD-3661).
+    const labels = [{ dotX: originX, dotY: originY, x: originX + 10, lines: [
+      { text: 'Station (Observer)', font: 'bold 11px sans-serif', color: '#fff' },
+    ] }];
 
     // Draw Wi-Fi APs
     if (state.filterMode !== 'bluetooth') {
@@ -675,9 +727,9 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '10px monospace';
-        ctx.fillText(`📶 ${ap.ssid || 'AP'} (${ap.signalPct}%)`, sx + 8, sy + 3);
+        labels.push({ dotX: sx, dotY: sy, x: sx + 8, lines: [
+          { text: `📶 ${ap.ssid || 'AP'} (${ap.signalPct}%)`, font: '10px monospace', color: '#cbd5e1' },
+        ] });
       });
     }
 
@@ -706,18 +758,45 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
         ctx.lineWidth = bt.connected ? 2.5 : 1.5;
         ctx.stroke();
 
-        // Label
-        ctx.fillStyle = bt.connected ? '#00e5ff' : '#93c5fd';
-        ctx.font = bt.connected ? 'bold 11px sans-serif' : '10px sans-serif';
-        const labelText = `${bt.iconSymbol} ${bt.name || bt.address}`;
-        ctx.fillText(labelText, bx + 9, by + 2);
-
-        // Distance & status subtitle
-        ctx.fillStyle = '#64748b';
-        ctx.font = '9px monospace';
-        ctx.fillText(`${bt.distM}m · ${bt.connected ? 'Connected' : bt.paired ? 'Paired' : 'Heard'}`, bx + 9, by + 12);
+        // Label, then the distance & status subtitle — laid out below.
+        labels.push({ dotX: bx, dotY: by, x: bx + 9, lines: [
+          { text: `${bt.iconSymbol} ${bt.name || bt.address}`, font: bt.connected ? 'bold 11px sans-serif' : '10px sans-serif', color: bt.connected ? '#00e5ff' : '#93c5fd' },
+          { text: `${bt.distM}m · ${bt.connected ? 'Connected' : bt.paired ? 'Paired' : 'Heard'}`, font: '9px monospace', color: '#64748b' },
+        ] });
       });
     }
+
+    drawLabels(labels, width, height);
+  }
+
+  /* Every label once all dots are down (ROAD-3661): measured, laid out by
+     layoutLabels so no two boxes overlap, a leader line drawn from a moved
+     label back to its dot. A line is 11 px tall; text sits on its baseline. */
+  function drawLabels(labels, width, height) {
+    const LINE = 11;
+    const boxes = labels.map(l => {
+      let w = 0;
+      for (const line of l.lines) { ctx.font = line.font; w = Math.max(w, ctx.measureText(line.text).width); }
+      return { x: l.x, y: l.dotY - 7, w: Math.ceil(w) + 2, h: l.lines.length * LINE + 1 };
+    });
+    const laid = layoutLabels(boxes, { width, height });
+    lastLabelBoxes = laid;
+    laid.forEach((b, i) => {
+      const l = labels[i];
+      if (b.moved) {
+        ctx.beginPath();
+        ctx.moveTo(l.dotX, l.dotY);
+        ctx.lineTo(b.x < l.dotX ? b.x + b.w : b.x - 1, b.y + LINE / 2);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      l.lines.forEach((line, j) => {
+        ctx.font = line.font;
+        ctx.fillStyle = line.color;
+        ctx.fillText(line.text, b.x, b.y + (j + 1) * LINE - 2);
+      });
+    });
   }
 
   // Bind controls
@@ -885,6 +964,7 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
     updateBluetooth: (bts) => { state.bluetoothDevices = bts; render(); },
     setFilterMode,
     updateCadGeometry: (geom) => { state.cadGeometry = geom; render(); },
+    labelBoxes: () => lastLabelBoxes.map(b => ({ ...b })),
     render
   };
 }
@@ -897,6 +977,7 @@ if (typeof window !== 'undefined') {
     rssiToDistanceM,
     rssiToBtDistanceM,
     calculateBluetoothLayout,
+    layoutLabels,
     dbmToColor,
     projectLocalToGeo,
     rayIntersectsSegment,
@@ -918,6 +999,7 @@ if (typeof module !== 'undefined' && module.exports) {
     rssiToBtDistanceM,
     calculateBluetoothLayout,
     dbmToColor,
+    layoutLabels,
     projectLocalToGeo,
     rayIntersectsSegment,
     getDefaultCadGeometry,
