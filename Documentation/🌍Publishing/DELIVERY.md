@@ -121,6 +121,7 @@ From this repository's own commits (the commit message is the record):
 - *LRN? after *IDN?: an identified instrument's self-description, asked once, kept on its record (learn, learn_status, learn_at) (`305d545`)
 - ROAD-3726: a Cast box's row is named after its own mDNS instance, not the group it leads (`f1c39a7`)
 - plugin image: BUILD_JOBS caps cargo -j (APK_BUILD_JOBS=2 ./up-stack.sh DISCOVERY.Engine) (ROAD-3731) (`fca3810`)
+- wiki: lanes, README and smoke result refreshed (wiki.py + smoke.py) (`ab6c4b4`)
 
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — no SDK pin; every manifest says 2.0.0; GitHub release `v2.0.0`.
