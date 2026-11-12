@@ -41,5 +41,5 @@ pub use idn::{device_family, ScpiInfo, UNIDENTIFIED};
 pub use probe::session::{probe_device_liveness, probe_resource_identity};
 pub use probe::tcp_idn::{probe_http_lxi, probe_scpi};
 pub use store::Scanner;
-pub use vxi11::link::{probe_vxi11, probe_vxi11_device};
+pub use vxi11::link::{probe_vxi11, probe_vxi11_device, probe_vxi11_device_outcome, LinkOutcome};
 pub use vxi11::rpc::{check_vxi11_tcp, check_vxi11_udp};

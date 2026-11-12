@@ -16,7 +16,7 @@ use super::device::ScannerEvent;
 use super::gpib::walk::enumerate_gpib_bus;
 use super::probe::tcp_idn::{probe_http_lxi, probe_scpi};
 use super::store::Scanner;
-use super::vxi11::link::probe_vxi11;
+use super::vxi11::link::{probe_vxi11_outcome, LinkOutcome};
 use super::vxi11::rpc::{check_vxi11_tcp, check_vxi11_udp};
 use ports::sweep_subnet_ports;
 
@@ -215,12 +215,28 @@ impl Scanner {
                 // bench behind it", and when the bus walk finds nothing this
                 // line is the only evidence the endpoint was even tried.
                 println!("🔌 [VXI-11] endpoint at {}:{} — asking for inst0", ip, vxi_port);
-                if let Some(scpi) = probe_vxi11(&ip, vxi_port) {
-                    let resource = format!("TCPIP0::{}::INSTR", ip);
-                    let dev = self.reconcile_or_insert_device(scpi, &ip, 111, &resource, &mac, now);
-                    events.push(ScannerEvent::DeviceDiscovered(dev));
-                    continue;
-                }
+                let refused: Option<i32> = match probe_vxi11_outcome(&ip, vxi_port) {
+                    LinkOutcome::Answered(scpi) => {
+                        let resource = format!("TCPIP0::{}::INSTR", ip);
+                        let dev = self.reconcile_or_insert_device(scpi, &ip, 111, &resource, &mac, now);
+                        events.push(ScannerEvent::DeviceDiscovered(dev));
+                        continue;
+                    }
+                    LinkOutcome::Refused(code) => Some(code),
+                    // ⚠️ SILENCE IS NOT A GATEWAY. No reply to CREATE_LINK (or
+                    //    a link that opened and then said nothing) is a box
+                    //    that could not answer this time — not one that told
+                    //    us it has a bus behind it. Walking it would only add
+                    //    links to a device already failing to carry one (the
+                    //    N9340B on a flooded 10 Mbit port, 2026-11-12).
+                    LinkOutcome::Silent => {
+                        println!(
+                            "🔌 [VXI-11] {}:{} did not answer for inst0 (no reply, not a refusal) — not walked as a gateway",
+                            ip, vxi_port
+                        );
+                        None
+                    }
+                };
 
                 // ── `inst0` DID NOT ANSWER, WHICH IS WHAT A GATEWAY LOOKS LIKE.
                 // An instrument that IS the LAN endpoint answers above and this
@@ -232,13 +248,15 @@ impl Scanner {
                 // resource, reconciled by serial like any other: two 34401As
                 // that both report serial `0` stay two devices because their
                 // resources differ.
-                println!(
-                    "🔌 [VXI-11] {}:{} refused inst0 — that is what a LAN/GPIB gateway does. Walking its bus…",
-                    ip, vxi_port
-                );
-                for (resource, info) in enumerate_gpib_bus(&ip, vxi_port) {
-                    let dev = self.reconcile_or_insert_device(info, &ip, vxi_port, &resource, &mac, now);
-                    events.push(ScannerEvent::DeviceDiscovered(dev));
+                if let Some(code) = refused {
+                    println!(
+                        "🔌 [VXI-11] {}:{} refused inst0 (VXI-11 error {}) — that is what a LAN/GPIB gateway does. Walking its bus…",
+                        ip, vxi_port, code
+                    );
+                    for (resource, info) in enumerate_gpib_bus(&ip, vxi_port) {
+                        let dev = self.reconcile_or_insert_device(info, &ip, vxi_port, &resource, &mac, now);
+                        events.push(ScannerEvent::DeviceDiscovered(dev));
+                    }
                 }
             }
 
