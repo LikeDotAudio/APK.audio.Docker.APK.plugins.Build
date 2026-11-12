@@ -159,15 +159,35 @@
         offline: d.is_online === false,
       };
     }
-    /* OPEN = THE DEVICE'S TOUCH PANEL. An instrument that answered *IDN? runs
-       its touch panel live (Touch Panel Builder run.html, found by serial);
-       anything else opens its console — the panel it presents on the bus,
-       drawn by the OS (Device Consoles), named by serial or MAC. */
+    /* OPEN = THE DEVICE WINDOW, ONE DOOR (owner, 2026-11-12, ROAD-3746: "run.html
+       and the devices interface should be the same"). Every box — instrument or
+       not — opens the OS device window: `?solo=Device_Consoles&device=<serial or
+       MAC>`, the panel it presents on the bus drawn by the OS frame engine
+       (certificate strip, haze, asks while open, puck, Failed Commands). The
+       Touch Panel Builder's run.html is the builder's preview, not a door. */
     function deviceOpenUrl(d) {
       const id = d.identity;
-      if (id && id.resource) { const u = touchPanelUrl(id, id.resource, 'run.html'); if (u) return u; }
       return consoleUrl((id && id.serial) || d.mac || '');
     }
+    /* Framed by the OS (same origin), the shell opens the device window in
+       place; standalone (or another origin), false and the caller follows the
+       link to the same window solo. */
+    function launchDeviceWindow(who) {
+      try {
+        const shell = window.parent !== window && window.parent.OS;
+        const app = shell && (shell.appDatabase || []).find(a => a.id === 'Device_Consoles');
+        if (who && app && typeof shell.launchApp === 'function') {
+          shell.launchApp(Object.assign({}, app, { deviceMatch: who }));
+          return true;
+        }
+      } catch (_) { /* another origin: the link instead */ }
+      return false;
+    }
+    /* ONLINE ▸ on the Instruments tab is the same door as the tile. */
+    document.addEventListener('click', (ev) => {
+      const a = ev.target instanceof Element && ev.target.closest('a.run-pad[data-who]');
+      if (a && launchDeviceWindow(a.dataset.who)) { ev.preventDefault(); ev.stopPropagation(); }
+    }, true);
     /* RIGHT-CLICK A TILE → its menu, OPEN first (owner, 2026-11-07). The
        decorator is still there, one line down; Shift+right-click is the
        browser's own menu. Capture phase, so it runs before apk-decorate. */
@@ -192,7 +212,7 @@
       const known = !!(OSAPI && id && id.model && id.model !== 'Unknown' && res);
       const box = known ? new URLSearchParams({ protocol: 'visa', resource: res, model: id.model, family: id.family || '' }) : null;
       const spec = known ? new URLSearchParams({ model: id.model, family: id.family || '' }) : null;
-      if (tile.dataset.open || tile.dataset.card) items.push(['▶', 'OPEN TOUCH PANEL', 'Run its touch panel, live (double-click the tile)', () => openTilePanel(tile)]);
+      if (tile.dataset.open || tile.dataset.card) items.push(['▶', 'OPEN TOUCH PANEL', 'Its device window, live (double-click the tile)', () => openTilePanel(tile)]);
       if (known) {
         const edit = touchPanelUrl(id, res, 'index.html');
         if (edit) items.push(['✏️', 'EDIT TOUCH PANEL', 'The Touch Panel Builder, on this box', go(edit)]);
@@ -226,18 +246,11 @@
        panel from the discovery — double click to open the thing"). Left click is
        still the card. Framed by the OS (same origin), the shell opens the device's
        own window (Device Consoles for this serial or MAC, as the card's 🎛 Console
-       does); standalone, the tile's panel link (run.html or the console) in a tab. */
+       does); standalone, the tile's link — the same device window, solo — in a tab. */
     function openTilePanel(tile) {
       const d = tile.dataset.card && IDX.byKey && IDX.byKey.get(tile.dataset.card);
       const who = d ? ((d.identity && d.identity.serial) || d.mac || '') : '';
-      try {
-        const shell = window.parent !== window && window.parent.OS;
-        const app = shell && (shell.appDatabase || []).find(a => a.id === 'Device_Consoles');
-        if (who && app && typeof shell.launchApp === 'function') {
-          shell.launchApp(Object.assign({}, app, { deviceMatch: who }));
-          return true;
-        }
-      } catch (_) { /* another origin: the link instead */ }
+      if (launchDeviceWindow(who)) return true;
       if (tile.dataset.open) { window.open(tile.dataset.open, '_blank', 'noopener'); return true; }
       return false;
     }

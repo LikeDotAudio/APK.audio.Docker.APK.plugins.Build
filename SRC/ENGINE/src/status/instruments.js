@@ -43,15 +43,17 @@
            a person's word laid over that — still not an answer. */
         const listed = id.status === 'listed' || id.status === 'declared';
         const decl = id.declared || null;
-        /* ONLINE LAUNCHES THE TOUCH PAD: the box's touch panel, running —
-           every control drives this instrument through KOMAND (run.html). */
-        const pad = online ? touchPanelUrl(id, res, 'run.html') : '';
+        /* ONLINE ▸ OPENS THE DEVICE WINDOW (ROAD-3746): the one interface for
+           this box — the OS device window by serial (MAC when it has none),
+           every control driving the instrument through KOMAND. */
+        const padWho = id.serial || device.mac || '';
+        const pad = online ? consoleUrl(padWho) : '';
         const statusBadge = listed && !online
           ? `<span class="badge badge-dying" title="Listed on its gateway's bus find inside the last 5 minutes, and it has not answered *IDN?. Not verified: it goes when the listing goes.">${id.status === 'declared' ? 'Declared · not answering' : 'Listed · not answering'}</span>`
           : !online
           ? `<span class="badge badge-offline">Offline</span>`
           : pad
-            ? `<a class="badge badge-ok run-pad" href="${pad}" target="_blank" rel="noopener" title="Launch the touch pad: this ${escapeHtmlSafe(id.model)}'s touch panel, live"><span class="pulse-dot"></span> Online ▸</a>`
+            ? `<a class="badge badge-ok run-pad" href="${escapeAttr(pad)}" data-who="${escapeAttr(padWho)}" target="_blank" rel="noopener" title="Open this ${escapeHtmlSafe(id.model)}'s device window, live"><span class="pulse-dot"></span> Online ▸</a>`
             : `<span class="badge badge-ok"><span class="pulse-dot"></span> Online</span>`;
 
         const unknown = id.make === 'Unknown' && !id.raw_idn;
