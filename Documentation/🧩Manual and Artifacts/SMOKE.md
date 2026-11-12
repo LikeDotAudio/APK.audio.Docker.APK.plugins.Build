@@ -4,7 +4,7 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 34/34 checks, since 2026-10-30 19:01 EDT
+**✅ PASS** — 38/38 checks, since 2026-11-12 00:15 EST
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -13,6 +13,7 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-AES67-Loopback` | ✅ | one-shot, exited 0 |
 | container | `Plugin-AES70` | ✅ | on-demand, parked (exited 143) — raised by the engine when asked |
 | container | `Plugin-APPLETV` | ✅ | running, healthy |
+| container | `Plugin-BLUETOOTH` | ✅ | running, healthy |
 | container | `Plugin-CHROMECAST` | ✅ | running, healthy |
 | container | `Plugin-DANTE` | ✅ | running, healthy |
 | container | `Plugin-DESKTOP_MONITOR` | ✅ | running, healthy |
@@ -23,8 +24,9 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-MILAN` | ✅ | running, healthy |
 | container | `Plugin-NDI` | ✅ | running, healthy |
 | container | `Plugin-NETBOX` | ✅ | running, healthy |
-| container | `Plugin-NETBOX-Sync` | ✅ | one-shot, exited 0 |
+| container | `Plugin-NETBOX-Sync` | ✅ | running |
 | container | `Plugin-NETGEAR` | ✅ | running, healthy |
+| container | `Plugin-NIC` | ✅ | running, healthy |
 | container | `Plugin-NMOS` | ✅ | running, healthy |
 | container | `Plugin-NMOS_CONTROL` | ✅ | running, healthy |
 | container | `Plugin-OSC` | ✅ | running, healthy |
@@ -35,13 +37,16 @@ Is `DISCOVERY.Engine` deployed? Written by `.apk.scripts/smoke.py` from the modu
 | container | `Plugin-RAVENNA` | ✅ | running, healthy |
 | container | `Plugin-SAP` | ✅ | running, healthy |
 | container | `Plugin-SERIAL_COM` | ✅ | running, healthy |
-| container | `Plugin-SNMP` | ✅ | running |
+| container | `Plugin-SNMP` | ✅ | running, healthy |
 | container | `Plugin-SOUNDCARD_IN` | ✅ | running, healthy |
 | container | `Plugin-SOUNDCARD_OUT` | ✅ | running, healthy |
 | container | `Plugin-SPACENAVIGATOR` | ✅ | running, healthy |
 | container | `Plugin-TRENDNET` | ✅ | running, healthy |
+| container | `Plugin-TRUNK_CASTER` | ✅ | running, healthy |
+| container | `Plugin-TRUNK_SIM` | ✅ | running, healthy |
 | container | `Plugin-VISA` | ✅ | running, healthy |
+| container | `Plugin-WIFI` | ✅ | running, healthy |
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/DISCOVERY.Engine`
 
-<!-- smoke:sig 3f865205054d since 2026-10-30 19:01 EDT -->
+<!-- smoke:sig dd58773721eb since 2026-11-12 00:15 EST -->
