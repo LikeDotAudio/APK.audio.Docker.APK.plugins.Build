@@ -158,14 +158,14 @@
         pop.innerHTML = `
             <div class="apk-deco-head">Decorate <b>${esc(key)}</b></div>
             <div class="apk-deco-quick">${QUICK.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')}</div>
-            <label>Emoji <input class="apk-deco-emoji" maxlength="16" value="${esc(cur.emoji || '')}" placeholder="any emoji"></label>
+            <label>Emoji <input class="apk-deco-emoji" value="${esc(cur.emoji || '')}" placeholder="any emoji"></label>
             <label>Note <textarea class="apk-deco-note" rows="3" maxlength="2000" placeholder="what it is, where it lives…">${esc(cur.note || '')}</textarea></label>
             <div class="apk-deco-actions">
               <button type="button" class="apk-deco-save">Save</button>
               ${items[key] ? '<button type="button" class="apk-deco-remove">Remove</button>' : ''}
               <button type="button" class="apk-deco-cancel">Cancel</button>
             </div>
-            <div class="apk-deco-hint">Same words, same emoji — everywhere. Shift+right-click: the browser's menu.</div>`;
+            <div class="apk-deco-hint">Same words, same emoji — everywhere. Words typed as the emoji become the note. Every save is logged: <a href="${esc(url)}/log?format=csv" target="_blank" rel="noopener">📜 history (CSV)</a>. Shift+right-click: the browser's menu.</div>`;
         document.body.appendChild(pop);
         const w = pop.offsetWidth, h = pop.offsetHeight;
         pop.style.left = `${Math.max(8, Math.min(x, window.innerWidth - w - 8))}px`;
