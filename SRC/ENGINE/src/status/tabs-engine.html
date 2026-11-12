@@ -1,0 +1,228 @@
+    <!-- Tab 2: What It Is Looking For -->
+    <div id="tab-looking-for" class="tab-content">
+      <div class="specs-grid">
+        <!-- Active Circling Spec -->
+        <div class="spec-card">
+          <h3><span>🔄</span> Active Subnet & ARP Circler</h3>
+          <div class="spec-row">
+            <span class="spec-label">Scan Interval</span>
+            <span class="spec-val" id="spec-interval">30 seconds</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Monitored Subnets</span>
+            <span class="spec-val" id="spec-subnets">Auto-detected /24 host subnets</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Candidate Feeds</span>
+            <span class="spec-val">/proc/net/arp cache + Subnet port sweeper</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Probed Ports</span>
+            <span class="spec-val">
+              <span class="badge badge-accent">5025 (SCPI)</span>
+              <span class="badge badge-purple">111 (VXI-11)</span>
+              <span class="badge badge-orange">80 (HTTP LXI)</span>
+            </span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Target Families</span>
+            <span class="spec-val">Oscilloscopes, Generators, DMMs, Power Supplies, Gateways</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Identification</span>
+            <span class="spec-val">Synchronous <code>*IDN?\n</code> query + LXI HTTP title match</span>
+          </div>
+        </div>
+
+        <!-- Passive Wire Listeners Spec -->
+        <div class="spec-card">
+          <h3><span>📻</span> Passive Multicast Wire Listeners</h3>
+          <div class="spec-row">
+            <span class="spec-label">PTP IEEE 1588</span>
+            <span class="spec-val">UDP 319 (Event), 320 (General)<br><small style="color:var(--ink-dim);">224.0.1.129, 224.0.0.107, 224.0.1.130-132</small></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">SAP / AES67</span>
+            <span class="spec-val">UDP 9875<br><small style="color:var(--ink-dim);">224.2.127.254 (Global), 239.255.255.255 (Local)</small></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">mDNS / DNS-SD</span>
+            <span class="spec-val">UDP 5353<br><small style="color:var(--ink-dim);">224.0.0.251 (mDNS Multicast)</small></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Auto-Trigger</span>
+            <span class="spec-val">Automatically starts plugin container on traffic</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Auto-Reap</span>
+            <span class="spec-val">Stops idle plugin container after 300s of quiet network</span>
+          </div>
+        </div>
+
+        <!-- Engine Environment -->
+        <div class="spec-card">
+          <h3><span>⚙️</span> Engine Supervisor Runtime</h3>
+          <div class="spec-row">
+            <span class="spec-label">MQTT Broker</span>
+            <span class="spec-val" id="spec-broker">127.0.0.1:1883</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">HTTP Status Port</span>
+            <span class="spec-val" id="spec-http-port">:8120</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Compose Manifest</span>
+            <span class="spec-val" id="spec-compose">docker-compose.yml</span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Engine Health</span>
+            <span class="spec-val"><span class="badge badge-ok">/tmp/apk-plugin.alive</span></span>
+          </div>
+          <div class="spec-row">
+            <span class="spec-label">Ecosystem Standard</span>
+            <span class="spec-val">PLAN-3318.01 Discovery Presence</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Target mDNS Services Table -->
+      <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Target mDNS / DNS-SD Service Types Actively Monitored</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-mdns-targets" data-apk-opts="{&quot;id&quot;: &quot;disc-mdns-targets&quot;, &quot;bodyId&quot;: &quot;mdns-targets-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Service Type</th>
+              <th>Mapped Plugin</th>
+              <th>Service Description</th>
+              <th>Action on Detection</th>
+            </tr>
+          </template><template data-apk-part="body"></template></div>
+      </div>
+
+      <!-- The fifth wire: what the engine reads back off the bus. -->
+      <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Read Back Off the Bus (Dante Controller)</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-bus-targets" data-apk-opts="{&quot;id&quot;: &quot;disc-bus-targets&quot;, &quot;bodyId&quot;: &quot;bus-targets-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Topic</th>
+              <th>Retained</th>
+              <th>Published By</th>
+              <th>What It Carries</th>
+            </tr>
+          </template><template data-apk-part="body"></template></div>
+      </div>
+    
+      <!-- Graveyard for Discovered VISA -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Discovered VISA)</span>
+          <span class="badge badge-dead" id="graveyard-count-visa">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-visa" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-visa&quot;, &quot;bodyId&quot;: &quot;graveyard-body-visa&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Discovered VISA -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Discovered VISA)</span>
+          <span class="badge badge-dead" id="graveyard-count-visa">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-visa" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-visa&quot;, &quot;bodyId&quot;: &quot;graveyard-body-visa&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Plugins — every one; the engine supervises some, compose starts the rest -->
+    <div id="tab-plugins" class="tab-content">
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-plugins&quot;, &quot;bodyId&quot;: &quot;plugins-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Service</th>
+              <th>Container Name</th>
+              <th>Status</th>
+              <th>Docker Says</th>
+              <th>Last Traffic Seen</th>
+              <th>Uptime / Inactivity</th>
+              <th>Deaths</th>
+              <th>Action</th>
+            </tr>
+          </template><template data-apk-part="body"></template></div>
+      </div>
+    
+      <!-- Graveyard for Supervised Plugins -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Supervised Plugins)</span>
+          <span class="badge badge-dead" id="graveyard-count-plugins">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-plugins&quot;, &quot;bodyId&quot;: &quot;graveyard-body-plugins&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Supervised Plugins -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Supervised Plugins)</span>
+          <span class="badge badge-dead" id="graveyard-count-plugins">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-plugins" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-plugins&quot;, &quot;bodyId&quot;: &quot;graveyard-body-plugins&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+

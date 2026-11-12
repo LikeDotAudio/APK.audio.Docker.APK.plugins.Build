@@ -1,0 +1,329 @@
+    <!-- Tab 4: mDNS Services -->
+    <div id="tab-mdns" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Everything announcing itself on 224.0.0.251:5353. Each row carries the plugin token the
+        service type maps to — that token is what launches a plugin container.
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">mDNS Discovered Services</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-mdns" data-apk-opts="{&quot;id&quot;: &quot;disc-mdns&quot;, &quot;bodyId&quot;: &quot;mdns-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Device / Service Name</th>
+              <th>Service Type</th>
+              <th>Plugin Token</th>
+              <th>Source IP</th>
+              <th>Last Seen</th>
+              <th>Liveness</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="6" class="empty-state">No mDNS service announcements captured yet.</td></tr>
+          </template></div>
+      </div>
+
+    
+      <!-- Graveyard for mDNS Services -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (mDNS Services)</span>
+          <span class="badge badge-dead" id="graveyard-count-mdns">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-mdns" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-mdns&quot;, &quot;bodyId&quot;: &quot;graveyard-body-mdns&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 5: PTP Clocks -->
+    <div id="tab-ptp" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        IEEE 1588 Sync, Follow_Up and Announce seen on 224.0.1.129:319/320. A clock identity is the
+        grandmaster's MAC widened to eight bytes; the domain separates one clock tree from another.
+      </p>
+      <h3 style="color: var(--ok); margin: 0 0 12px 0;">PTP Clocks Detected (IEEE 1588)</h3>
+          <div class="table-container">
+            <div class="apk-table-host" data-apk-table-host="disc-ptp" data-apk-opts="{&quot;id&quot;: &quot;disc-ptp&quot;, &quot;bodyId&quot;: &quot;ptp-table-body&quot;}"><template data-apk-part="head">
+                <tr>
+                  <th>Clock Identity</th>
+                  <th>Role</th>
+                  <th>Profile</th>
+                  <th>PTP Time</th>
+                  <th>Messages Heard</th>
+                  <th>Source IP</th>
+                  <th>Last Seen</th>
+                  <th>Liveness</th>
+                </tr>
+              </template><template data-apk-part="body">
+                <tr><td colspan="8" class="empty-state">No PTP packets captured yet.</td></tr>
+              </template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 6px 0;">Clocks the Streams Name (from SDP — not heard here)</h3>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Each RAVENNA / AES67 stream's SDP says which grandmaster and domain it is locked to (<code>a=ts-refclk</code>).
+        <span id="ptp-diagnosis"></span>
+      </p>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-ptp-sdp" data-apk-opts="{&quot;id&quot;: &quot;disc-ptp-sdp&quot;, &quot;bodyId&quot;: &quot;ptp-sdp-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Grandmaster</th>
+              <th>Domain</th>
+              <th>Profile</th>
+              <th>Streams Locked To It</th>
+              <th>Heard Here?</th>
+              <th>Last Described</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="6" class="empty-state">No stream has named a clock yet.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for PTP Clocks -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (PTP Clocks)</span>
+          <span class="badge badge-dead" id="graveyard-count-ptp">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ptp" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ptp&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ptp&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for PTP Clocks -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (PTP Clocks)</span>
+          <span class="badge badge-dead" id="graveyard-count-ptp">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ptp" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ptp&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ptp&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- The PTP time breakdown, opened by clicking a clock's counter. -->
+    <div id="ptp-time-overlay" class="ptp-ov" hidden>
+      <div class="ptp-ov-card" role="dialog" aria-label="PTP time">
+        <div class="ptp-ov-head"><b>PTP Time</b><button class="ptp-ov-close" aria-label="Close">✕</button></div>
+        <div class="ptp-ov-body"></div>
+      </div>
+    </div>
+
+    <!-- Tab 6: SAP Sessions -->
+    <div id="tab-sap" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Session announcements on 239.255.255.255:9875. The SDP body is what a receiver needs to join
+        the stream — the preview is its first line.
+      </p>
+      <h3 style="color: var(--orange); margin: 0 0 12px 0;">SAP Sessions Detected (AES67 / Ravenna)</h3>
+          <div class="table-container">
+            <div class="apk-table-host" data-apk-table-host="disc-sap" data-apk-opts="{&quot;id&quot;: &quot;disc-sap&quot;, &quot;bodyId&quot;: &quot;sap-table-body&quot;}"><template data-apk-part="head">
+                <tr>
+                  <th>Session Name</th>
+                  <th>Source IP</th>
+                  <th>SDP Preview</th>
+                  <th>Last Seen</th>
+                  <th>Liveness</th>
+                </tr>
+              </template><template data-apk-part="body">
+                <tr><td colspan="5" class="empty-state">No SAP multicast sessions captured yet.</td></tr>
+              </template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 6px 0;">Sessions Known From Their SDP (RTSP — not announced here)</h3>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        The same session descriptions SAP would carry, fetched by Plugin-RAVENNA over RTSP from each node.
+        <span id="sap-diagnosis"></span>
+      </p>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-sap-sdp" data-apk-opts="{&quot;id&quot;: &quot;disc-sap-sdp&quot;, &quot;bodyId&quot;: &quot;sap-sdp-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Session</th>
+              <th>Device</th>
+              <th>Format</th>
+              <th>Destination</th>
+              <th>Clock</th>
+              <th>Via</th>
+              <th>Status</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="7" class="empty-state">No session description read yet.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for SAP Sessions -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (SAP Sessions)</span>
+          <span class="badge badge-dead" id="graveyard-count-sap">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-sap" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-sap&quot;, &quot;bodyId&quot;: &quot;graveyard-body-sap&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for SAP Sessions -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (SAP Sessions)</span>
+          <span class="badge badge-dead" id="graveyard-count-sap">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-sap" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-sap&quot;, &quot;bodyId&quot;: &quot;graveyard-body-sap&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: RAVENNA (read back off the bus) -->
+    <div id="tab-ravenna" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        What the RAVENNA browser (<code>apk-ravenna</code>, container <code>Plugin-RAVENNA</code>) found: nodes
+        announcing <code>_ravenna._tcp</code> / <code>_rtsp._tcp</code> on mDNS, and each stream's SDP read with an
+        RTSP DESCRIBE — each node's streams as its record at <code>APK.audio/Discovery/ravenna/…/record</code>,
+        alive while the plugin's proof at <code>…/verified</code> is inside its window and the plugin pulses.
+        <span id="ravenna-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">RAVENNA Streams</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-ravenna-streams" data-apk-opts="{&quot;id&quot;: &quot;disc-ravenna-streams&quot;, &quot;bodyId&quot;: &quot;ravenna-streams-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Device</th>
+              <th>Stream</th>
+              <th>Format</th>
+              <th>Destination</th>
+              <th>Packet Time</th>
+              <th>Clock</th>
+              <th>Direction</th>
+              <th>Status</th>
+              <th>Last Said</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="9" class="empty-state">Plugin-RAVENNA has not described any stream yet.</td></tr>
+          </template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">RAVENNA Devices (presence)</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-ravenna-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-ravenna-devices&quot;, &quot;bodyId&quot;: &quot;ravenna-devices-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Device</th>
+              <th>Status</th>
+              <th>Last Online</th>
+              <th>Last Offline</th>
+              <th>Discovered</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="5" class="empty-state">No RAVENNA device has been seen.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for RAVENNA -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (RAVENNA)</span>
+          <span class="badge badge-dead" id="graveyard-count-ravenna">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ravenna" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ravenna&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ravenna&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for RAVENNA -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (RAVENNA)</span>
+          <span class="badge badge-dead" id="graveyard-count-ravenna">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ravenna" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ravenna&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ravenna&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+

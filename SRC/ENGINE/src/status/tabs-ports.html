@@ -1,0 +1,255 @@
+    <!-- Tab: Ping (read back off the bus) -->
+    <div id="tab-ping" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Every address that answered one ICMP echo from Plugin-PING — nothing else is asked. Swept once a minute:
+        each subnet this host sits on, plus every ARP neighbour. The MAC is read from the ARP table the echo
+        filled; the name is reverse DNS. A host silent for two sweeps drops off.
+      </p>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-ping" data-apk-opts="{&quot;id&quot;: &quot;disc-ping&quot;, &quot;bodyId&quot;: &quot;ping-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Status</th>
+              <th>Address</th>
+              <th>Hostname</th>
+              <th>MAC</th>
+              <th>Vendor</th>
+              <th>Round Trip</th>
+              <th>First Answered</th>
+              <th>Last Heard</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="8" class="empty-state">Nothing has answered a ping yet — is Plugin-PING running?</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for Ping -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Ping)</span>
+          <span class="badge badge-dead" id="graveyard-count-ping">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ping" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ping&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ping&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Ping -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Ping)</span>
+          <span class="badge badge-dead" id="graveyard-count-ping">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ping" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ping&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ping&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Serial (this machine's sysfs) -->
+    <div id="tab-serial" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine's own serial ports and USB bus, read from <code>/sys</code> every few seconds — no port is
+        ever opened (opening one raises DTR, which resets half the boards on a bench). A port present raises
+        <code>Plugin-SERIAL_COM</code>; unplugging the last one executes it. Unplugged things go to the Graveyard.
+        <span id="serial-scan-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Serial Ports</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-serial-ports" data-apk-opts="{&quot;id&quot;: &quot;disc-serial-ports&quot;, &quot;bodyId&quot;: &quot;serial-ports-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Port</th>
+              <th>Kind</th>
+              <th>Driver</th>
+              <th>Device</th>
+              <th>VID:PID</th>
+              <th>Serial No.</th>
+              <th>USB Socket</th>
+              <th>Stable Name (by-id)</th>
+              <th>Plugged</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="9" class="empty-state">No serial ports on this machine.</td></tr>
+          </template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">USB Devices <small id="serial-usb-hub-toggle-wrap" style="font-weight: normal; font-size: 12px; color: var(--ink-dim);">
+        <label><input type="checkbox" id="serial-show-hubs" onchange="renderSerial(currentData && currentData.serial)"> show hubs &amp; root hubs</label></small></h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-serial-usb" data-apk-opts="{&quot;id&quot;: &quot;disc-serial-usb&quot;, &quot;bodyId&quot;: &quot;serial-usb-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Socket</th>
+              <th>Device</th>
+              <th>Class</th>
+              <th>VID:PID</th>
+              <th>Serial No.</th>
+              <th>Speed</th>
+              <th>Drivers</th>
+              <th>Serial Ports</th>
+              <th>Plugged</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="9" class="empty-state">No USB devices read yet.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for Serial -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Serial)</span>
+          <span class="badge badge-dead" id="graveyard-count-serial">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-serial" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-serial&quot;, &quot;bodyId&quot;: &quot;graveyard-body-serial&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Serial -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Serial)</span>
+          <span class="badge badge-dead" id="graveyard-count-serial">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-serial" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-serial&quot;, &quot;bodyId&quot;: &quot;graveyard-body-serial&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: MIDI (read back off the bus) -->
+    <div id="tab-midi" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        What the MIDI bridge (<code>apk-midi</code>, container <code>Plugin-MIDI</code>) has attached on this
+        machine's ALSA sequencer, as each port's record at <code>APK.audio/Discovery/midi/…/record</code>, with each
+        port's presence document from <code>APK.audio/Discovery/midi/…</code>. <em>Midi Through</em> is the
+        kernel's loopback and is always there; it is not a device.
+        <span id="midi-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">MIDI Ports</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-midi-ports" data-apk-opts="{&quot;id&quot;: &quot;disc-midi-ports&quot;, &quot;bodyId&quot;: &quot;midi-ports-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Port</th>
+              <th>Direction</th>
+              <th>Status</th>
+              <th>Last Online</th>
+              <th>Discovered</th>
+              <th>Bus Index</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="6" class="empty-state">Plugin-MIDI has not described any port yet.</td></tr>
+          </template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Departed Ports</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-midi-departed" data-apk-opts="{&quot;id&quot;: &quot;disc-midi-departed&quot;, &quot;bodyId&quot;: &quot;midi-departed-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Presence Topic</th>
+              <th>Last Online</th>
+              <th>Last Offline</th>
+              <th>Discovered</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="4" class="empty-state">No MIDI port has left.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for MIDI -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (MIDI)</span>
+          <span class="badge badge-dead" id="graveyard-count-midi">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-midi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-midi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-midi&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for MIDI -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (MIDI)</span>
+          <span class="badge badge-dead" id="graveyard-count-midi">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-midi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-midi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-midi&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+

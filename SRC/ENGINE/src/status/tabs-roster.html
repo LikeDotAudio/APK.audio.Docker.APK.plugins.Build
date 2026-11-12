@@ -1,0 +1,370 @@
+    <!-- Tab 1: Discovered Devices -->
+    <div id="tab-devices" class="tab-content active">
+      <div class="filter-bar">
+        <input type="text" id="device-search" class="search-input" placeholder="Search make, model, IP, serial, resource..." oninput="renderDevices()">
+        <div class="filter-pills">
+          <button class="filter-pill active" onclick="setProtocolFilter('all', this)">All Protocols</button>
+          
+          <button class="filter-pill" onclick="setProtocolFilter('online', this)">Online Only</button>
+        </div>
+      </div>
+
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-devices&quot;, &quot;bodyId&quot;: &quot;devices-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th style="width: 50px;">Status</th>
+              <th>Device</th>
+              <th>Address</th>
+              <th>MAC</th>
+              <th>Vendor</th>
+              <th>Services</th>
+              <th>Last Seen</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr>
+              <td colspan="7">
+                <div class="empty-state">
+                  <div class="empty-state-icon">🔍</div>
+                  <div>Scanning local subnet and ARP table for SCPI & LXI devices...</div>
+                </div>
+              </td>
+            </tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for Discovered Devices -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Discovered Devices)</span>
+          <span class="badge badge-dead" id="graveyard-count-devices">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-devices&quot;, &quot;bodyId&quot;: &quot;graveyard-body-devices&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Discovered Devices -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Discovered Devices)</span>
+          <span class="badge badge-dead" id="graveyard-count-devices">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-devices" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-devices&quot;, &quot;bodyId&quot;: &quot;graveyard-body-devices&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: IP Addresses — every address any wire heard, and whose it is -->
+    <div id="tab-ips" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Every address any wire heard something from, and the device it belongs to. One device can hold
+        several (a Dante card and its host, a box that moved); an address is <em>current</em> only while
+        something verified it inside its TTL. Click any row's device for its card.
+      </p>
+      <div class="filter-bar">
+        <input type="text" id="ip-search" class="search-input" placeholder="Filter by address, device, MAC, vendor..." oninput="renderIps()">
+      </div>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-ips" data-apk-opts="{&quot;id&quot;: &quot;disc-ips&quot;, &quot;bodyId&quot;: &quot;ips-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Status</th>
+              <th>Address</th>
+              <th>Device</th>
+              <th>MAC</th>
+              <th>Vendor</th>
+              <th>Hostname</th>
+              <th>Heard On</th>
+              <th>Last Seen</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="8" class="empty-state">No addresses heard yet.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for IP Addresses -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (IP Addresses)</span>
+          <span class="badge badge-dead" id="graveyard-count-ips">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-ips" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-ips&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ips&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for IP Addresses -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (IP Addresses)</span>
+          <span class="badge badge-dead" id="graveyard-count-ips">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-ips" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-ips&quot;, &quot;bodyId&quot;: &quot;graveyard-body-ips&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: MAC Addresses — the one identity that does not move -->
+    <div id="tab-macs" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Every MAC this engine established — from ARP, a PTP clock's EUI-64, the Dante controller or an
+        instrument stamped at verification. The MAC is the device's identity; the addresses beside it are
+        only where it is.
+      </p>
+      <div class="filter-bar">
+        <input type="text" id="mac-search" class="search-input" placeholder="Filter by MAC, device, address, vendor..." oninput="renderMacs()">
+      </div>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-macs" data-apk-opts="{&quot;id&quot;: &quot;disc-macs&quot;, &quot;bodyId&quot;: &quot;macs-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Status</th>
+              <th>MAC</th>
+              <th>Device</th>
+              <th>Vendor</th>
+              <th>Addresses</th>
+              <th>Services</th>
+              <th>Last Seen</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="7" class="empty-state">No MAC established yet.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for MAC Addresses -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (MAC Addresses)</span>
+          <span class="badge badge-dead" id="graveyard-count-macs">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-macs" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-macs&quot;, &quot;bodyId&quot;: &quot;graveyard-body-macs&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for MAC Addresses -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (MAC Addresses)</span>
+          <span class="badge badge-dead" id="graveyard-count-macs">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-macs" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-macs&quot;, &quot;bodyId&quot;: &quot;graveyard-body-macs&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Vendors — who made what is on this network -->
+    <div id="tab-vendors" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Devices grouped by maker: the MAC's OUI where Plugin-PING looked it up, otherwise what the Dante
+        controller or <code>*IDN?</code> said the manufacturer is. A randomised (locally administered) MAC
+        has no vendor and is listed as unknown.
+      </p>
+      <div class="filter-bar">
+        <input type="text" id="vendor-search" class="search-input" placeholder="Filter by vendor, device, address..." oninput="renderVendors()">
+      </div>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-vendors" data-apk-opts="{&quot;id&quot;: &quot;disc-vendors&quot;, &quot;bodyId&quot;: &quot;vendors-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Vendor</th>
+              <th>Devices</th>
+              <th>Online</th>
+              <th>Which</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="4" class="empty-state">No vendors known yet.</td></tr>
+          </template></div>
+      </div>
+    
+      <!-- Graveyard for Vendors -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Vendors)</span>
+          <span class="badge badge-dead" id="graveyard-count-vendors">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-vendors" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-vendors&quot;, &quot;bodyId&quot;: &quot;graveyard-body-vendors&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Vendors -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Vendors)</span>
+          <span class="badge badge-dead" id="graveyard-count-vendors">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-vendors" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-vendors&quot;, &quot;bodyId&quot;: &quot;graveyard-body-vendors&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Discovered VISA — the instruments, and only the instruments -->
+    <div id="tab-visa" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        Everything that answered <code>*IDN?</code>. Found four ways, and the resource string says
+        which: <code>::SOCKET</code> is raw SCPI on 5025, a bare <code>::INSTR</code> is VXI-11 on the
+        instrument's own LAN port, and <code>::gpib7,N::INSTR</code> is an instrument on the GPIB bus
+        of a LAN/GPIB gateway — it has no address of its own and is reached through the gateway's.
+        <code>ASRL/dev/…::INSTR</code> is a serial port on this machine, asked by the VISA agent at
+        its declared line settings and read here off the bus.
+      </p>
+      <!-- DECLARED — ABOVE WHAT IS DISCOVERED (owner, 2026-11-05: "instead of
+           discovery … this is a section that is DECLARED"). The Rosetta Stone
+           override, INSTRUMENTS/_komand/declared.json: what a person says is at
+           a place, for an instrument that cannot say so itself. Each with what
+           the scanner sees there now. Written by Declare… and OK, got it. -->
+      <div class="declared-section" id="declared-section">
+        <h3><span>📜 Declared</span><span class="badge badge-dying" id="declared-count">0</span></h3>
+        <p class="declared-why" id="declared-why">A person's word, hard-written in
+          <code>INSTRUMENTS/_komand/declared.json</code> — for an instrument that cannot identify itself.
+          A declared instrument that does not answer is shown as declared, never as verified; one that
+          answers as another model is believed, and the declaration is flagged.</p>
+        <div id="declared-problem"></div>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-declared" data-apk-opts="{&quot;id&quot;: &quot;disc-declared&quot;, &quot;bodyId&quot;: &quot;declared-table-body&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>Now</th>
+                <th>Declared As</th>
+                <th>Locator</th>
+                <th>Tag</th>
+                <th>Declared By</th>
+                <th>Confirmed</th>
+                <th>Note</th>
+                <th>Last Proof</th>
+                <th></th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="9" class="empty-state">Nothing is declared.</td></tr>
+            </template></div>
+        </div>
+      </div>
+      <h3 class="discovered-heading">🔎 Discovered</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-visa" data-apk-opts="{&quot;id&quot;: &quot;disc-visa&quot;, &quot;bodyId&quot;: &quot;visa-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Status</th>
+              <th>Make &amp; Model</th>
+              <th>Family</th>
+              <th>Transport</th>
+              <th>VISA Resource String</th>
+              <th>Serial</th>
+              <th>Firmware</th>
+              <th>Raw *IDN?</th>
+              <th>Also Heard On</th>
+              <th title="Of the queries the Nabber asked THIS unit alone (CAPTURE.Recorder nab_known, read through the OS API): how many it answered — qualified — against how many it refused or never got through">Qualified</th>
+              <th>Last Seen</th>
+              <th title="This instrument's specification, live status and a plain GUI to drive it — served by the OS API">Links</th>
+              <th title="Ask this instrument *IDN? again, now">Refresh</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="13" class="empty-state">No instrument has answered *IDN? yet.</td></tr>
+          </template></div>
+      </div>
+    </div>
+

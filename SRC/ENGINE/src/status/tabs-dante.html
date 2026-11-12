@@ -1,0 +1,99 @@
+    <!-- Tab: Dante (read back off the bus) -->
+    <div id="tab-dante" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        What the Dante controller (<code>apkaudio-dante</code>, container <code>Plugin-DANTE</code>)
+        has published on <code>APK.audio/System/Protocols/dante/…</code>. A device is live while the
+        controller holds it online and something — the controller, a <code>dante</code> mDNS
+        announcement or a PTP packet from its address — has vouched for it inside the Dante TTL.
+        <span id="dante-controller-line"></span>
+      </p>
+      <h3 style="color: var(--purple); margin: 0 0 12px 0;">Dante Devices</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-dante" data-apk-opts="{&quot;id&quot;: &quot;disc-dante&quot;, &quot;bodyId&quot;: &quot;dante-table-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Device</th>
+              <th>Make / Model</th>
+              <th>Address</th>
+              <th>Channels (tx / rx)</th>
+              <th>Sample Rate</th>
+              <th>Clock</th>
+              <th>Subscriptions</th>
+              <th>Flows</th>
+              <th>Last Evidence</th>
+              <th>Liveness</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="10" class="empty-state">The Dante controller has not described any device yet.</td></tr>
+          </template></div>
+      </div>
+
+      <h3 style="color: var(--accent); margin: 24px 0 12px 0;">Flows <small id="dante-flows-summary" style="color: var(--ink-dim); font-weight: 400;"></small></h3>
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        A flow is one audio stream on the wire, carrying some of a device's channels. <span class="badge badge-ok">REPORTED</span>
+        rows are the flows the device listed itself. Modern devices list their receive flows without the channels in
+        them, so <span class="badge badge-orange">INFERRED</span> rows group a receiver's subscriptions by transmitter
+        instead — that is the routing, not a stream the device vouched for. Click a flow for its channels.
+        Also retained at <code>APK.audio/Discovery/dante/_flow/{device}/…</code>.
+      </p>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-dante-flows" data-apk-opts="{&quot;id&quot;: &quot;disc-dante-flows&quot;, &quot;bodyId&quot;: &quot;dante-flows-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Device</th>
+              <th>Dir</th>
+              <th>Flow</th>
+              <th>Cast</th>
+              <th>Address</th>
+              <th>Format</th>
+              <th>Peer</th>
+              <th>Channels</th>
+              <th>Origin</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="9" class="empty-state">No Dante flows reported or inferred.</td></tr>
+          </template></div>
+      </div>
+
+      <h3 style="color: var(--accent); margin: 24px 0 12px 0;">Routing Matrix <small id="dante-routing-source" style="color: var(--ink-dim); font-weight: 400;"></small></h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-dante-routing" data-apk-opts="{&quot;id&quot;: &quot;disc-dante-routing&quot;, &quot;bodyId&quot;: &quot;dante-routing-body&quot;}"><template data-apk-part="head">
+            <tr>
+              <th>Receive Channel</th>
+              <th></th>
+              <th>Transmit Channel @ Device</th>
+              <th>Status</th>
+            </tr>
+          </template><template data-apk-part="body">
+            <tr><td colspan="4" class="empty-state">No Dante subscriptions reported.</td></tr>
+          </template></div>
+      </div>
+
+      <h3 style="color: var(--ink); margin: 24px 0 12px 0;">Controller Events</h3>
+      <div class="table-container" id="dante-events-container">
+        <div class="empty-state">No controller events yet.</div>
+      </div>
+    
+      <!-- Graveyard for Dante -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Dante)</span>
+          <span class="badge badge-dead" id="graveyard-count-dante">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-dante" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-dante&quot;, &quot;bodyId&quot;: &quot;graveyard-body-dante&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+

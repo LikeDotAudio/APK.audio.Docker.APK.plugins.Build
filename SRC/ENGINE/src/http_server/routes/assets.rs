@@ -16,13 +16,28 @@ use super::super::response::Response;
 const JS: &str = "application/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
-const ASSETS: &[(&str, &str, &str)] = &[
+pub(in crate::http_server) const ASSETS: &[(&str, &str, &str)] = &[
     ("/cad-wifi-heatmap.js", JS, include_str!("../../cad-wifi-heatmap.js")),
     ("/vendor/apk-table/apk-table.js", JS, include_str!("../../vendor/apk-table/apk-table.js")),
     ("/vendor/apk-decorate/apk-decorate.js", JS, include_str!("../../vendor/apk-decorate/apk-decorate.js")),
     ("/vendor/apk-icon-size/apk-icon-size.js", JS, include_str!("../../vendor/apk-icon-size/apk-icon-size.js")),
     ("/vendor/apk-table/apk-table.css", CSS, include_str!("../../vendor/apk-table/apk-table.css")),
     ("/vendor/apk-contracts/apk-tokens.css", CSS, include_str!("../../vendor/apk-contracts/apk-tokens.css")),
+    // The page's own stylesheet and script, cut out of status.html (ROAD-3748),
+    // in the order the page links them.
+    ("/status.css", CSS, include_str!("../../status.css")),
+    ("/status/panels.css", CSS, include_str!("../../status/panels.css")),
+    ("/status/state.js", JS, include_str!("../../status/state.js")),
+    ("/status/fetch.js", JS, include_str!("../../status/fetch.js")),
+    ("/status/roster.js", JS, include_str!("../../status/roster.js")),
+    ("/status/instruments.js", JS, include_str!("../../status/instruments.js")),
+    ("/status/plugins.js", JS, include_str!("../../status/plugins.js")),
+    ("/status/sort.js", JS, include_str!("../../status/sort.js")),
+    ("/status/wires.js", JS, include_str!("../../status/wires.js")),
+    ("/status/hardware.js", JS, include_str!("../../status/hardware.js")),
+    ("/status/icons.js", JS, include_str!("../../status/icons.js")),
+    ("/status/tiles.js", JS, include_str!("../../status/tiles.js")),
+    ("/status/boot.js", JS, include_str!("../../status/boot.js")),
 ];
 
 pub(in crate::http_server) fn find(path: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {

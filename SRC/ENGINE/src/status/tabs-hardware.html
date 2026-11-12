@@ -1,0 +1,314 @@
+    <!-- Tab: nic (each thing's Discovery/…/record, discovery_bus.rs) -->
+    <div id="tab-nic" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine&#39;s network cards as <code>apk-nic</code> (container <code>Plugin-NIC</code>) reports them, each as its record at <code>APK.audio/Discovery/{nic_interface,nic,lldp}/…/record</code>: every interface with its MAC, IPs and link (counters are on the plugin's own panel); every neighbour it has an ARP/NDP entry for (its ARP state is on the plugin's panel); and the switch port at the far end of each cable, from LLDP/CDP. A row leaves when the plugin withdraws it or stops proving it.
+        <span id="nic-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Interfaces</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-nic-interfaces" data-apk-opts="{&quot;id&quot;: &quot;disc-nic-interfaces&quot;, &quot;headId&quot;: &quot;nic-interfaces-head&quot;, &quot;bodyId&quot;: &quot;nic-interfaces-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Connected Neighbours</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-nic-neighbors" data-apk-opts="{&quot;id&quot;: &quot;disc-nic-neighbors&quot;, &quot;headId&quot;: &quot;nic-neighbors-head&quot;, &quot;bodyId&quot;: &quot;nic-neighbors-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Link Partners (LLDP / CDP)</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-nic-partners" data-apk-opts="{&quot;id&quot;: &quot;disc-nic-partners&quot;, &quot;headId&quot;: &quot;nic-partners-head&quot;, &quot;bodyId&quot;: &quot;nic-partners-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+    
+      <!-- Graveyard for Network -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Network)</span>
+          <span class="badge badge-dead" id="graveyard-count-nic">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-nic" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-nic&quot;, &quot;bodyId&quot;: &quot;graveyard-body-nic&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Graveyard for Network -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Network)</span>
+          <span class="badge badge-dead" id="graveyard-count-nic">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-nic" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-nic&quot;, &quot;bodyId&quot;: &quot;graveyard-body-nic&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: wifi (each thing's Discovery/…/record, discovery_bus.rs) -->
+    <div id="tab-wifi" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine&#39;s Wi-Fi radios and every access point they hear, as <code>apk-wifi</code> (container <code>Plugin-WIFI</code>) reports them from nl80211, each as its record at <code>APK.audio/Discovery/wifi/…/record</code> (signal is on the plugin's own panel).
+        <span id="wifi-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Radios</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-wifi-radios" data-apk-opts="{&quot;id&quot;: &quot;disc-wifi-radios&quot;, &quot;headId&quot;: &quot;wifi-radios-head&quot;, &quot;bodyId&quot;: &quot;wifi-radios-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Networks Heard</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-wifi-networks" data-apk-opts="{&quot;id&quot;: &quot;disc-wifi-networks&quot;, &quot;headId&quot;: &quot;wifi-networks-head&quot;, &quot;bodyId&quot;: &quot;wifi-networks-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+
+      <!-- Shortcut to Dedicated Maps Tab -->
+      <div style="margin-top: 20px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <strong style="color: var(--accent); font-size: 13px;">🗺️ Wi-Fi &amp; Bluetooth Maps</strong>
+          <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, RF power propagation heatmap, and device positioning are now in their own tab.</div>
+        </div>
+        <button class="btn btn-accent" onclick="switchTab('tab-maps', 'wifi')">Open Wi-Fi Map ➔</button>
+      </div>
+    
+      <!-- Graveyard for Wi-Fi -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Wi-Fi)</span>
+          <span class="badge badge-dead" id="graveyard-count-wifi">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-wifi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-wifi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-wifi&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Shortcut to Dedicated Maps Tab -->
+      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <strong style="color: var(--accent); font-size: 13px;">🗺️ Wi-Fi &amp; Bluetooth Maps</strong>
+          <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, RF power propagation heatmap, and device positioning are now in their own tab.</div>
+        </div>
+        <button class="btn btn-accent" onclick="switchTab('tab-maps', 'wifi')">Open Wi-Fi Map ➔</button>
+      </div>
+
+      <!-- Graveyard for Wi-Fi -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Wi-Fi)</span>
+          <span class="badge badge-dead" id="graveyard-count-wifi">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-wifi" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-wifi&quot;, &quot;bodyId&quot;: &quot;graveyard-body-wifi&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: bluetooth (each thing's Discovery/…/record, discovery_bus.rs) -->
+    <div id="tab-bluetooth" class="tab-content">
+      <p style="color: var(--ink-dim); margin: 0 0 12px 0; font-size: 13px;">
+        This machine&#39;s Bluetooth controllers and the devices they hear, as <code>apk-bluetooth</code> (container <code>Plugin-BLUETOOTH</code>) reports them from the kernel and BlueZ, each as its record at <code>APK.audio/Discovery/bluetooth/…/record</code> (RSSI and the raw manufacturer data are on the plugin's own panel; Company is the Bluetooth SIG registry's name, with its company id; Services are the 16-bit UUIDs it advertises, named from the SIG's lists). A peer is shown only while it is actually heard.
+        <span id="bluetooth-plugin-line"></span>
+      </p>
+      <h3 style="color: var(--accent); margin: 0 0 12px 0;">Controllers</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-bluetooth-controllers" data-apk-opts="{&quot;id&quot;: &quot;disc-bluetooth-controllers&quot;, &quot;headId&quot;: &quot;bluetooth-controllers-head&quot;, &quot;bodyId&quot;: &quot;bluetooth-controllers-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+      <h3 style="color: var(--purple); margin: 18px 0 12px 0;">Devices Heard</h3>
+      <div class="table-container">
+        <div class="apk-table-host" data-apk-table-host="disc-bluetooth-peers" data-apk-opts="{&quot;id&quot;: &quot;disc-bluetooth-peers&quot;, &quot;headId&quot;: &quot;bluetooth-peers-head&quot;, &quot;bodyId&quot;: &quot;bluetooth-peers-body&quot;}"><template data-apk-part="head"></template><template data-apk-part="body"><tr><td class="empty-state">Nothing heard yet.</td></tr></template></div>
+      </div>
+    
+      <!-- Shortcut to Dedicated Maps Tab -->
+      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <strong style="color: var(--accent); font-size: 13px;">🗺️ Bluetooth &amp; Wi-Fi Maps</strong>
+          <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, Bluetooth device proximity, and physical room placement are available in the Maps tab.</div>
+        </div>
+        <button class="btn btn-accent" onclick="switchTab('tab-maps', 'bluetooth')">Open Bluetooth Map ➔</button>
+      </div>
+
+      <!-- Graveyard for Bluetooth -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Bluetooth)</span>
+          <span class="badge badge-dead" id="graveyard-count-bluetooth">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-bluetooth" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-bluetooth&quot;, &quot;bodyId&quot;: &quot;graveyard-body-bluetooth&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: maps (Wi-Fi & Bluetooth CAD Room Placement & RF Signal Maps) -->
+    <div id="tab-maps" class="tab-content">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+        <div>
+          <h2 style="margin: 0 0 6px 0; color: var(--accent); font-size: 18px; display: flex; align-items: center; gap: 8px;">
+            <span>🗺️ Wi-Fi &amp; Bluetooth CAD Placement &amp; RF Maps</span>
+          </h2>
+          <p style="color: var(--ink-dim); margin: 0; font-size: 13px;">
+            Physical space mapping of wireless devices across CAD room geometry. Wi-Fi RF power heatmap propagation and Bluetooth device proximity tracking.
+          </p>
+        </div>
+      </div>
+
+      <!-- Wi-Fi RF Power Heatmap & CAD Room Placement Studio -->
+      <div id="wifi-cad-heatmap-section"></div>
+
+      <!-- Graveyard for Maps / Wireless -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Maps / Wireless RF)</span>
+          <span class="badge badge-dead" id="graveyard-count-maps">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-maps" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-maps&quot;, &quot;bodyId&quot;: &quot;graveyard-body-maps&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    
+      <!-- Shortcut to Dedicated Maps Tab -->
+      <div style="margin-top: 20px; margin-bottom: 24px; padding: 14px 18px; background: rgba(var(--apk-accent-rgb), 0.05); border: 1px solid rgba(var(--apk-accent-rgb), 0.2); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <strong style="color: var(--accent); font-size: 13px;">🗺️ Bluetooth &amp; Wi-Fi Maps</strong>
+          <div style="color: var(--ink-dim); font-size: 12px; margin-top: 2px;">CAD floor plan, Bluetooth device proximity, and physical room placement are available in the Maps tab.</div>
+        </div>
+        <button class="btn btn-accent" onclick="switchTab('tab-maps', 'bluetooth')">Open Bluetooth Map ➔</button>
+      </div>
+
+      <!-- Graveyard for Bluetooth -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Bluetooth)</span>
+          <span class="badge badge-dead" id="graveyard-count-bluetooth">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-bluetooth" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-bluetooth&quot;, &quot;bodyId&quot;: &quot;graveyard-body-bluetooth&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: maps (Wi-Fi & Bluetooth CAD Room Placement & RF Signal Maps) -->
+    <div id="tab-maps" class="tab-content">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+        <div>
+          <h2 style="margin: 0 0 6px 0; color: var(--accent); font-size: 18px; display: flex; align-items: center; gap: 8px;">
+            <span>🗺️ Wi-Fi &amp; Bluetooth CAD Placement &amp; RF Maps</span>
+          </h2>
+          <p style="color: var(--ink-dim); margin: 0; font-size: 13px;">
+            Physical space mapping of wireless devices across CAD room geometry. Wi-Fi RF power heatmap propagation and Bluetooth device proximity tracking.
+          </p>
+        </div>
+      </div>
+
+      <!-- Wi-Fi RF Power Heatmap & CAD Room Placement Studio -->
+      <div id="wifi-cad-heatmap-section"></div>
+
+      <!-- Graveyard for Maps / Wireless -->
+      <div class="tab-graveyard-section" style="margin-top: 24px;">
+        <h3 style="color: var(--bad); margin: 0 0 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+          <span>💀 Graveyard (Maps / Wireless RF)</span>
+          <span class="badge badge-dead" id="graveyard-count-maps">0</span>
+        </h3>
+        <div class="table-container">
+          <div class="apk-table-host" data-apk-table-host="disc-graveyard-body-maps" data-apk-opts="{&quot;id&quot;: &quot;disc-graveyard-body-maps&quot;, &quot;bodyId&quot;: &quot;graveyard-body-maps&quot;}"><template data-apk-part="head">
+              <tr>
+                <th>What Died</th>
+                <th>Kind</th>
+                <th>Protocol</th>
+                <th>Address</th>
+                <th>Silent For</th>
+                <th>Died</th>
+                <th>Cause / Consequence</th>
+                <th>Resurrect</th>
+              </tr>
+            </template><template data-apk-part="body">
+              <tr><td colspan="8" class="empty-state">Nothing has died in this section.</td></tr>
+            </template></div>
+        </div>
+      </div>
+    </div>
+
