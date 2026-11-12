@@ -17,6 +17,10 @@ const JS: &str = "application/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 pub(in crate::http_server) const ASSETS: &[(&str, &str, &str)] = &[
+    // The heatmap is four files (ROAD-3761), in the order the page links them.
+    ("/cad-wifi-heatmap-bluetooth.js", JS, include_str!("../../cad-wifi-heatmap-bluetooth.js")),
+    ("/cad-wifi-heatmap-geojson.js", JS, include_str!("../../cad-wifi-heatmap-geojson.js")),
+    ("/cad-wifi-heatmap-rf.js", JS, include_str!("../../cad-wifi-heatmap-rf.js")),
     ("/cad-wifi-heatmap.js", JS, include_str!("../../cad-wifi-heatmap.js")),
     ("/vendor/apk-table/apk-table.js", JS, include_str!("../../vendor/apk-table/apk-table.js")),
     ("/vendor/apk-decorate/apk-decorate.js", JS, include_str!("../../vendor/apk-decorate/apk-decorate.js")),
