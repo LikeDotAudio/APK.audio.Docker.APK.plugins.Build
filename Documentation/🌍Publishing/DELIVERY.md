@@ -105,5 +105,22 @@ Since the audit:
 
   Every reported thing also dies when its agent's `incoming/telemetry` misses 3 ticks (`agent_bus.rs`, `state/lifecycle/agents.rs`, NODE.BareMetal's judgement); those deaths never orphan the plugin. The graveyard keeps 100 (the reaper kept 50, the patrol 100). Resurrect never probes a thing only its agent can reach (`DeathRecord.can_probe`). The scanner's pass no longer drops a device it stops verifying: the device is shown offline and dies by `device_ttl`. `Ctx::excite` and `serving` replace the per-wire launch calls, `touch_serving_plugins`' special cases and orphans.rs' per-token match. PTP and SAP are always on and are no longer orphaned. Verified: engine `cargo test` 147 → 164; `./.apk.scripts/check.sh lifecycle engine`.
 
+## Delivered 2026-11-11 – 2026-11-12
+
+From this repository's own commits (the commit message is the record):
+
+- ROAD-3638: a 📋 All devices button on the Discovery Engine opens Device Consoles' list; vendored icon-size refreshed (ROAD-3622) (`a403727`)
+- Wi-Fi & Bluetooth map labels laid out after the dots, no two overlapping (ROAD-3661); bluetooth's maclookup + ureq in the lock (ROAD-3635/3636) (`f7c183f`)
+- vendor apk-decorate: no emoji cap, history link (`1611c50`)
+- Discovery Icons: double-click a tile opens its touch panel — in the OS, the device's own window through the shell (Device Consoles for its serial/MAC); standalone, its panel link. OPEN TOUCH PANEL in the menu does the same (`64803b7`)
+- RUNNER: the plugin's voice on the report contract — elog!, raise/clear problems (ROAD-3695 step 3) (`4989d1f`)
+- RUNNER/python: the Python twin reports through apkaudio_contracts.report (ROAD-3695 step 4) (`3571190`)
+- Roster rows carry what each box says it is (ROAD-3680); Bluetooth map names nameless peers (ROAD-3681) (`deccd81`)
+- ROAD-3680: a RAOP instance (<12 hex>@<name>) names its box by the name after the @ (`2b97dbf`)
+- ROAD-3721: role words and witness-less hosted groups stay out of a row's models; ROAD-3720: searchPart caches only real BIM answers (`f5a0d48`)
+- *LRN? after *IDN?: an identified instrument's self-description, asked once, kept on its record (learn, learn_status, learn_at) (`305d545`)
+- ROAD-3726: a Cast box's row is named after its own mDNS instance, not the group it leads (`f1c39a7`)
+- plugin image: BUILD_JOBS caps cargo -j (APK_BUILD_JOBS=2 ./up-stack.sh DISCOVERY.Engine) (ROAD-3731) (`fca3810`)
+
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — no SDK pin; every manifest says 2.0.0; GitHub release `v2.0.0`.
