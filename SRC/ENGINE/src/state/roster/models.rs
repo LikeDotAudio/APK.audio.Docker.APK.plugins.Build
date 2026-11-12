@@ -85,19 +85,38 @@ fn keep_witnessed(said: &mut Vec<(usize, u8, String, String)>) {
     });
 }
 
+/// THE BOX'S OWN INSTANCE IS ITS WITNESS (ROAD-3726). When one plugin's
+/// records on a row were found by mDNS instances whose SRV records tell them
+/// apart — one served as the box's own, another hosted by it (a Cast group it
+/// leads) — the hosted one's model is not the box's: drop it. The .163 Google
+/// Home leading "Upstairs" had no second plugin to witness it, so both models
+/// stayed and "Google Cast Group" came first. `found_by` = (row, by, model, own).
+fn drop_hosted(said: &mut Vec<(usize, u8, String, String)>, found_by: &[(usize, String, String, Option<bool>)]) {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let hosted = |row: usize, by: &str, model: &str| {
+        let mine = |o: Option<bool>| found_by.iter().any(|f| f.0 == row && f.1 == by && f.3 == o);
+        mine(Some(true))
+            && found_by.iter().any(|f| f.0 == row && f.1 == by && same(&f.2, model) && f.3 == Some(false))
+            && !found_by.iter().any(|f| f.0 == row && f.1 == by && same(&f.2, model) && f.3 != Some(false))
+    };
+    said.retain(|(row, _, model, by)| !hosted(*row, by, model));
+}
+
 /// The id after its `proto:` prefix.
 fn id_tail(thing: &ReportedThing) -> &str {
     thing.device_id.split_once(':').map(|(_, t)| t).unwrap_or(&thing.device_id)
 }
 
 /// The row a record is: by a MAC it states, else by its mDNS host name.
-/// `(row, by_mac)`.
-fn row_for(roster: &[BenchDevice], thing: &ReportedThing, rec: &DeviceRecord) -> Option<(usize, bool)> {
+/// `(row, by_mac, own)`: `own` says whether the mDNS instance it was found by
+/// is the box's own (Some(true)) or one it hosts (Some(false)) — see
+/// `mdns::is_own_instance`; None by MAC or when no SRV was heard.
+fn row_for(roster: &[BenchDevice], thing: &ReportedThing, rec: &DeviceRecord) -> Option<(usize, bool, Option<bool>)> {
     let open = |d: &BenchDevice| d.identity.is_none();
     let stated = [rec.serial.as_deref().unwrap_or(""), id_tail(thing), rec.address.as_str()];
     if let Some(mac) = stated.iter().find_map(|s| normalize_mac(s)) {
         if let Some(i) = roster.iter().position(|d| open(d) && d.mac.as_deref().and_then(normalize_mac).as_deref() == Some(&mac)) {
-            return Some((i, true));
+            return Some((i, true, None));
         }
     }
     // NEVER AN ADDRESS: an IP in the address field names where, not who.
@@ -107,13 +126,19 @@ fn row_for(roster: &[BenchDevice], thing: &ReportedThing, rec: &DeviceRecord) ->
         .map(|s| squash(s))
         .filter(|s| s.len() >= 4)
         .collect();
-    let names = |d: &BenchDevice| -> Vec<String> {
-        d.services.iter().filter(|s| s.wire == "mdns" && !s.stale).map(|s| squash(&s.name)).filter(|n| !n.is_empty()).collect()
+    let names = |d: &BenchDevice| -> Vec<(String, String)> {
+        d.services.iter().filter(|s| s.wire == "mdns" && !s.stale).map(|s| (squash(&s.name), s.name.clone())).filter(|n| !n.0.is_empty()).collect()
     };
-    let claims = |d: &BenchDevice| names(d).iter().any(|n| hosts.iter().any(|h| n == h || (h.len() >= 16 && n.contains(h.as_str()))));
-    let mut hits = roster.iter().enumerate().filter(|(_, d)| open(d) && claims(d)).map(|(i, _)| i);
+    let matched = |d: &BenchDevice| -> Vec<String> {
+        names(d).into_iter().filter(|(n, _)| hosts.iter().any(|h| n == h || (h.len() >= 16 && n.contains(h.as_str())))).map(|(_, raw)| raw).collect()
+    };
+    let mut hits = roster.iter().enumerate().filter(|(_, d)| open(d) && !matched(d).is_empty()).map(|(i, _)| i);
     match (hits.next(), hits.next()) {
-        (Some(i), None) => Some((i, false)),
+        (Some(i), None) => {
+            let own: Vec<Option<bool>> = matched(&roster[i]).iter().map(|n| crate::mdns::is_own_instance(n)).collect();
+            let own = if own.contains(&Some(true)) { Some(true) } else if !own.is_empty() && own.iter().all(|o| *o == Some(false)) { Some(false) } else { None };
+            Some((i, false, own))
+        }
         _ => None,
     }
 }
@@ -124,6 +149,7 @@ impl DiscoveryState {
         // (row, rank, model): rank 0 = the gateway's own page, then identified
         // records by MAC, by name, then merely discovered ones.
         let mut said: Vec<(usize, u8, String, String)> = Vec::new();
+        let mut found_by: Vec<(usize, String, String, Option<bool>)> = Vec::new();
         for thing in self.reported.values() {
             let Some(rec) = thing.record.as_ref() else { continue };
             // This machine's own cards and the air around it (nic, wifi,
@@ -132,10 +158,12 @@ impl DiscoveryState {
                 continue;
             }
             let Some(model) = said_model(rec) else { continue };
-            let Some((row, by_mac)) = row_for(roster, thing, rec) else { continue };
+            let Some((row, by_mac, own)) = row_for(roster, thing, rec) else { continue };
             let identified = matches!(rec.status, DeviceRecordStatus::Identified);
-            said.push((row, 1 + u8::from(!identified) * 2 + u8::from(!by_mac), model, rec.protocol.to_string()));
+            said.push((row, 1 + u8::from(!identified) * 2 + u8::from(!by_mac), model.clone(), rec.protocol.to_string()));
+            found_by.push((row, rec.protocol.to_string(), model, own));
         }
+        drop_hosted(&mut said, &found_by);
         for (i, d) in roster.iter().enumerate() {
             if d.identity.is_none() {
                 if let Some(model) = d.mac.as_deref().and_then(crate::scanner::gateway_model_for_mac) {
@@ -252,6 +280,44 @@ mod tests {
         let dashed = "5587bfe3-8c16-3163-3227-6dea2a38b946.local";
         say_now(&mut st, "dnssd", &rec("dnssd", &format!("dnssd:{dashed}"), dashed, "Chromecast Audio", None));
         assert_eq!(models(&st), ["Chromecast Audio"]);
+    }
+
+    /// ROAD-3726: .163, a Google Home leading the Cast group "Upstairs" —
+    /// both instances from `chromecast`, no second plugin. The SRV records
+    /// say which instance is the box's own: the row is named after it and the
+    /// group's model drops. With no SRV heard, nothing changes.
+    #[test]
+    fn the_boxs_own_instance_names_the_row_and_its_hosted_group_drops() {
+        let mac = "48:d6:d5:8d:d6:b7";
+        let own_id = "fc04caeffad85c5cfec12c9d95b28993";
+        let group = "6dd02efa-e3bb-4027-94c1-6b75059a499e";
+        let host = "fc04caef-fad8-5c5c-fec1-2c9d95b28993";
+        let group_instance = format!("Google-Cast-Group-{}-1", group.replace('-', ""));
+        let own_instance = format!("Google-Home-{own_id}");
+        let mut st = state_with_arp(&[("44.44.44.163", mac)]);
+        ping(&mut st, "44.44.44.163", mac);
+        // the group is heard first, as on the bench
+        for name in [&group_instance, &own_instance] {
+            st.record_mdns(&MdnsDiscovered {
+                service_type: "_googlecast._tcp".into(),
+                plugin_token: "chromecast".into(),
+                device_name: name.clone(),
+                source_ip: "44.44.44.163".into(),
+            });
+        }
+        say_now(&mut st, "chromecast", &rec("chromecast", &format!("chromecast:{own_id}"), "44.44.44.163", "Google Home", Some(own_id)));
+        say_now(&mut st, "chromecast", &rec("chromecast", &format!("chromecast:{group}"), "44.44.44.163", "Google Cast Group", Some(group)));
+        let row = |st: &crate::state::DiscoveryState| {
+            st.roster(now_secs(), st.presence_ttl()).into_iter().find(|d| d.mac.as_deref() == Some(mac)).unwrap()
+        };
+        let before = row(&st);
+        assert_eq!(before.models.len(), 2, "no SRV heard: nothing assumed {:?}", before.models);
+        for instance in [&group_instance, &own_instance] {
+            crate::mdns::inspect_mdns_payload(&crate::mdns::tests_support::srv_message(instance, host), "44.44.44.163");
+        }
+        let after = row(&st);
+        assert_eq!(after.name, own_instance);
+        assert_eq!(after.models, ["Google Home"]);
     }
 
     /// The gateway's own page names its model under the MAC it states.

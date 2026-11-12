@@ -148,8 +148,22 @@ impl DiscoveryState {
             // rather than a restatement of the address: half of these arrive as
             // `chromecast:44.44.44.156`, which tells a reader nothing the
             // address column has not already said.
+            //
+            // THE BOX'S OWN INSTANCE OVER ONE IT HOSTS (ROAD-3726): a Cast box
+            // leading a group announces both from one address, and whichever
+            // came first named the row — .159, a Nest Mini, was the row
+            // "Google-Cast-Group-4382…" and the page's lookup found the group's
+            // part. A name the SRV record shows is hosted (served from another
+            // instance's host) gives way to the box's own (`mdns::is_own_instance`).
             let row = rows.get_mut(&key).expect("just attached");
-            if row.identity.is_none() && row.name == row.address && named {
+            let hosted_name = || {
+                row.name != row.address
+                    && crate::mdns::is_own_instance(&row.name) == Some(false)
+                    && row.services.iter().any(|s| s.wire == "mdns" && s.plugin_token == svc.plugin_token && s.name == row.name)
+            };
+            if row.identity.is_none() && named
+                && (row.name == row.address || (crate::mdns::is_own_instance(&svc.device_name) == Some(true) && hosted_name()))
+            {
                 row.name = svc.device_name.clone();
             }
         }

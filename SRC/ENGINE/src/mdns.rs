@@ -14,6 +14,82 @@ fn get_instance_cache() -> &'static Mutex<HashMap<(String, String), String>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// instance -> the host its SRV record serves it from (`<uuid>.local`).
+fn served_from_cache() -> &'static Mutex<HashMap<String, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Letters and digits only, lower case: `0bb426e5-069e-….local` and
+/// `…-0bb426e5069e…` compare as one name.
+fn squashed(s: &str) -> String {
+    let s = s.trim().trim_end_matches('.');
+    let s = s.strip_suffix(".local").unwrap_or(s);
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
+}
+
+/// Remember which host each instance in this message is SERVED FROM (its SRV
+/// record's target; RFC 6763 §5). The last announcement wins: a Cast group
+/// whose leader changes is served from the new leader's host.
+pub fn remember_served_from(buf: &[u8]) {
+    let found = srv_records(buf);
+    if found.is_empty() {
+        return;
+    }
+    let mut cache = served_from_cache().lock().unwrap();
+    for (instance, host) in found {
+        cache.insert(instance, host);
+    }
+}
+
+/// THE BOX'S OWN INSTANCE, OR ONE IT HOSTS (ROAD-3726). A box announces its
+/// own instance from its own host, named after it — `Google-Nest-Mini-0bb426e5…`
+/// served from `0bb426e5-069e-….local`, `A61D0FBB7EAD@Living Room` from
+/// `Living-Room.local`. An instance it HOSTS for something else (a Cast group
+/// it leads, `Google-Cast-Group-43822cc0…`) is served from the same host but
+/// carries another name. Some(true) = own, Some(false) = hosted, None = no
+/// SRV heard for it (nothing is assumed). Read off the SRV record, never a
+/// list of words.
+pub fn is_own_instance(instance: &str) -> Option<bool> {
+    let host = served_from_cache().lock().unwrap().get(instance).cloned()?;
+    let host = squashed(&host);
+    (host.len() >= 4).then(|| squashed(instance).contains(&host))
+}
+
+/// Every SRV record in the message: (instance, target host).
+fn srv_records(buf: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if buf.len() < 12 {
+        return out;
+    }
+    let count = |i: usize| u16::from_be_bytes([buf[i], buf[i + 1]]) as usize;
+    let questions = count(4);
+    let records = count(6) + count(8) + count(10);
+    let mut at = 12;
+    for _ in 0..questions {
+        let Some((_, next)) = read_name(buf, at) else { return out };
+        at = next + 4;
+    }
+    for _ in 0..records {
+        let Some((owner, next)) = read_name(buf, at) else { return out };
+        let (Some(kind), Some(size)) = (buf.get(next..next + 2), buf.get(next + 8..next + 10)) else {
+            return out;
+        };
+        let rdata = next + 10;
+        // SRV (33): priority, weight, port (2 each), then the target name.
+        if u16::from_be_bytes([kind[0], kind[1]]) == 33 {
+            let instance = owner.first().filter(|l| !l.is_empty() && !l.starts_with('_') && owner.get(1).is_some_and(|s| s.starts_with('_')));
+            if let (Some(instance), Some((target, _))) = (instance, read_name(buf, rdata + 6)) {
+                if !target.is_empty() {
+                    out.push((instance.trim().to_string(), target.join(".")));
+                }
+            }
+        }
+        at = rdata + u16::from_be_bytes([size[0], size[1]]) as usize;
+    }
+    out
+}
+
 pub const MDNS_PORT: u16 = 5353;
 pub const MDNS_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 
@@ -193,6 +269,7 @@ pub fn inspect_mdns_payload(buf: &[u8], source_ip: &str) -> Vec<MdnsDiscovered> 
 
     let mut results = Vec::new();
     let text = String::from_utf8_lossy(buf);
+    remember_served_from(buf);
 
     // Filter out audio channel announcements (e.g. _netaudio-chan._udp)
     if text.contains("_netaudio-chan") {
@@ -334,8 +411,33 @@ pub fn start_sniffing(sender: Sender<MdnsDiscovered>) {
 }
 
 #[cfg(test)]
+pub(crate) mod tests_support {
+    /// One SRV record: `<instance>._googlecast._tcp.local` served from `host`.
+    pub fn srv_message(instance: &str, host: &str) -> Vec<u8> {
+        let mut msg = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        for label in [instance, "_googlecast", "_tcp", "local"] {
+            msg.push(label.len() as u8);
+            msg.extend_from_slice(label.as_bytes());
+        }
+        msg.push(0);
+        msg.extend_from_slice(&[0, 33, 0x80, 1, 0, 0, 0, 120]);
+        let mut rdata = vec![0, 0, 0, 0, 0x1f, 0x49];
+        for label in [host, "local"] {
+            rdata.push(label.len() as u8);
+            rdata.extend_from_slice(label.as_bytes());
+        }
+        rdata.push(0);
+        msg.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        msg.extend_from_slice(&rdata);
+        msg
+    }
+
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use super::tests_support::srv_message;
 
     #[test]
     fn test_inspect_mdns_services() {
@@ -381,6 +483,22 @@ mod tests {
         let found = inspect_mdns_payload(&msg, "44.44.44.159");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].device_name, instance);
+    }
+
+    /// ROAD-3726, as avahi resolved .159 on 2026-11-12: the Nest Mini's own
+    /// instance and the Cast group it leads, both served from its host.
+    #[test]
+    fn the_srv_host_tells_a_boxs_own_instance_from_one_it_hosts() {
+        let host = "0bb426e5-069e-6ecc-0866-a8a9f387e649";
+        let own = "Google-Nest-Mini-0bb426e5069e6ecc0866a8a9f387e649";
+        let group = "Google-Cast-Group-43822cc06e154fc980e1c37f07c5d045";
+        assert_eq!(is_own_instance(own), None, "nothing assumed before an SRV is heard");
+        inspect_mdns_payload(&srv_message(own, host), "44.44.44.159");
+        inspect_mdns_payload(&srv_message(group, host), "44.44.44.159");
+        assert_eq!(is_own_instance(own), Some(true));
+        assert_eq!(is_own_instance(group), Some(false));
+        inspect_mdns_payload(&srv_message("A61D0FBB7EAD@Living Room", "Living-Room"), "44.44.44.152");
+        assert_eq!(is_own_instance("A61D0FBB7EAD@Living Room"), Some(true));
     }
 
     #[test]
