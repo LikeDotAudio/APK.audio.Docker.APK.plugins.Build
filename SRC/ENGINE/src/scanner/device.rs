@@ -34,6 +34,22 @@ pub struct DiscoveredDevice {
     /// SOMETHING answers at that bus address, not what — see REIDENTIFY_SECS.
     #[serde(default)]
     pub identified_at: u64,
+    /// Its `*LRN?` answer: every setting it holds, as the headers that set it
+    /// — the instrument's own self-description (see scanner/learn.rs).
+    #[serde(default)]
+    pub learn: String,
+    /// `learned`, `refused` (never asked again), or empty (not asked yet).
+    #[serde(default)]
+    pub learn_status: String,
+    /// When `*LRN?` was last asked (learned or refused).
+    #[serde(default)]
+    pub learn_at: u64,
+    /// The answer was longer than `[learn] max_bytes` and was cut there.
+    #[serde(default)]
+    pub learn_truncated: bool,
+    /// What a refusal said (`-113,"Undefined header" | …`, or `no answer`).
+    #[serde(default)]
+    pub learn_refused_because: String,
 }
 
 /// ── A FINDING IS BELIEVED FOR FIVE MINUTES, THEN IT IS HISTORY.
@@ -103,6 +119,8 @@ pub enum ScannerEvent {
     DeviceDiscovered(DiscoveredDevice),
     DeviceVerified(DiscoveredDevice),
     DeviceOffline(DiscoveredDevice),
+    /// Its `*LRN?` was asked: `learn` (or the refusal) is on the record now.
+    DeviceLearned(DiscoveredDevice),
 }
 
 /// Is this `*IDN?` serial field one instrument's own? `0`, `none` and `n/a`

@@ -135,6 +135,7 @@ fn visa_rows(rec: &DeviceRecord, topic: &str, first: u64, at: u64) -> Vec<(RowRe
         last_seen: at,
         mac: String::new(),
         identified_at: at,
+        ..Default::default()
     };
     vec![(RowRef::Serial(topic.to_string()), Row::Serial(SerialInstrument(dev)))]
 }

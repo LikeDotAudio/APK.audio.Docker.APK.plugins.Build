@@ -136,6 +136,7 @@ impl Scanner {
                 last_seen: now,
                 mac: mac_now.unwrap_or_default(),
                 identified_at: if unidentified { 0 } else { now },
+                ..Default::default()
             };
             println!(
                 "🎯 [DISCOVERY-SCAN] NEW EQUIPMENT DISCOVERED: {} {} (Serial: {}) at {}:{}",

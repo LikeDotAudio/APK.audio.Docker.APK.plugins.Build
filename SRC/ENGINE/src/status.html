@@ -3958,6 +3958,15 @@
 
         const raw = id.raw_idn || '';
         const rawShort = raw.length > 40 ? raw.slice(0, 40) + '…' : raw;
+        /* *LRN? — THE SELF-DESCRIPTION (owner, 2026-11-12): asked once after
+           *IDN?, every setting the unit holds as the headers that set it. Click
+           copies it whole; hover shows it a setting a line. A refusal is said
+           too, and why — it is never asked again. */
+        const lrn = id.learn_status === 'learned'
+          ? `<div class="device-sub copyable" onclick="copyToClipboard(${escapeAttr(JSON.stringify(id.learn || ''))})" title="${escapeAttr((id.learn || '').split(';').join('\n'))}">📖 *LRN? · ${(id.learn || '').split(';').length} settings${id.learn_truncated ? ' (cut)' : ''} · ${formatRelativeTime(id.learn_at)}</div>`
+          : id.learn_status === 'refused'
+          ? `<div class="device-sub" title="${escapeAttr(id.learn_refused_because || '')}">📕 no *LRN?</div>`
+          : '';
 
         return `
           <tr>
@@ -3970,7 +3979,7 @@
             <td><code class="copyable" onclick="copyToClipboard('${res}')" title="Click to copy the VISA resource string">${escapeHtmlSafe(res)}</code></td>
             <td><code>${escapeHtmlSafe(id.serial || '—')}</code></td>
             <td>${escapeHtmlSafe(id.firmware || '—')}</td>
-            <td title="${escapeHtmlSafe(raw)}"><small>${escapeHtmlSafe(rawShort || '—')}</small></td>
+            <td title="${escapeHtmlSafe(raw)}"><small>${escapeHtmlSafe(rawShort || '—')}</small>${lrn}</td>
             <td>${heard || '<small>—</small>'}</td>
             <td>${qualifiedCell(id, res)}</td>
             <td><small>${formatRelativeTime(device.last_seen)}</small></td>

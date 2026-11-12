@@ -31,6 +31,21 @@ pub(crate) fn on_scanner(ctx: &Ctx, scanner_event: ScannerEvent) {
                 json!({"action": "verified", "deviceId": dev.id, "ip": dev.ip, "port": dev.port}),
             );
         }
+        ScannerEvent::DeviceLearned(dev) => {
+            let mut st = state.lock().unwrap();
+            st.record_device(dev.clone());
+            let said = if dev.learn_status == "learned" {
+                format!("*LRN? learned ({} bytes)", dev.learn.len())
+            } else {
+                format!("*LRN? refused ({})", dev.learn_refused_because)
+            };
+            st.add_event(
+                "scanner",
+                &dev.protocol,
+                &format!("Device Self-Described: {} {} [{}] — {said}", dev.make, dev.model, dev.resource),
+                json!({"action": "learned", "deviceId": dev.id, "status": dev.learn_status, "bytes": dev.learn.len()}),
+            );
+        }
         ScannerEvent::DeviceOffline(dev) => {
             reporter.report_device(&dev);
             let mut st = state.lock().unwrap();

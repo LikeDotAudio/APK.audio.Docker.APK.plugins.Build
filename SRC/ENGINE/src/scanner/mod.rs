@@ -18,6 +18,7 @@ mod circling;
 mod device;
 mod gpib;
 mod idn;
+mod learn;
 mod probe;
 mod reconcile;
 mod store;

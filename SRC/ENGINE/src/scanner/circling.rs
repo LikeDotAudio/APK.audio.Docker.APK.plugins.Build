@@ -116,6 +116,12 @@ pub fn start_circling_loop(
                 }
                 pass = pass.wrapping_add(1);
 
+                // Phase 3: `*LRN?` — once an instrument has said who it is, the
+                // next exchange asks what it is set to (scanner/learn.rs).
+                for ev in scanner.learn_pending() {
+                    let _ = tx.send(DiscoveryMsg::Scanner(ev));
+                }
+
                 let now = now_secs();
                 {
                     let mut st = state.lock().unwrap();
