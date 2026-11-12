@@ -24,15 +24,52 @@
 //!     row is one box, so that plugin's word alone cannot say which model is
 //!     the box's; the one another plugin also states for the row wins
 //!     (dnssd says "Chromecast Audio" too, nobody else says the group's). With
-//!     no second witness nothing is dropped.
+//!     no second witness nothing is dropped;
+//!   * a HOSTED instance by its PLUGIN'S OWN CLASS (owner 2026-11-12): a
+//!     record whose `protocol:deviceClass` is one config.ini's `[roster]
+//!     hosted_classes` names (`chromecast:Speaker Group`) is a group the box
+//!     hosts, not the box — its model never lands on the row, and a row the
+//!     group's instance named takes the box's own instance's name. The group
+//!     stays in BIM as a grouping (virtual part).
 
 use std::net::IpAddr;
+use std::sync::OnceLock;
 
 use apkaudio_contracts::device_record::{DeviceRecord, DeviceRecordStatus};
 
 use crate::net_utils::normalize_mac;
 use crate::state::lifecycle::{ReportedThing, RowRef};
 use crate::state::{BenchDevice, DiscoveryState};
+
+/// The engine's config.ini, compiled in (APK_ENGINE_CONFIG names another).
+const COMPILED_IN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/config.ini"));
+
+/// `[roster] hosted_classes`: (protocol, deviceClass) pairs, lower-cased.
+fn parse_hosted_classes(text: &str) -> Vec<(String, String)> {
+    let c = apk_plugin_runner::ini_to_json(text);
+    let list = c.pointer("/roster/hosted_classes").and_then(|v| v.as_str()).unwrap_or("");
+    list.split(',')
+        .filter_map(|pair| pair.split_once(':'))
+        .map(|(p, k)| (p.trim().to_ascii_lowercase(), k.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()))
+        .filter(|(p, k)| !p.is_empty() && !k.is_empty())
+        .collect()
+}
+
+fn hosted_classes() -> &'static [(String, String)] {
+    static CLASSES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    CLASSES.get_or_init(|| {
+        let text = std::env::var("APK_ENGINE_CONFIG").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| COMPILED_IN.to_string());
+        parse_hosted_classes(&text)
+    })
+}
+
+/// The plugin's own class files this record as an instance the box HOSTS
+/// (a Cast group), not the box.
+fn hosted_by_class(rec: &DeviceRecord, classes: &[(String, String)]) -> bool {
+    let class = rec.device_class.split_whitespace().collect::<Vec<_>>().join(" ");
+    !class.is_empty()
+        && classes.iter().any(|(p, k)| p.eq_ignore_ascii_case(rec.protocol.as_str()) && k.eq_ignore_ascii_case(&class))
+}
 
 /// A name compared as letters and digits only: `Living-Room.local` and
 /// "Living Room" are one name, `52d67414-9f6a-…` and `…52d674149f6a…` too.
@@ -102,6 +139,25 @@ fn drop_hosted(said: &mut Vec<(usize, u8, String, String)>, found_by: &[(usize, 
     said.retain(|(row, _, model, by)| !hosted(*row, by, model));
 }
 
+/// NAMED AFTER THE BOX, NEVER THE GROUP IT HOSTS (owner 2026-11-12). A row
+/// whose name is the mDNS instance a hosted-class record was found by takes
+/// the instance the same plugin's box record was found by — when there is
+/// exactly one; else the name stays (nothing is guessed).
+fn rename_from_hosted(roster: &mut [BenchDevice], instances: &[(usize, String, String, bool)]) {
+    for (i, d) in roster.iter_mut().enumerate() {
+        if d.identity.is_some() {
+            continue;
+        }
+        let Some((_, by, _, _)) = instances.iter().find(|f| f.0 == i && f.3 && f.2 == d.name) else { continue };
+        let mut own = instances.iter().filter(|f| f.0 == i && !f.3 && &f.1 == by).map(|f| &f.2).collect::<Vec<_>>();
+        own.sort();
+        own.dedup();
+        if let [name] = own[..] {
+            d.name = name.clone();
+        }
+    }
+}
+
 /// The id after its `proto:` prefix.
 fn id_tail(thing: &ReportedThing) -> &str {
     thing.device_id.split_once(':').map(|(_, t)| t).unwrap_or(&thing.device_id)
@@ -111,12 +167,12 @@ fn id_tail(thing: &ReportedThing) -> &str {
 /// `(row, by_mac, own)`: `own` says whether the mDNS instance it was found by
 /// is the box's own (Some(true)) or one it hosts (Some(false)) — see
 /// `mdns::is_own_instance`; None by MAC or when no SRV was heard.
-fn row_for(roster: &[BenchDevice], thing: &ReportedThing, rec: &DeviceRecord) -> Option<(usize, bool, Option<bool>)> {
+fn row_for(roster: &[BenchDevice], thing: &ReportedThing, rec: &DeviceRecord) -> Option<(usize, bool, Option<bool>, Vec<String>)> {
     let open = |d: &BenchDevice| d.identity.is_none();
     let stated = [rec.serial.as_deref().unwrap_or(""), id_tail(thing), rec.address.as_str()];
     if let Some(mac) = stated.iter().find_map(|s| normalize_mac(s)) {
         if let Some(i) = roster.iter().position(|d| open(d) && d.mac.as_deref().and_then(normalize_mac).as_deref() == Some(&mac)) {
-            return Some((i, true, None));
+            return Some((i, true, None, Vec::new()));
         }
     }
     // NEVER AN ADDRESS: an IP in the address field names where, not who.
@@ -135,9 +191,10 @@ fn row_for(roster: &[BenchDevice], thing: &ReportedThing, rec: &DeviceRecord) ->
     let mut hits = roster.iter().enumerate().filter(|(_, d)| open(d) && !matched(d).is_empty()).map(|(i, _)| i);
     match (hits.next(), hits.next()) {
         (Some(i), None) => {
-            let own: Vec<Option<bool>> = matched(&roster[i]).iter().map(|n| crate::mdns::is_own_instance(n)).collect();
+            let names = matched(&roster[i]);
+            let own: Vec<Option<bool>> = names.iter().map(|n| crate::mdns::is_own_instance(n)).collect();
             let own = if own.contains(&Some(true)) { Some(true) } else if !own.is_empty() && own.iter().all(|o| *o == Some(false)) { Some(false) } else { None };
-            Some((i, false, own))
+            Some((i, false, own, names))
         }
         _ => None,
     }
@@ -150,6 +207,9 @@ impl DiscoveryState {
         // records by MAC, by name, then merely discovered ones.
         let mut said: Vec<(usize, u8, String, String)> = Vec::new();
         let mut found_by: Vec<(usize, String, String, Option<bool>)> = Vec::new();
+        // (row, plugin, mDNS instance it was found by, hosted by class?)
+        let mut instances: Vec<(usize, String, String, bool)> = Vec::new();
+        let classes = hosted_classes();
         for thing in self.reported.values() {
             let Some(rec) = thing.record.as_ref() else { continue };
             // This machine's own cards and the air around it (nic, wifi,
@@ -157,13 +217,22 @@ impl DiscoveryState {
             if thing.rows.iter().any(|r| matches!(r, RowRef::Hardware(_))) {
                 continue;
             }
+            let hosted = hosted_by_class(rec, classes);
+            if hosted {
+                if let Some((row, _, _, names)) = row_for(roster, thing, rec) {
+                    instances.extend(names.into_iter().map(|n| (row, rec.protocol.to_string(), n, true)));
+                }
+                continue;
+            }
             let Some(model) = said_model(rec) else { continue };
-            let Some((row, by_mac, own)) = row_for(roster, thing, rec) else { continue };
+            let Some((row, by_mac, own, names)) = row_for(roster, thing, rec) else { continue };
+            instances.extend(names.into_iter().map(|n| (row, rec.protocol.to_string(), n, false)));
             let identified = matches!(rec.status, DeviceRecordStatus::Identified);
             said.push((row, 1 + u8::from(!identified) * 2 + u8::from(!by_mac), model.clone(), rec.protocol.to_string()));
             found_by.push((row, rec.protocol.to_string(), model, own));
         }
         drop_hosted(&mut said, &found_by);
+        rename_from_hosted(roster, &instances);
         for (i, d) in roster.iter().enumerate() {
             if d.identity.is_none() {
                 if let Some(model) = d.mac.as_deref().and_then(crate::scanner::gateway_model_for_mac) {
@@ -318,6 +387,54 @@ mod tests {
         let after = row(&st);
         assert_eq!(after.name, own_instance);
         assert_eq!(after.models, ["Google Home"]);
+    }
+
+    /// ROAD-3721 (owner 2026-11-12): the plugin's own class says which
+    /// record is the group. .163, a Google Home leading "Upstairs", no SRV
+    /// heard and no second plugin: the record chromecast files under
+    /// "Speaker Group" carries no model onto the row, and the row the group's
+    /// instance named (heard first) takes the box's own instance's name.
+    #[test]
+    fn the_plugins_group_class_marks_the_hosted_instance() {
+        let mac = "48:d6:d5:8d:d6:b8";
+        let own_id = "ac04caeffad85c5cfec12c9d95b28993";
+        let group = "7dd02efa-e3bb-4027-94c1-6b75059a499e";
+        let group_instance = format!("Google-Cast-Group-{}-1", group.replace('-', ""));
+        let own_instance = format!("Google-Home-{own_id}");
+        let mut st = state_with_arp(&[("44.44.44.173", mac)]);
+        ping(&mut st, "44.44.44.173", mac);
+        for name in [&group_instance, &own_instance] {
+            st.record_mdns(&MdnsDiscovered {
+                service_type: "_googlecast._tcp".into(),
+                plugin_token: "chromecast".into(),
+                device_name: name.clone(),
+                source_ip: "44.44.44.173".into(),
+            });
+        }
+        let mut home = rec("chromecast", &format!("chromecast:{own_id}"), "44.44.44.173", "Google Home", Some(own_id));
+        home["deviceClass"] = serde_json::json!("Speaker");
+        let mut cast_group = rec("chromecast", &format!("chromecast:{group}"), "44.44.44.173", "Google Cast Group", Some(group));
+        cast_group["deviceClass"] = serde_json::json!("Speaker Group");
+        say_now(&mut st, "chromecast", &home);
+        say_now(&mut st, "chromecast", &cast_group);
+        let row = st.roster(now_secs(), st.presence_ttl()).into_iter().find(|d| d.mac.as_deref() == Some(mac)).unwrap();
+        assert_eq!(row.models, ["Google Home"]);
+        assert_eq!(row.name, own_instance);
+    }
+
+    /// The class field counts only for the protocol config.ini pairs it with,
+    /// and a box the group alone names keeps its name (no box record to name it).
+    #[test]
+    fn a_class_counts_only_for_its_own_plugin() {
+        let classes = super::parse_hosted_classes("[roster]\nhosted_classes = chromecast:Speaker  Group, bogus, :x\n");
+        assert_eq!(classes, [("chromecast".to_string(), "speaker group".to_string())]);
+        let mut r: apkaudio_contracts::device_record::DeviceRecord = serde_json::from_value(rec("chromecast", "chromecast:x", "h.local", "G", None)).unwrap();
+        r.device_class = "SPEAKER group".into();
+        assert!(super::hosted_by_class(&r, &classes));
+        let mut other: apkaudio_contracts::device_record::DeviceRecord = serde_json::from_value(rec("dnssd", "dnssd:x", "h.local", "G", None)).unwrap();
+        other.device_class = "Speaker Group".into();
+        assert!(!super::hosted_by_class(&other, &classes));
+        assert!(super::parse_hosted_classes("[roster]\n").is_empty());
     }
 
     /// The gateway's own page names its model under the MAC it states.
