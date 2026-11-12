@@ -13,6 +13,18 @@
 //!   1. a MAC the record states (its serial, its id, its address), or else
 //!   2. the mDNS host the record is named after (`Living-Room.local`, a cast
 //!      id), when exactly one row's own mDNS announcement carries that name.
+//!
+//! WHAT IS NOT A MODEL (ROAD-3721) — read off the records themselves, never a
+//! list of words:
+//!   * a ROLE: a record that only heard the box (status `discovered`) and
+//!     whose `model` names its own protocol ("SAP announcer" from `sap`) says
+//!     what the box does on that wire, not what it is;
+//!   * a HOSTED instance: when one plugin puts two instances on one row (a
+//!     Chromecast Audio and the Cast group it leads, both `chromecast`), the
+//!     row is one box, so that plugin's word alone cannot say which model is
+//!     the box's; the one another plugin also states for the row wins
+//!     (dnssd says "Chromecast Audio" too, nobody else says the group's). With
+//!     no second witness nothing is dropped.
 
 use std::net::IpAddr;
 
@@ -45,7 +57,32 @@ fn said_model(rec: &DeviceRecord) -> Option<String> {
     let octets: Vec<&str> = model.split(|c| c == ':' || c == '-').collect();
     let address_like = octets.len() >= 6 && octets.iter().all(|o| o.len() == 2 && o.chars().all(|c| c.is_ascii_hexdigit()));
     let restated = squash(&model) == squash(&rec.address);
-    (model.chars().count() > 1 && model != "-" && !model.starts_with('_') && !address_like && !restated).then_some(model)
+    (model.chars().count() > 1 && model != "-" && !model.starts_with('_') && !address_like && !restated && !role(rec, &model))
+        .then_some(model)
+}
+
+/// A merely discovered record whose model names its own protocol as a word
+/// ("SAP announcer" from `sap`): the role it heard, not the box.
+fn role(rec: &DeviceRecord, model: &str) -> bool {
+    let proto = rec.protocol.as_str();
+    !matches!(rec.status, DeviceRecordStatus::Identified)
+        && model.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w.eq_ignore_ascii_case(proto))
+}
+
+/// One plugin, one row, several models: keep the ones a second witness (any
+/// other plugin, or the gateway's page) also states for that row; with no
+/// witness for any of them, keep them all. `said` = (row, rank, model, by).
+fn keep_witnessed(said: &mut Vec<(usize, u8, String, String)>) {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let snapshot = said.clone();
+    said.retain(|(row, _, model, by)| {
+        let mine: Vec<&String> = snapshot.iter().filter(|s| s.0 == *row && s.3 == *by).map(|s| &s.2).collect();
+        if mine.iter().all(|m| same(m, &mine[0][..])) {
+            return true;
+        }
+        let witnessed = |m: &str| snapshot.iter().any(|s| s.0 == *row && s.3 != *by && same(&s.2, m));
+        witnessed(model) || !mine.iter().any(|m| witnessed(m))
+    });
 }
 
 /// The id after its `proto:` prefix.
@@ -86,7 +123,7 @@ impl DiscoveryState {
     pub(in crate::state) fn attach_models(&self, roster: &mut [BenchDevice]) {
         // (row, rank, model): rank 0 = the gateway's own page, then identified
         // records by MAC, by name, then merely discovered ones.
-        let mut said: Vec<(usize, u8, String)> = Vec::new();
+        let mut said: Vec<(usize, u8, String, String)> = Vec::new();
         for thing in self.reported.values() {
             let Some(rec) = thing.record.as_ref() else { continue };
             // This machine's own cards and the air around it (nic, wifi,
@@ -97,17 +134,18 @@ impl DiscoveryState {
             let Some(model) = said_model(rec) else { continue };
             let Some((row, by_mac)) = row_for(roster, thing, rec) else { continue };
             let identified = matches!(rec.status, DeviceRecordStatus::Identified);
-            said.push((row, 1 + u8::from(!identified) * 2 + u8::from(!by_mac), model));
+            said.push((row, 1 + u8::from(!identified) * 2 + u8::from(!by_mac), model, rec.protocol.to_string()));
         }
         for (i, d) in roster.iter().enumerate() {
             if d.identity.is_none() {
                 if let Some(model) = d.mac.as_deref().and_then(crate::scanner::gateway_model_for_mac) {
-                    said.push((i, 0, model));
+                    said.push((i, 0, model, String::new()));
                 }
             }
         }
+        keep_witnessed(&mut said);
         said.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        for (row, _, model) in said {
+        for (row, _, model, _) in said {
             let models = &mut roster[row].models;
             if !models.iter().any(|m| m.eq_ignore_ascii_case(&model)) {
                 models.push(model);
@@ -171,6 +209,49 @@ mod tests {
         say_now(&mut st, "chromecast", &rec("chromecast", "chromecast:somewhere", "44.44.44.155", "Google Home Mini", None));
         let roster = st.roster(now_secs(), st.presence_ttl());
         assert!(roster.iter().all(|d| d.models.is_empty()), "{roster:?}");
+    }
+
+    /// ROAD-3721: the WBS-32me's SAP record (discovered, by its MAC) says
+    /// "SAP announcer" — a role on the `sap` wire, not a model.
+    #[test]
+    fn a_role_its_protocol_names_is_not_a_model() {
+        let mac = "00:07:f5:42:06:a2";
+        let mut st = state_with_arp(&[("44.44.44.158", mac)]);
+        ping(&mut st, "44.44.44.158", mac);
+        let mut sap = rec("sap", "sap:00:07:F5:42:06:A2", "44.44.44.158", "SAP announcer", Some("00:07:F5:42:06:A2"));
+        sap["status"] = serde_json::json!("discovered");
+        say_now(&mut st, "sap", &sap);
+        let roster = st.roster(now_secs(), st.presence_ttl());
+        assert!(roster.iter().find(|d| d.mac.as_deref() == Some(mac)).unwrap().models.is_empty(), "{roster:?}");
+    }
+
+    /// ROAD-3721: a Chromecast Audio leading a Cast group carries both
+    /// instances from `chromecast`; dnssd also says "Chromecast Audio", so
+    /// the group's model drops. Without that second witness both stay.
+    #[test]
+    fn a_hosted_group_yields_to_the_witnessed_model() {
+        let mac = "54:60:09:e5:07:ce";
+        let host = "5587bfe38c16316332276dea2a38b946";
+        let group = "68fc1b57-3d02-4b54-94a8-824b6fe64cd6";
+        let mut st = state_with_arp(&[("44.44.44.154", mac)]);
+        ping(&mut st, "44.44.44.154", mac);
+        for name in [format!("Chromecast-Audio-{host}"), format!("Google-Cast-Group-{}-1", group.replace('-', ""))] {
+            st.record_mdns(&MdnsDiscovered {
+                service_type: "_googlecast._tcp".into(),
+                plugin_token: "chromecast".into(),
+                device_name: name,
+                source_ip: "44.44.44.154".into(),
+            });
+        }
+        say_now(&mut st, "chromecast", &rec("chromecast", &format!("chromecast:{host}"), "44.44.44.154", "Chromecast Audio", Some(host)));
+        say_now(&mut st, "chromecast", &rec("chromecast", &format!("chromecast:{group}"), "44.44.44.154", "Google Cast Group", Some(group)));
+        let models = |st: &crate::state::DiscoveryState| {
+            st.roster(now_secs(), st.presence_ttl()).into_iter().find(|d| d.mac.as_deref() == Some(mac)).unwrap().models
+        };
+        assert_eq!(models(&st), ["Chromecast Audio", "Google Cast Group"]);
+        let dashed = "5587bfe3-8c16-3163-3227-6dea2a38b946.local";
+        say_now(&mut st, "dnssd", &rec("dnssd", &format!("dnssd:{dashed}"), dashed, "Chromecast Audio", None));
+        assert_eq!(models(&st), ["Chromecast Audio"]);
     }
 
     /// The gateway's own page names its model under the MAC it states.

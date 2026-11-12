@@ -5956,12 +5956,22 @@
       }
       return null;
     }
+    /* ONLY A REAL ANSWER IS CACHED (ROAD-3720). A fetch that fails (the
+       library restarting, a 502, a body that is not its JSON) is not "no
+       part": the key stays pending and the search is tried again after 2 s,
+       4 s, 8 s ... up to a minute, so the page heals without a reload. */
+    bim.tries = new Map();
     function searchPart(key, q, how) {
       const root = osRoot();
-      if (!root) return;
+      if (!root) { bim.byName.delete(key); return; }
       const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      fetch(`${root}/api/bim/search?q=${encodeURIComponent(q)}&per=${how === 'said' ? 10 : 2}`, { cache: 'no-store' }).then(r => r.json()).then(doc => {
-        const parts = (doc && doc.parts) || [];
+      fetch(`${root}/api/bim/search?q=${encodeURIComponent(q)}&per=${how === 'said' ? 10 : 2}`, { cache: 'no-store' }).then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      }).then(doc => {
+        if (!doc || !Array.isArray(doc.parts)) throw new Error('not a search answer');
+        bim.tries.delete(key);
+        const parts = doc.parts;
         /* A model the box itself stated may find several parts ("Google
            Home" also finds the Mini); the ONE whose model or name IS it wins. */
         const exact = how === 'said' ? parts.filter(x => norm(x.model) === norm(q) || norm(x.name) === norm(q)) : [];
@@ -5972,7 +5982,11 @@
             || (how === 'said' && n.length > 2 && (n.includes(norm(q)) || norm(q).includes(n))));
         bim.byName.set(key, named ? p : null);
         if (named) renderIcons();
-      }).catch(() => bim.byName.set(key, null));
+      }).catch(() => {
+        const n = (bim.tries.get(key) || 0) + 1;
+        bim.tries.set(key, n);
+        setTimeout(() => searchPart(key, q, how), Math.min(60000, 1000 * 2 ** n));
+      });
     }
     /* 🦷 BLUETOOTH, GROUPED BY WHAT IT OFFERS (ROAD-3663). A peer's own name
        says nothing reliable ("Charge 6" is a Fitbit band, not a speaker). Its
