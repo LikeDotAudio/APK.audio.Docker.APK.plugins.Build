@@ -2,8 +2,10 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! Asking an E5810-style gateway who is listening on its bus.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use super::names::is_gpib_device_name;
@@ -36,7 +38,89 @@ pub fn gateway_listeners(ip: &str) -> Option<Vec<String>> {
     stream.write_all(req.as_bytes()).ok()?;
     let mut body = Vec::new();
     let _ = stream.take(256 * 1024).read_to_end(&mut body);
-    parse_listeners(&String::from_utf8_lossy(&body))
+    let listeners = parse_listeners(&String::from_utf8_lossy(&body))?;
+    // It IS a gateway: learn what it says it is (ROAD-3680), at most hourly.
+    learn_gateway_identity(ip);
+    Some(listeners)
+}
+
+/// ── WHAT THE GATEWAY SAYS IT IS (ROAD-3680). The E5810's home page is titled
+/// `Agilent E5810 (00-30-D3-05-70-7E)`: its model and its own MAC. Its row on
+/// the roster is a ping row (vendor and RTT only) whose MAC thirteen GPIB
+/// instruments also carry, so the BIM library can only tell it apart by
+/// model. The page names the MAC itself, so the model is filed under the MAC
+/// the box states — identity is the MAC, never the address it was fetched from.
+///
+/// ONE GET OF THE STATIC HOME PAGE, NOT THE BUS. `/` is the frameset a browser
+/// opens first; it walks nothing. Asked only of a host whose Find page already
+/// proved it a gateway, and at most once per [`GATEWAY_TITLE_EVERY_SECS`].
+pub const GATEWAY_HOME_PATH: &str = "/";
+pub const GATEWAY_TITLE_EVERY_SECS: u64 = 3600;
+
+fn gateway_asked() -> &'static Mutex<HashMap<String, u64>> {
+    static ASKED: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    ASKED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn gateway_models() -> &'static Mutex<HashMap<String, String>> {
+    static MODELS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    MODELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The model a gateway's own page stated, by the MAC that page stated.
+pub fn gateway_model_for_mac(mac: &str) -> Option<String> {
+    let mac = crate::net_utils::normalize_mac(mac)?;
+    gateway_models().lock().ok()?.get(&mac).cloned()
+}
+
+/// File what a gateway's page said (also the tests' door).
+pub fn remember_gateway_identity(mac: &str, model: &str) {
+    if let (Some(mac), Ok(mut map)) = (crate::net_utils::normalize_mac(mac), gateway_models().lock()) {
+        map.insert(mac, model.to_string());
+    }
+}
+
+fn learn_gateway_identity(ip: &str) {
+    let now = crate::state::now_secs();
+    {
+        let Ok(mut asked) = gateway_asked().lock() else { return };
+        if asked.get(ip).is_some_and(|at| now.saturating_sub(*at) < GATEWAY_TITLE_EVERY_SECS) {
+            return;
+        }
+        asked.insert(ip.to_string(), now);
+    }
+    let Some(html) = http_page(ip, GATEWAY_HOME_PATH) else { return };
+    if let Some((model, mac)) = parse_gateway_title(&html) {
+        println!("🔌 [GPIB] the gateway at {ip} says it is {model} ({mac})");
+        remember_gateway_identity(&mac, &model);
+    }
+}
+
+fn http_page(ip: &str, path: &str) -> Option<String> {
+    let socket_addr = format!("{ip}:80").to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&socket_addr, Duration::from_millis(800)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
+    let req = format!("GET {path} HTTP/1.0\r\nHost: {ip}\r\nUser-Agent: apk-discovery\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut body = Vec::new();
+    let _ = stream.take(64 * 1024).read_to_end(&mut body);
+    Some(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// `<title>Agilent E5810 (00-30-D3-05-70-7E)</title>` → (`Agilent E5810`,
+/// `00:30:d3:05:70:7e`). `None` when the title names no MAC: without it the
+/// model could only be filed under an address, and an address is not a box.
+pub fn parse_gateway_title(html: &str) -> Option<(String, String)> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<title>")? + "<title>".len();
+    let end = start + lower[start..].find("</title>")?;
+    let title = html[start..end].split_whitespace().collect::<Vec<_>>().join(" ");
+    let open = title.rfind('(')?;
+    let close = open + title[open..].find(')')?;
+    let mac = crate::net_utils::normalize_mac(&title[open + 1..close])?;
+    let model = title[..open].trim();
+    (!model.is_empty()).then(|| (model.to_string(), mac))
 }
 
 /// The `<select name="devices">` options of an E5810 Instruments page that
@@ -128,6 +212,17 @@ mod tests {
         let html = format!(r#"<select name="devices" size="14"><option>COM1,488
 {options}</select>"#);
         assert_eq!(parse_listeners(&html), Some(vec![]));
+    }
+
+    /// The E5810's home page, as this bench's answered (2026-11-11).
+    #[test]
+    fn the_gateway_title_names_its_model_and_its_own_mac() {
+        let html = "<html>\n  <head>\n    <title>\nAgilent E5810 (00-30-D3-05-70-7E)    </title>";
+        assert_eq!(parse_gateway_title(html), Some(("Agilent E5810".to_string(), "00:30:d3:05:70:7e".to_string())));
+        assert_eq!(parse_gateway_title("<title>Agilent E5810</title>"), None, "no MAC, nothing to file it under");
+        assert_eq!(parse_gateway_title("<html>no title</html>"), None);
+        remember_gateway_identity("00-30-D3-AA-BB-CC", "Agilent E5810");
+        assert_eq!(gateway_model_for_mac("00:30:d3:aa:bb:cc").as_deref(), Some("Agilent E5810"));
     }
 
     #[test]

@@ -91,6 +91,14 @@ pub struct BenchDevice {
     /// The SCPI/VISA identity, when this device has ever answered `*IDN?`.
     /// `None` is the ordinary case: most things on a bench are not instruments.
     pub identity: Option<DiscoveredDevice>,
+    /// ── WHAT THE BOX SAYS IT IS, in each plugin's words (ROAD-3680): the
+    /// `model` of every `Discovery/+/+/record` that names this box (by its
+    /// MAC, or by the mDNS host its own announcement named), and what a
+    /// LAN/GPIB gateway's own page says. "AppleTV5,3", "PlayStation 5",
+    /// "Agilent E5810". Identified records first. Empty for an instrument
+    /// (its `identity` says it) and for a box nothing has described.
+    #[serde(default)]
+    pub models: Vec<String>,
     pub services: Vec<DeviceService>,
     pub first_seen: u64,
     /// The most recent moment ANY of its services or its identity was seen.

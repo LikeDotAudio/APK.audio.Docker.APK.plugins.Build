@@ -49,6 +49,21 @@ function rssiToBtDistanceM(rssi, txRefDbm = -59.0, pathLossN = 2.2) {
   }
 }
 
+/* A PEER WITH NO NAME OF ITS OWN (ROAD-3681). Most peers advertise no name,
+   and the map called 60 of them "Bluetooth Device". It says what the Icons
+   view groups them by instead: the first service it advertises that
+   Plugin-BLUETOOTH named ("0x180d Heart Rate", a member UUID's company), then
+   the ManufacturerData company, then the MAC-prefix maker, then its address. */
+function bluetoothCompany(bt) {
+  return String(bt.manufacturer || '').replace(/\s*\(0x[0-9a-f]{4}\)$/i, '').trim() || String(bt.oui_vendor || '').trim();
+}
+function bluetoothLabel(bt) {
+  if (bt.name) return bt.name;
+  const service = String(bt.services || '').split(' · ')
+    .map(s => (s.trim().match(/^0x[0-9a-f]{4}\s+(\S.*)$/i) || [])[1]).find(Boolean);
+  return service || bluetoothCompany(bt) || bt.address || 'Bluetooth device';
+}
+
 // Layout positioning for Bluetooth devices in local CAD room coordinates
 function calculateBluetoothLayout(bluetoothDevices = []) {
   return (bluetoothDevices || []).map((bt, idx) => {
@@ -77,9 +92,9 @@ function calculateBluetoothLayout(bluetoothDevices = []) {
     else if (kind.includes('computer')) iconSymbol = '💻';
 
     return {
-      name: bt.name || 'Bluetooth Device',
+      name: bluetoothLabel(bt),
       address: bt.address || '',
-      manufacturer: bt.manufacturer || 'Unknown',
+      manufacturer: bluetoothCompany(bt) || 'Unknown',
       icon: bt.icon || 'bluetooth',
       iconSymbol,
       paired: Boolean(bt.paired),
@@ -115,7 +130,8 @@ function layoutLabels(labels, opts = {}) {
   const step = opts.step || 4;
   const width = opts.width || Infinity;
   const height = opts.height || Infinity;
-  const placed = [];
+  // Boxes no label may cover — the legend drawn over the canvas (ROAD-3681).
+  const placed = (opts.avoid || []).map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h }));
   const hits = (b) => placed.some(p => b.x < p.x + p.w && p.x < b.x + b.w && b.y < p.y + p.h && p.y < b.y + b.h);
   const fits = (v, size, max) => v >= 0 && v + size <= max;
   const free = (x, y0, l) => {
@@ -548,7 +564,7 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
       <div style="position:relative; width:100%; height:460px; background:#0b0d13; border:1px solid #222; border-radius:6px; overflow:hidden;">
         <canvas id="rf-canvas" width="800" height="460" style="width:100%; height:100%; display:block; cursor:crosshair;"></canvas>
         <div id="rf-tooltip" style="display:none; position:absolute; pointer-events:none; background:rgba(15,23,42,0.95); border:1px solid #38bdf8; border-radius:6px; padding:8px 12px; font-size:11px; color:#fff; z-index:10; box-shadow:0 4px 12px rgba(0,0,0,0.5); max-width:280px;"></div>
-        <div style="position:absolute; bottom:8px; right:8px; display:flex; gap:12px; font-size:11px; color:#aaa; background:rgba(0,0,0,0.7); padding:4px 8px; border-radius:4px;">
+        <div id="rf-legend" style="position:absolute; bottom:8px; right:8px; display:flex; gap:12px; font-size:11px; color:#aaa; background:rgba(0,0,0,0.7); padding:4px 8px; border-radius:4px;">
           <span>🟢 &gt;-55dBm (Strong)</span>
           <span>🔵 -67dBm (Good)</span>
           <span>🟡 -75dBm (Fair)</span>
@@ -779,7 +795,14 @@ function mountCadHeatmapOverlay(containerEl, options = {}) {
       for (const line of l.lines) { ctx.font = line.font; w = Math.max(w, ctx.measureText(line.text).width); }
       return { x: l.x, y: l.dotY - 7, w: Math.ceil(w) + 2, h: l.lines.length * LINE + 1 };
     });
-    const laid = layoutLabels(boxes, { width, height });
+    // The legend sits over the canvas's bottom-right corner: no label under it.
+    const avoid = [];
+    const legend = containerEl.querySelector('#rf-legend');
+    if (legend && legend.getBoundingClientRect && canvas.getBoundingClientRect) {
+      const lr = legend.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
+      if (lr.width && lr.height) avoid.push({ x: lr.left - cr.left - 2, y: lr.top - cr.top - 2, w: lr.width + 4, h: lr.height + 4 });
+    }
+    const laid = layoutLabels(boxes, { width, height, avoid });
     lastLabelBoxes = laid;
     laid.forEach((b, i) => {
       const l = labels[i];
@@ -977,6 +1000,7 @@ if (typeof window !== 'undefined') {
     rssiToDistanceM,
     rssiToBtDistanceM,
     calculateBluetoothLayout,
+    bluetoothLabel,
     layoutLabels,
     dbmToColor,
     projectLocalToGeo,
@@ -998,6 +1022,7 @@ if (typeof module !== 'undefined' && module.exports) {
     rssiToDistanceM,
     rssiToBtDistanceM,
     calculateBluetoothLayout,
+    bluetoothLabel,
     dbmToColor,
     layoutLabels,
     projectLocalToGeo,

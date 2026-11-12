@@ -5942,7 +5942,11 @@
     function bimPartByName(d) {
       const id = d.identity || {};
       const name = String(d.name || '').replace(/^[0-9a-f]{12}@/i, '').trim();
-      const tries = [[id.model, 'model'], [!ADDRESS_LIKE.test(name) && name, 'model'], [d.vendor, 'maker']]
+      /* WHAT THE BOX SAYS IT IS (ROAD-3680): the engine carries every
+         plugin's `model` for the row — "AppleTV5,3", "PlayStation 5", the
+         gateway page's "Agilent E5810" — tried right after *IDN?'s. */
+      const said = (d.models || []).map(m => [m, 'said']);
+      const tries = [[id.model, 'model'], ...said, [!ADDRESS_LIKE.test(name) && name, 'model'], [d.vendor, 'maker']]
         .filter(([q]) => q && String(q).length > 2);
       for (const [q, how] of tries) {
         const key = `${how}\u0000${q}`;
@@ -5956,11 +5960,16 @@
       const root = osRoot();
       if (!root) return;
       const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      fetch(`${root}/api/bim/search?q=${encodeURIComponent(q)}&per=2`, { cache: 'no-store' }).then(r => r.json()).then(doc => {
+      fetch(`${root}/api/bim/search?q=${encodeURIComponent(q)}&per=${how === 'said' ? 10 : 2}`, { cache: 'no-store' }).then(r => r.json()).then(doc => {
         const parts = (doc && doc.parts) || [];
-        const p = doc && doc.total === 1 ? parts[0] : null;
-        const named = p && (how === 'model' ? norm(p.model).length > 2 && norm(q).includes(norm(p.model))
-          : norm(q).startsWith(norm(p.manufacturer)));
+        /* A model the box itself stated may find several parts ("Google
+           Home" also finds the Mini); the ONE whose model or name IS it wins. */
+        const exact = how === 'said' ? parts.filter(x => norm(x.model) === norm(q) || norm(x.name) === norm(q)) : [];
+        const p = exact.length === 1 ? exact[0] : doc && doc.total === 1 ? parts[0] : null;
+        const n = p && norm(p.name);
+        const named = p && (how === 'maker' ? norm(q).startsWith(norm(p.manufacturer))
+          : (norm(p.model).length > 2 && norm(q).includes(norm(p.model)))
+            || (how === 'said' && n.length > 2 && (n.includes(norm(q)) || norm(q).includes(n))));
         bim.byName.set(key, named ? p : null);
         if (named) renderIcons();
       }).catch(() => bim.byName.set(key, null));

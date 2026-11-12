@@ -5,5 +5,6 @@
 pub(in crate::state) mod model;
 pub(in crate::state) mod place;
 pub(in crate::state) mod build;
+mod models;
 #[cfg(test)]
 mod tests;

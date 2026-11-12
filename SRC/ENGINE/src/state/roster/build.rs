@@ -49,6 +49,7 @@ impl DiscoveryState {
                 mac: p.mac.clone(),
                 address_current: p.current,
                 identity: None,
+                models: Vec::new(),
                 services: Vec::new(),
                 first_seen: u64::MAX,
                 last_seen: 0,
@@ -290,6 +291,7 @@ impl DiscoveryState {
             }
             device.addresses = addresses;
         }
+        self.attach_models(&mut roster);
         // Instruments first (they are what the bench is FOR), then whatever was
         // heard most recently.
         roster.sort_by(|a, b| {
