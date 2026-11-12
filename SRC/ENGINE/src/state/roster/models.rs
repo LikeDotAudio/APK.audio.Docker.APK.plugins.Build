@@ -24,8 +24,14 @@ use crate::state::{BenchDevice, DiscoveryState};
 
 /// A name compared as letters and digits only: `Living-Room.local` and
 /// "Living Room" are one name, `52d67414-9f6a-…` and `…52d674149f6a…` too.
+/// A RAOP instance is `<12 hex>@<name>` (`A61D0FBB7EAD@Living Room`): the
+/// prefix is the AirPlay id, the name is after the `@`.
 fn squash(s: &str) -> String {
     let s = s.trim();
+    let s = match s.split_once('@') {
+        Some((id, name)) if id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()) => name,
+        _ => s,
+    };
     let s = s.strip_suffix('.').unwrap_or(s);
     let s = s.strip_suffix(".local").unwrap_or(s);
     s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
@@ -141,9 +147,9 @@ mod tests {
         ping(&mut st, "44.44.44.167", ps5);
         ping(&mut st, "44.44.44.152", atv);
         st.record_mdns(&MdnsDiscovered {
-            service_type: "_airplay._tcp".into(),
+            service_type: "_raop._tcp".into(),
             plugin_token: "appletv".into(),
-            device_name: "Living Room".into(),
+            device_name: "A61D0FBB7EAD@Living Room".into(),
             source_ip: "44.44.44.152".into(),
         });
         say_now(&mut st, "playstation", &rec("playstation", &format!("playstation:{ps5}"), "B41F4D477C99", "PlayStation 5", Some(ps5)));
