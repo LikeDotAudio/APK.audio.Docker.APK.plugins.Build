@@ -152,7 +152,7 @@ static TEMPLATES: Mutex<Vec<Template>> = Mutex::new(Vec::new());
 pub fn register(family: &str, manifest: &str, template: &str) {
     match parse_template(family, manifest, template) {
         Ok(t) => TEMPLATES.lock().unwrap_or_else(|e| e.into_inner()).push(t),
-        Err(why) => eprintln!("⚠️  [panels] {family}: {why} — no panel will be presented for it"),
+        Err(why) => elog!("⚠️  [panels] {family}: {why} — no panel will be presented for it"),
     }
 }
 
