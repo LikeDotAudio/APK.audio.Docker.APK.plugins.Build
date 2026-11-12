@@ -166,8 +166,10 @@
        (certificate strip, haze, asks while open, puck, Failed Commands). The
        Touch Panel Builder's run.html is the builder's preview, not a door. */
     function deviceOpenUrl(d) {
-      const id = d.identity;
-      return consoleUrl((id && id.serial) || d.mac || '');
+      const id = d.identity || {};
+      const serial = id.serial && !/^0*$/.test(String(id.serial).trim()) ? id.serial : '';
+      // A VISA unit without a serial by its own resource, never the gateway's MAC.
+      return consoleUrl(serial || id.resource || d.mac || '');
     }
     /* Framed by the OS (same origin), the shell opens the device window in
        place; standalone (or another origin), false and the caller follows the

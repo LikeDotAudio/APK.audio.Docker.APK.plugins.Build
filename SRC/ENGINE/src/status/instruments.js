@@ -46,7 +46,12 @@
         /* ONLINE ▸ OPENS THE DEVICE WINDOW (ROAD-3746): the one interface for
            this box — the OS device window by serial (MAC when it has none),
            every control driving the instrument through KOMAND. */
-        const padWho = id.serial || device.mac || '';
+        /* A serial-less unit (the serial 34401As answer serial "0"; the 66000A
+           modules and 6060Bs have none) is filed by where it is plugged in: its
+           own VISA resource. Never the MAC — behind a GPIB gateway that is the
+           gateway's, the same for every unit on its bus. */
+        const realSerial = id.serial && !/^0*$/.test(String(id.serial).trim()) ? id.serial : '';
+        const padWho = realSerial || res || device.mac || '';
         const pad = online ? consoleUrl(padWho) : '';
         const statusBadge = listed && !online
           ? `<span class="badge badge-dying" title="Listed on its gateway's bus find inside the last 5 minutes, and it has not answered *IDN?. Not verified: it goes when the listing goes.">${id.status === 'declared' ? 'Declared · not answering' : 'Listed · not answering'}</span>`
