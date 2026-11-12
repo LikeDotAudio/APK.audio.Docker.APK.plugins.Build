@@ -95,9 +95,14 @@ COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC",                    "./PODS/POD.THIC
 # broken plugin, and an image of stubs is not an image.
 # ARG PLUGIN=<crate> builds that one crate (`-p`); every other binary is then a
 # stub. For a quick single-plugin image during development, never for a release.
+# ARG BUILD_JOBS=<n> caps cargo's parallel jobs (`-j`). Unset, cargo takes every
+# core; on a bench that is also running VS Code and test lanes that peak is what
+# systemd-oomd kills (2026-11-11), so a shared machine builds with
+#   docker compose --profile build build --build-arg BUILD_JOBS=2 plugins-image
 ARG PLUGIN=
+ARG BUILD_JOBS=
 RUN status=0; \
-    cargo build --release --locked --bins --keep-going ${PLUGIN:+-p "$PLUGIN"} \
+    cargo build --release --locked --bins --keep-going ${PLUGIN:+-p "$PLUGIN"} ${BUILD_JOBS:+-j "$BUILD_JOBS"} \
       --manifest-path "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml" 2> /tmp/cargo.err || status=$?; \
     cat /tmp/cargo.err >&2; \
     mkdir -p /out \

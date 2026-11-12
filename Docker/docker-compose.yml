@@ -71,6 +71,8 @@ services:
       context: "../../../.."
       dockerfile: "PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile"   # relative to the context
       target: plugins
+      args:
+        BUILD_JOBS: ${APK_BUILD_JOBS:-}
     image: apk-plugins:local
     profiles: [build]
     command: ["true"]
