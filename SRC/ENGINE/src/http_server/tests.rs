@@ -195,4 +195,36 @@ fn test_live_http_server_endpoints() {
     let resp = post(r#"{"id": "usb:EGCQb2A8J14"}"#);
     assert!(resp.starts_with("HTTP/1.1 503 Service Unavailable"), "got: {resp}");
     assert!(resp.contains("no bus connection"));
+
+    // 8. POST /api/visa/ear-proof — the card's Yes / No for a listen-only
+    //    unit. Nothing asked: 404. A bad answer: 400. An earlier ask: 409.
+    //    The open ask, with no bus here: 503, never claimed as said.
+    let ear = |body: &str| {
+        let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect POST /api/visa/ear-proof");
+        stream
+            .write_all(format!(
+                "POST /api/visa/ear-proof HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ).as_bytes())
+            .unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        resp
+    };
+    let r3235 = "TCPIP0::44.44.44.222::gpib7,10::INSTR";
+    let resp = ear(&format!(r#"{{"resource": "{r3235}", "heard": "yes"}}"#));
+    assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "got: {resp}");
+    {
+        let doc = serde_json::json!({"resource": "TCPIP::44.44.44.222::gpib7,10::INSTR", "status": "declared",
+            "ear_check": {"asked_at": 100, "command": "OPEN 000-999", "question": "Did you hear it?"}});
+        let mut st = state.lock().unwrap();
+        crate::capture::record(&mut st.capture_tree, "APK.audio/System/Protocols/visa/Device/Router/3235/Dev710",
+                               doc.to_string().as_bytes(), true, 1);
+    }
+    let resp = ear(&format!(r#"{{"resource": "{r3235}", "heard": "maybe"}}"#));
+    assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "got: {resp}");
+    let resp = ear(&format!(r#"{{"resource": "{r3235}", "heard": "yes", "asked_at": "99"}}"#));
+    assert!(resp.starts_with("HTTP/1.1 409 Conflict") && resp.contains("stale"), "got: {resp}");
+    let resp = ear(&format!(r#"{{"resource": "{r3235}", "heard": "yes", "asked_at": "100"}}"#));
+    assert!(resp.starts_with("HTTP/1.1 503 Service Unavailable") && resp.contains("no bus connection"), "got: {resp}");
 }

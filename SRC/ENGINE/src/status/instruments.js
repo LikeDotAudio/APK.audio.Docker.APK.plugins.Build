@@ -53,7 +53,13 @@
         const realSerial = id.serial && !/^0*$/.test(String(id.serial).trim()) ? id.serial : '';
         const padWho = realSerial || res || device.mac || '';
         const pad = online ? consoleUrl(padWho) : '';
-        const statusBadge = listed && !online
+        /* PROVEN BY EAR (owner, 2026-11-12): a listen-only unit answers
+           nothing, so the person's ear is its only proof — see earCell. */
+        const ear = id.ear || null;
+        const earProven = !!(ear && ear.proven_at && ear.check && ear.check.answer === 'heard');
+        const statusBadge = earProven
+          ? `<span class="badge badge-ok" title="${escapeAttr(ear.check.question || '')} — a person said Yes. That is this unit's proof until its next connect, which asks again."><span class="pulse-dot"></span> Proven by ear · ${escapeHtmlSafe(earClock(ear.proven_at))}</span>`
+          : listed && !online
           ? `<span class="badge badge-dying" title="Listed on its gateway's bus find inside the last 5 minutes, and it has not answered *IDN?. Not verified: it goes when the listing goes.">${id.status === 'declared' ? 'Declared · not answering' : 'Listed · not answering'}</span>`
           : !online
           ? `<span class="badge badge-offline">Offline</span>`
@@ -97,7 +103,7 @@
 
         return `
           <tr>
-            <td>${statusBadge}</td>
+            <td>${statusBadge}${earCell(ear, res)}</td>
             <td>${unknown
                   ? `${linkDevice(device, '❔ Unknown')}<div class="device-sub" title="The gateway lists something at this bus address; it has not answered *IDN?. Asked again every 10 minutes.">listed on the bus · no *IDN? answer</div>`
                   : linkDevice(device, `${id.make} ${id.model}`)}${declSub}<div class="device-sub">${where}</div></td>
@@ -391,3 +397,52 @@
       return d ? linkDevice(d, name) : escapeHtmlSafe(name);
     }
 
+
+    /* ── DID YOU HEAR IT? (owner, 2026-11-12: "the card asks once per connect").
+       A declared listen-only unit (the HP 3235) answers no query; on connect
+       the VISA agent sends it its on-connect command (OPEN 000-999: every relay
+       clicks) and, written without error, its document asks. The row asks it
+       here — on the card, never a popup: nothing asks unless asked. Yes / No
+       is said ONCE, live, through the engine (POST /api/visa/ear-proof →
+       <device>/EarProof); the agent owns the verdict and the row follows it. */
+    const EAR_SENT = new Set();
+    function earClock(secs) {
+      const t = new Date(Number(secs) * 1000);
+      return isNaN(t) ? '?' : t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    function earCell(ear, res) {
+      const check = ear && ear.check;
+      if (!check) return '';
+      if (check.answer === 'not heard') {
+        return `<div class="device-sub ear-not-heard" title="${escapeAttr(check.question || '')} — a person said No. It stays declared, not answering; the next connect asks again.">🔇 Not heard · ${escapeHtmlSafe(earClock(check.answered_at))}</div>`;
+      }
+      if (check.answer) return '';
+      const key = `${res}@${check.asked_at}`;
+      const sent = EAR_SENT.has(key) ? 'disabled' : '';
+      const btn = (heard, label) => `<button class="btn btn-ear" data-heard="${heard}" data-resource="${escapeAttr(res)}" data-asked="${escapeAttr(String(check.asked_at || ''))}" ${sent}>${label}</button>`;
+      return `<div class="device-sub ear-ask" title="Asked ${escapeAttr(earClock(check.asked_at))}, after ${escapeAttr(check.command || 'its on-connect command')} was written">🔊 ${escapeHtmlSafe(check.question || 'Did you hear it?')} ${btn('yes', 'Yes')} ${btn('no', 'No')}</div>`;
+    }
+    document.addEventListener('click', async (ev) => {
+      const button = ev.target.closest('.btn-ear');
+      if (!button) return;
+      const key = `${button.dataset.resource}@${button.dataset.asked}`;
+      if (EAR_SENT.has(key)) return;
+      if (isSnapshotMode) { showToast('Live engine not connected (viewing published bench snapshot)'); return; }
+      EAR_SENT.add(key);
+      button.parentElement.querySelectorAll('.btn-ear').forEach(b => { b.disabled = true; });
+      try {
+        const response = await fetch(getApiEndpoint('visa/ear-proof'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ resource: button.dataset.resource, heard: button.dataset.heard, asked_at: button.dataset.asked }),
+        });
+        const result = await response.json();
+        if (!result.sent) EAR_SENT.delete(key);
+        showToast(result.note || (result.sent ? 'Answered.' : 'Not sent.'));
+      } catch (err) {
+        EAR_SENT.delete(key);
+        showToast(`The engine did not answer: ${err.message || err}`);
+      } finally {
+        setTimeout(fetchStatus, 500);
+      }
+    });

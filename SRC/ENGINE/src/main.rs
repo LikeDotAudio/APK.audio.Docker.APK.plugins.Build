@@ -9,6 +9,7 @@ mod bus_topics;
 mod coordinator;
 mod dante;
 mod declarations;
+mod ear_proof;
 mod http_server;
 pub mod killer;
 mod launcher;

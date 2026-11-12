@@ -25,6 +25,8 @@ pub(in crate::http_server) fn status(_req: &Request, ctx: &Ctx) -> Response {
         let src = crate::declarations::source();
         snapshot["declared"] = crate::declarations::view(&src, &snapshot["roster"]);
         crate::declarations::overlay(&src, &mut snapshot["roster"]);
+        // A listen-only unit's ear check, from its VISA document.
+        crate::ear_proof::overlay(&st.capture_tree, &mut snapshot["roster"]);
         snapshot.to_string()
     };
     Response::ok_json(json_data)

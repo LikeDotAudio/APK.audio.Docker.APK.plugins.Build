@@ -40,6 +40,7 @@ fn route(req: &Request, ctx: &Ctx) -> Response {
         ("POST", "/api/resurrect-all") => graveyard::resurrect_all,
         ("POST", "/api/kick") => kick::kick,
         ("POST", "/api/visa/refresh") => visa::refresh,
+        ("POST", "/api/visa/ear-proof") => visa::ear_proof,
         // THE ROSETTA STONE OVERRIDE: declared.json, read and written.
         ("GET", "/api/declarations") => declarations::view,
         ("POST", "/api/declarations") => declarations::declare,

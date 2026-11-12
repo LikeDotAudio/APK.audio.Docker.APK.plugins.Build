@@ -103,3 +103,42 @@ pub(in crate::http_server) fn refresh(req: &Request, ctx: &Ctx) -> Response {
     };
     Response::json(code, reason, resp.to_string())
 }
+
+/// ── DID YOU HEAR IT? The card's Yes / No for a listen-only unit's on-connect
+/// clicks (`crate::ear_proof`). Body: `resource`, `heard` (`yes` | `no`) and
+/// the `asked_at` the card was showing. Said ONCE, live, on the unit's
+/// `…/EarProof`; the VISA agent owns the verdict and restates the document.
+/// `POST /api/visa/ear-proof`.
+pub(in crate::http_server) fn ear_proof(req: &Request, ctx: &Ctx) -> Response {
+    let resource = req.param("resource");
+    let heard = match req.param("heard").trim().to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => true,
+        "no" | "false" | "0" => false,
+        _ => return Response::json(400, "Bad Request",
+            serde_json::json!({"sent": false, "note": "heard must be yes or no"}).to_string()),
+    };
+    let asked_at = req.param("asked_at").trim().parse::<u64>().ok();
+    let found = crate::ear_proof::find(&ctx.state.lock().unwrap().capture_tree, &resource);
+    let (code, reason, resp) = match found {
+        None => (404, "Not Found", serde_json::json!({
+            "sent": false, "note": format!("no ear check open for '{resource}'")})),
+        Some((topic, doc)) => match crate::ear_proof::refuse(&doc, asked_at) {
+            Some(why) => (409, "Conflict", serde_json::json!({"sent": false, "note": why})),
+            None => match BUS.get() {
+                Some(bus) => {
+                    let payload = crate::ear_proof::answer_payload(heard, asked_at, crate::state::now_secs());
+                    match bus.try_publish(crate::ear_proof::answer_topic(&topic), rumqttc::QoS::AtLeastOnce, false, payload) {
+                        Ok(()) => (202, "Accepted", serde_json::json!({"sent": true,
+                            "note": if heard { "Heard — told the VISA agent; the card updates when it restates the unit" }
+                                    else { "Not heard — told the VISA agent; it stays declared, not answering" }})),
+                        Err(e) => (503, "Service Unavailable", serde_json::json!({"sent": false,
+                            "note": format!("could not publish the answer: {e}")})),
+                    }
+                }
+                None => (503, "Service Unavailable", serde_json::json!({"sent": false,
+                    "note": "this engine has no bus connection to tell the VISA agent on"})),
+            },
+        },
+    };
+    Response::json(code, reason, resp.to_string())
+}
