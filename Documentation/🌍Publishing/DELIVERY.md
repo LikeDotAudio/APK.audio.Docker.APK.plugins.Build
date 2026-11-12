@@ -122,6 +122,14 @@ From this repository's own commits (the commit message is the record):
 - ROAD-3726: a Cast box's row is named after its own mDNS instance, not the group it leads (`f1c39a7`)
 - plugin image: BUILD_JOBS caps cargo -j (APK_BUILD_JOBS=2 ./up-stack.sh DISCOVERY.Engine) (ROAD-3731) (`fca3810`)
 - wiki: lanes, README and smoke result refreshed (wiki.py + smoke.py) (`ab6c4b4`)
+- VXI-11: silence is not a gateway — walk a bus only when CREATE_LINK refuses inst0 (`567eaa1`)
+- RUNNER lib.rs split into modules (ROAD-3749, step 1) (`b33e3a3`)
+- Python RUNNER: apk_plugin_runner.py becomes the apk_plugin_runner package (ROAD-3749, step 2) (`c6ee212`)
+- Discovery status page: status.html cut into a shell, its stylesheet, its scripts and its tab markup (ROAD-3748) (`020010c`)
+- ROAD-3746: Online ▸ and a tile's open link go to the OS device window, one door per unit (`22f7f5b`)
+- ROAD-3721: the plugin's own deviceClass marks a hosted Cast group; its model leaves the box's row (`38aa6d1`)
+- vendor: apk-softapp / apk-table re-joined from their parts (one GENERATED banner line; ROAD-3762) (`6d5709a`)
+- ROAD-3761: the heatmap copy is four files; the page links and the server serves each (`53e38d9`)
 
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — no SDK pin; every manifest says 2.0.0; GitHub release `v2.0.0`.
