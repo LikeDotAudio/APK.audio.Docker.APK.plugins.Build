@@ -78,3 +78,47 @@ Environment variables are listed in [INTERFACES.md](../🧩Manual%20and%20Artifa
 
 - `INSTRUMENTS/_komand/declared.json`: what a person declared about a unit (`ENGINE/src/declarations/`).
 - Protocols heard or probed: mDNS/DNS-SD (UDP 5353), PTP IEEE 1588 (UDP 319/320), SAP (UDP 9875), SCPI (TCP 5025), VXI-11 (TCP 111), LXI (TCP 80).
+
+## Additions: subscriptions, publishes and clients
+
+### MQTT
+
+| Topic (under `APK.audio/`) | Retained | Direction | Kept at |
+|---|---|---|---|
+| `Discovery/+/+`, `Discovery/+/+/record`, `Discovery/+/+/verified` | yes | in: the status, record and verification of each reported thing | `ENGINE/src/discovery_bus.rs:35-42` |
+| `System/Protocols/+/Device/#`, `Discovery/+/+` | | in: capture points | `ENGINE/src/capture.rs:43-48` |
+| `System/Protocols/visa/Device/Rescan` (`1`) | no | out: "Sweep Network Now" | `ENGINE/src/reporter.rs:113`, `:437` |
+| `System/Protocols/visa/Device/Refresh` (payload: the resource) | no | out: the per-row refresh button | `ENGINE/src/http_server/routes/visa.rs:23`, `:86` |
+| `System/ContainerManager/docker/reply/…` | | in: DockTor's answers | `ENGINE/src/launcher/docker/bus.rs:37` |
+| `System/Protocols/<token>/config`, `/status` (`online`), `/host` | yes | out, by each runner; `/host` only on a broker that the bench owns | `RUNNER/src/wire.rs:181-187` |
+| `System/Protocols/<token>/Device/+/last_online` | | in, by each runner: presence | `RUNNER/src/wire.rs:83` |
+| `System/Log/<token>/<level>`, `System/Problems/<token>/<key>` | per message | out, by each runner: log lines and problem records | `RUNNER/src/report.rs:5-7` |
+| job topic and result topic of a worker (`…/outgoing/job`, `…/incoming/result`) | by the contract | in and out, by `JobLane` workers | `RUNNER/src/jobs.rs:179-211` |
+
+### HTTP that the status page calls
+
+`GET <api>/site.ifc` of DATABASE.server.BIM. `<api>` is `?bim=<url>` of the page, else `/api/bim` (`ENGINE/src/status/fetch.js:22-28`).
+
+### Environment variables
+
+| Variable | Default | Use | Kept at |
+|---|---|---|---|
+| `APK_COMPOSE_PATH` | found by search | compose file of the plugins | `ENGINE/src/boot/compose_file.rs:9` |
+| `APK_PLUGIN_HEALTH_FILE` | `/tmp/apk-plugin.alive` | health stamp; engine, Rust and Python runners | `ENGINE/src/boot/health.rs:7`, `RUNNER/python/apk_plugin_health.py:41` |
+| `APK_PLUGIN_HEALTH_MAX_AGE` | 60 s | Python health check | `RUNNER/python/apk_plugin_health.py:43` |
+| `APK_KILLER_INTERVAL_SECS` | 2 | period of the sentinel | `ENGINE/src/boot/sentinel.rs:17` |
+| `APK_SERIAL_SCAN_SECS` | 2 | serial and USB watch | `ENGINE/src/boot/watchers.rs:19` |
+| `APK_SYS_SOUND` | `/sys/class/sound` | raw-MIDI devices | `ENGINE/src/coordinator/tick/kernel_midi.rs:13` |
+| `APK_SYSFS_ROOT`, `APK_DEV_ROOT` | `/sys`, `/dev` | serial roots | `ENGINE/src/serial.rs:123-124` |
+| `APK_DECLARATIONS` | `[declarations] paths` | declarations file | `ENGINE/src/declarations/mod.rs:67` |
+| `APK_OS_URL` | unset: no links | OS API address in the status page | `ENGINE/src/http_server/routes/views.rs:18` |
+| `APK_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker socket | `ENGINE/src/launcher/docker/socket.rs:20` |
+| `APK_DOCKER_BUS_MQTT_USERNAME`, `_PASSWORD` | plugin credentials | operator identity for Docker over the bus | `ENGINE/src/launcher/docker/bus.rs:46-47` |
+| `APK_DISCOVERY_SUBNETS` | `[sweep] candidate_subnets` | comma list of subnets or addresses | `ENGINE/src/scanner/sweep/mod.rs:73` |
+| `APK_DISCOVERY_UNKNOWN_EVERY` | 4 | full sweep one pass in this many | `ENGINE/src/scanner/circling.rs:29` |
+| `APK_IMAGE_REV`, `APK_NODE` | unset | build and node in `incoming/api` | `RUNNER/python/apk_plugin_api.py:197-198` |
+| `APK_POD` | the `POD.` folder | pod name | `RUNNER/python/apk_plugin_runner/serving.py:84` |
+| `APK_PLUGIN_CONFIG` | the plugin's `config.ini` | replacement config | `RUNNER/python/apk_plugin_runner/serving.py:210` |
+| `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD` | anonymous | broker sign-in | `RUNNER/python/apk_plugin_runner/settings.py:75-76` |
+| `APK_PLUGIN_STALL_SECS`, `APK_PLUGIN_DRAIN_SECS` | 120, 8 | watchdog and stop | `RUNNER/python/apk_plugin_runner/settings.py:88`, `RUNNER/src/group.rs:142` |
+| `HOSTNAME` | `node` | node name when `/proc/sys/kernel/hostname` does not read | `RUNNER/src/session.rs:232` |
