@@ -44,6 +44,7 @@ The router also serves the page files compiled into the binary (`routes/assets.r
 |---|---|
 | `main!`, `panel!`, `stamp!` macros | `RUNNER/src/lib.rs:479-581` |
 | `incoming/api` self-description, three build versions | `RUNNER/src/api.rs` |
+| `APK.audio/System/Protocols/<token>/outgoing/api_get`: subscribed; a press asks for `incoming/api` again; a retained press is ignored | `RUNNER/src/wire.rs:142-152` |
 | last will `incoming/state = unavailable`, telemetry tick, `selftest_run` | `RUNNER/src/lib.rs` |
 | health file checked by `apk-plugin-health` | `RUNNER/src/health.rs` |
 | `GET /status`, `GET /telemetry` on `127.0.0.1`, ports 8190-8259 | `RUNNER/src/loopback.rs`, `RUNNER/loopback-ports.ini` |
@@ -122,3 +123,48 @@ Environment variables are listed in [INTERFACES.md](../🧩Manual%20and%20Artifa
 | `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD` | anonymous | broker sign-in | `RUNNER/python/apk_plugin_runner/settings.py:75-76` |
 | `APK_PLUGIN_STALL_SECS`, `APK_PLUGIN_DRAIN_SECS` | 120, 8 | watchdog and stop | `RUNNER/python/apk_plugin_runner/settings.py:88`, `RUNNER/src/group.rs:142` |
 | `HOSTNAME` | `node` | node name when `/proc/sys/kernel/hostname` does not read | `RUNNER/src/session.rs:232` |
+
+## Names in the source that are not contracts
+
+The source holds these names. Each one is not a contract, for the reason given.
+
+| Name | File and line | Why |
+|---|---|---|
+| `APK.audio/System/Protocols/dante/Device/Stagebox/model` | `SRC/ENGINE/src/bus_reader/route.rs:70` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/Discovery/ravenna` | `SRC/ENGINE/src/bus_topics.rs:92` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}` |
+| `APK.audio/Discovery/sap/sap` | `SRC/ENGINE/src/bus_topics.rs:93` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/sap/sap:1.2.3.4` |
+| `APK.audio/Discovery/chromecast/Google-Cast-Group-6dd02efae3bb402794c16b75059a499e-1` | `SRC/ENGINE/src/coordinator/mdns.rs:78` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}` |
+| `APK.audio/Discovery/dante/_flow/Desk/tx-3` | `SRC/ENGINE/src/dante/flows/parse.rs:155` | test value in unit test code: instance of pattern `APK.audio/Discovery/dante/_flow/…` |
+| `APK.audio/Discovery/dante/_flow/Desk/rx-1` | `SRC/ENGINE/src/dante/flows/parse.rs:163` | test value in unit test code: instance of pattern `APK.audio/Discovery/dante/_flow/…` |
+| `APK.audio/Discovery/dante/_flow/Desk/rx-from-Laptop` | `SRC/ENGINE/src/dante/flows/parse.rs:173` | test value in unit test code: instance of pattern `APK.audio/Discovery/dante/_flow/…` |
+| `APK.audio/Discovery/dante/_flow/Amp_Rack/rx-from-Stagebox` | `SRC/ENGINE/src/dante/flows/parse.rs:201` | test value in unit test code: instance of pattern `APK.audio/Discovery/dante/_flow/…` |
+| `APK.audio/System/Protocols/dante/Device/Stagebox/Channel/Mic_1/sample_rate` | `SRC/ENGINE/src/dante/owned.rs:53` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/dante/Device/{name}/Channel/{channel}/{key}` |
+| `APK.audio/Discovery/dante/_flow/Stagebox/rx-from-Desk` | `SRC/ENGINE/src/dante/owned.rs:57` | test value in unit test code: instance of pattern `APK.audio/Discovery/dante/_flow/…` |
+| `APK.audio/Discovery/trunk_sim/trunk_sim` | `SRC/ENGINE/src/discovery_bus.rs:134` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/trunk_sim/trunk_sim:caster_01` |
+| `APK.audio/System/Protocols/visa/Device/Router/3235/Dev710` | `SRC/ENGINE/src/ear_proof.rs:99` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Protocols/ping/Device/44_44_44_222` | `SRC/ENGINE/src/ping.rs:64` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/Discovery/dante/Mixer-01` | `SRC/ENGINE/src/state/graveyard/tests.rs:45` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}` |
+| `APK.audio/Discovery/bluetooth/bluetooth` | `SRC/ENGINE/src/state/lifecycle/tests.rs:290` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/bluetooth/bluetooth:D2-cd` |
+| `APK.audio/Discovery/_engine/setup/mac_00_1d_c1_12_34_56` | `SRC/ENGINE/src/state/report/setup.rs:560` | test value in unit test code: instance of pattern `APK.audio/Discovery/_engine/setup/<key>` |
+| `APK.audio/System/Protocols/dante/outgoing/api_get` | `SRC/RUNNER/src/api.rs:263` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<token>/outgoing/api_get` |
+| `APK.audio/System/Protocols/cast/Device/Speaker/Garage` | `SRC/RUNNER/src/panels.rs:654` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Gui/Panels/cast-Speaker-Garage` | `SRC/RUNNER/src/panels.rs:672` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Panels/<key>` |
+| `APK.audio/System/Protocols/playstation/Device/B41F4D477C99` | `SRC/RUNNER/src/panels.rs:763` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Gui/Panels/playstation-B41F4D477C99` | `SRC/RUNNER/src/panels.rs:766` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Panels/<key>` |
+| `APK.audio/System/Protocols/dante/Device/AVIO-1` | `SRC/RUNNER/src/panels.rs:787` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Gui/Panels/dante-AVIO-1` | `SRC/RUNNER/src/panels.rs:791` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Panels/<key>` |
+| `APK.audio/System/Gui/Panels/dante-AVIO-1-Channel-3` | `SRC/RUNNER/src/panels.rs:791` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Panels/<key>` |
+| `APK.audio/System/Protocols/sap/Device/44_44_44_158` | `SRC/RUNNER/src/panels.rs:816` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Gui/Panels/sap-44_44_44_158` | `SRC/RUNNER/src/panels.rs:819` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Panels/<key>` |
+| `APK.audio/System/Gui/Panels/cast-0bb426e5` | `SRC/RUNNER/src/panels.rs:844` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Panels/<key>` |
+| `APK.audio/System/Protocols/cast/Device/Speaker/Shop` | `SRC/RUNNER/src/panels.rs:849` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Protocols/printers/Device/Brother_HL-L2405W` | `SRC/RUNNER/src/presence/hunter_tests.rs:21` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/Discovery/test/outage-` | `SRC/RUNNER/src/presence/shared.rs:244` | test value: throwaway topics of an outage unit test |
+| `APK.audio/System/Protocols/nmos/Device/WBS-32ME-RIGHT_local_80` | `SRC/RUNNER/src/presence/sweep_tests.rs:17` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/nmos/Device/<id>[/<field>]` |
+| `APK.audio/Discovery/nmos/wbs-32me-right` | `SRC/RUNNER/src/presence/sweep_tests.rs:18` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}` |
+| `APK.audio/Discovery/nmos/presence_topicx` | `SRC/RUNNER/src/presence/sweep_tests.rs:45` | test value: a malformed presence link that the unit test expects to be refused |
+| `APK.audio/System/Protocols/printers/Device/Brother` | `SRC/RUNNER/src/presence/sweep_tests.rs:74` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/Discovery/printer/abc` | `SRC/RUNNER/src/presence/sweep_tests.rs:75` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}` |
+| `APK.audio/Discovery/chromecast/chromecast` | `SRC/RUNNER/src/presence/tracker/readback_tests.rs:108` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/chromecast/chromecast:10.0.0.99` |
+| `APK.audio/Test/Outage` | `SRC/RUNNER/src/republish.rs:242` | test value: throwaway topics that the outage unit test republishes |
+| `APK.audio/System/Protocols/ptp` | `SRC/RUNNER/src/tests.rs:108` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<token> (a plugin root)` |
